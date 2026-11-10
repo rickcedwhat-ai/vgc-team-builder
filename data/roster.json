@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:19:05.337Z",
+  "updatedAt": "2026-11-10T03:21:51.322Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 20000,
@@ -596,6 +596,138 @@
       },
       "target": null,
       "notes": "Male. 7-day trial recruit (hourglass icon), ends ~2026-11-15: can't be trained. No held item (user thinks). Don't spend VP on it unless you decide to recruit it permanently."
+    },
+    {
+      "id": "gliscor",
+      "species": "Gliscor",
+      "dexId": 472,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Ground",
+        "Flying"
+      ],
+      "baseStats": {
+        "hp": 75,
+        "atk": 95,
+        "def": 125,
+        "spa": 45,
+        "spd": 75,
+        "spe": 95
+      },
+      "abilities": [
+        "Hyper Cutter",
+        "Sand Veil",
+        "Poison Heal"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Poison Heal",
+        "item": "",
+        "nature": "Jolly",
+        "moves": [
+          "High Horsepower",
+          "Knock Off",
+          "Tailwind",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 2,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Candidate from Roster Ranch lineup (2026-11-09). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. High Horsepower is single-target so it never hits the partner (Earthquake would). Backup Tailwind. Poison Heal wants a Toxic Orb; check the shop. Weak to Ice (4x) and Water. Build below is my proposal, not what it comes with."
+    },
+    {
+      "id": "scizor",
+      "species": "Scizor",
+      "dexId": 212,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Bug",
+        "Steel"
+      ],
+      "baseStats": {
+        "hp": 70,
+        "atk": 130,
+        "def": 100,
+        "spa": 55,
+        "spd": 80,
+        "spe": 65
+      },
+      "abilities": [
+        "Swarm",
+        "Technician",
+        "Light Metal"
+      ],
+      "mega": {
+        "name": "Mega Scizor",
+        "spriteId": 10046,
+        "types": [
+          "Bug",
+          "Steel"
+        ],
+        "ability": "Technician",
+        "baseStats": {
+          "hp": 70,
+          "atk": 150,
+          "def": 140,
+          "spa": 65,
+          "spd": 100,
+          "spe": 75
+        }
+      },
+      "current": {
+        "ability": "Technician",
+        "item": "",
+        "nature": "Adamant",
+        "moves": [
+          "Bullet Punch",
+          "Close Combat",
+          "Knock Off",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Candidate from Roster Ranch lineup (2026-11-09). Bug/Steel: only weakness is Fire (4x); immune to Poison and resists Steel and Fairy, the types that threaten Whimsicott and Sylveon. Technician Bullet Punch is strong priority. Mega Scizor exists if Scizorite is sold in the shop (2000 VP). Build below is my proposal, not what it comes with."
     }
   ]
 }

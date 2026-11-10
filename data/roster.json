@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T04:33:34.050Z",
+  "updatedAt": "2026-11-10T04:41:53.892Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 16050,
@@ -51,7 +51,7 @@
       "gliscor",
       "aggron"
     ],
-    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.\n\nBattle log:\n- Nov 9, Win (opponent timed out): vs Steelix + Charizard lead. Used the Steel/Electric/Fire plan. Steelix KO’d early, only Arcanine fainted. Tyranitar Rock Slide was the finisher on Charizard.\n- Nov 9, Win (barely, Tyranitar at 5 HP): two Water types led. Used the Water/Ice plan. Palafin (switches out and returns in Hero form) swept most of the team.\n- Nov 9, Win (dominant, Arcanine survived): Raichu + Scizor led. Used the Fighting/Ground plan, switched Sylveon to Arcanine on turn 1 (Intimidate on Scizor, then Flare Blitz).",
+    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.\n\nBattle log:\n- Nov 9, Win (opponent timed out): vs Steelix + Charizard lead. Used the Steel/Electric/Fire plan. Steelix KO’d early, only Arcanine fainted. Tyranitar Rock Slide was the finisher on Charizard.\n- Nov 9, Win (barely, Tyranitar at 5 HP): two Water types led. Used the Water/Ice plan. Palafin (switches out and returns in Hero form) swept most of the team.\n- Nov 9, Win (dominant, Arcanine survived): Raichu + Scizor led. Used the Fighting/Ground plan, switched Sylveon to Arcanine on turn 1 (Intimidate on Scizor, then Flare Blitz).\n- Nov 9, Win (Sylveon + Arcanine left): Froslass + Corviknight led, then Garchomp and Arcanine. Default plan. Corviknight Body Press KO’d Tyranitar (4× Fighting); Arcanine Flare Blitz handled Corviknight. Fire resists Fairy, so Extreme Speed / Shadow Ball vs opposing Arcanine.",
     "plans": [
       {
         "title": "Default",

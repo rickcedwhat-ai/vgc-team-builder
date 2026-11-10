@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, duel, duelWeather, effectiveness, evaluatePlan, hitMult, rankPlans, calcStats } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats } from '../public/battle.js';
 import { ours, theirs, roster, plan } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -117,4 +117,44 @@ test('vs the Mega Gengar / Charizard team (the Nov 10 loss), Default with Tyrani
 test('Fake Out leads flag your Tailwind setter', () => {
   const e = evaluatePlan(plan('Default').slots.map(ours), ['Incineroar', 'Torkoal', 'Rillaboom', 'Tinkaton'].map(theirs));
   assert.ok(e.notes.some((n) => n.kind === 'fakeout'));
+});
+
+test('duel: a weakened opponent can be finished by something that loses at full HP', () => {
+  const whim = ours('whimsicott');
+  const zard = theirs('Charizard');
+  assert.equal(duel(whim, zard, {}).win, false);
+  assert.equal(duel(whim, zard, { theirHp: 15 }).win, true);
+});
+
+test('duel: our HP left and their Tailwind change who wins', () => {
+  const arc = ours('arcanine');
+  const venu = theirs('Venusaur');
+  assert.equal(duel(arc, venu, {}).win, false, 'Focus Sash survives Flare Blitz and Venusaur moves first');
+  assert.equal(duel(arc, venu, { theirHp: 90 }).win, true, 'below full HP the Sash no longer works');
+  assert.equal(duel(arc, theirs('Aerodactyl'), { ourHp: 10 }).win, false);
+  assert.equal(duel(ours('tyranitar'), theirs('Aerodactyl'), { tailwind: true }).first, true);
+  assert.equal(duel(ours('tyranitar'), theirs('Aerodactyl'), { tailwind: true, theirTailwind: true }).first, false);
+});
+
+test('orderClue: flags a slower Pokémon moving first, not priority or Prankster', () => {
+  const whim = ours('whimsicott');
+  const venu = theirs('Venusaur');
+  const moonblast = whim.moves.find((m) => m.name === 'Moonblast');
+  const tailwind = whim.moves.find((m) => m.name === 'Tailwind');
+  const sludge = venu.moves.find((m) => m.name === 'Sludge Bomb');
+  assert.ok(orderClue({ mon: venu, move: sludge }, { mon: whim, move: moonblast }));
+  assert.equal(orderClue({ mon: whim, move: moonblast }, { mon: venu, move: sludge }), null);
+  assert.equal(orderClue({ mon: whim, move: tailwind }, { mon: venu, move: sludge }), null);
+  assert.equal(orderClue({ mon: venu, move: sludge }, { mon: whim, move: moonblast }, { trickRoom: true }), null);
+});
+
+test('damageClue: much more or less damage than the usual set suggests', () => {
+  const aero = theirs('Aerodactyl');
+  const ttar = ours('tyranitar');
+  const slide = aero.moves.find((m) => m.name === 'Rock Slide');
+  const expected = damage(aero, ttar, slide);
+  assert.equal(damageClue(aero, ttar, slide, expected, 100 - expected), null);
+  assert.equal(damageClue(aero, ttar, slide, expected * 2, 100 - expected * 2)?.kind, 'more');
+  assert.equal(damageClue(aero, ttar, slide, 5, 95)?.kind, 'less');
+  assert.equal(damageClue(aero, ttar, slide, 5, 0), null);
 });

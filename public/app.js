@@ -1,6 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  priorityOf, orderClue, damageClue,
 } from './battle.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
@@ -143,6 +144,7 @@ function normalize() {
   d.opponent ??= [];
   d.battle = { ...newBattle(), ...(d.battle ?? {}) };
   d.battle.field = { you: [], them: [], ...(d.battle.field ?? {}) };
+  for (const k of ['tailwind', 'theirTailwind', 'trickRoom']) if (typeof d.battle[k] !== 'number') d.battle[k] = d.battle[k] ? 4 : 0;
   d.battles ??= [];
   d.inventory ??= {};
   d.inventory.items ??= [];
@@ -503,6 +505,8 @@ function ourFighter(p) {
 }
 
 // Their likely set: Mega if most players use it, top-4 moves plus anything 20%+ run, the usual item if 50%+ hold it.
+const metaMove = (mv) => ({ name: mv.name, type: mv.type, cls: mv.cat.toLowerCase(), power: mv.power, priority: mv.priority ?? 0, spread: !!mv.spread, hits: mv.hits, pct: mv.pct });
+
 function theirFighter(o) {
   const m = o.meta;
   const stats = o.mega?.stats ?? m?.stats;
@@ -511,9 +515,7 @@ function theirFighter(o) {
   return {
     name: o.name, sprite: o.sprite, types: o.defTypes, ability: o.defAbility, item, stats, lead: o.lead,
     endure: item === 'Focus Sash' || o.defAbility === 'Sturdy', weather: o.setter?.sure ? o.setter.kind : null,
-    moves: m.moves.filter((mv, i) => i < 4 || mv.pct >= 20).map((mv) => ({
-      name: mv.name, type: mv.type, cls: mv.cat.toLowerCase(), power: mv.power, priority: mv.priority ?? 0, spread: !!mv.spread, hits: mv.hits, pct: mv.pct,
-    })),
+    moves: m.moves.filter((mv, i) => i < 4 || mv.pct >= 20).map(metaMove),
   };
 }
 
@@ -1302,37 +1304,82 @@ function matchupCard() {
 // ---------- battle page ----------
 
 function newBattle() {
-  return { step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], tailwind: false, result: null, note: '' };
+  return {
+    step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, turn: 1, log: [],
+    tailwind: 0, theirTailwind: 0, trickRoom: 0, result: null, note: '',
+  };
 }
 
-const BATTLE_STEPS = [['preview', 'Team preview'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
+const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
+// Moves that hit themselves, their side or the whole field: the turn log doesn't ask for a target.
+const NO_TARGET = new Set([
+  'Protect', 'Detect', 'Spiky Shield', "King's Shield", 'Baneful Bunker', 'Silk Trap', 'Burning Bulwark', 'Endure', 'Tailwind', 'Trick Room',
+  'Wide Guard', 'Quick Guard', 'Follow Me', 'Rage Powder', 'Sunny Day', 'Rain Dance', 'Sandstorm', 'Snowscape', 'Dragon Dance', 'Swords Dance',
+  'Nasty Plot', 'Calm Mind', 'Bulk Up', 'Quiver Dance', 'Shell Smash', 'Belly Drum', 'Substitute', 'Reflect', 'Light Screen', 'Aurora Veil',
+  'Roost', 'Recover', 'Slack Off', 'Shore Up', 'Synthesis', 'Moonlight', 'Morning Sun', 'Haze', 'Perish Song', 'Agility', 'Iron Defense',
+  'Coil', 'Victory Dance', 'Life Dew', 'Coaching', 'Helping Hand', 'Ally Switch',
+]);
+// Field effects: battle key -> [label, turns it lasts, counting the turn it goes up].
+const EFFECTS = { tailwind: ['Your Tailwind', 4], theirTailwind: ['Their Tailwind', 4], trickRoom: ['Trick Room', 5] };
+
+const hpOf = (tag) => state.data.battle.hp[tag] ?? 100;
+const monSprite = (p) => sprite(formFor(p).spriteId);
 
 function battleCtx() {
+  const b = state.data.battle;
   const plan = activePlan();
   const lineup = plan ? plan.slots.map(byId).filter(Boolean) : [];
   const opps = state.data.opponent.map((key) => {
     const info = oppInfo(key);
-    return { key, info, f: info.meta ? theirFighter(info) : null };
+    const tag = `them:${key}`;
+    const f = info.meta ? theirFighter(info) : null;
+    const revealed = [...new Set(b.log.filter((e) => e.by === tag).map((e) => e.move))];
+    if (f) {
+      const known = revealed.map((n) => info.meta.moves.find((mv) => mv.name === n)).filter(Boolean).map(metaMove);
+      f.moves = known.length >= 4 ? known : [...known, ...f.moves.filter((mv) => !revealed.includes(mv.name))];
+    }
+    return { key, tag, info, f, revealed };
   });
   const infos = opps.map((o) => o.info).filter((o) => o.attacks);
   const fixed = state.weather !== 'auto';
   const weather = fixed ? weatherFor(lineup, infos) : autoWeather(lineup, infos).theirs ?? null;
-  return { plan, lineup, opps, mine: lineup.map((p) => ({ p, f: ourFighter(p) })), wctx: { fixed, weather } };
+  return {
+    b, plan, lineup, opps, wctx: { fixed, weather },
+    mine: lineup.map((p) => ({ p, tag: `you:${p.id}`, f: ourFighter(p) })),
+    tw: b.tailwind > 0, ttw: b.theirTailwind > 0, tr: b.trickRoom > 0,
+  };
 }
 
-const duelCtx = (ctx, our, their, tailwind = false) => ({ weather: duelWeather(our, their, ctx.wctx), tailwind });
-const monSprite = (p) => sprite(formFor(p).spriteId);
+const duelCtx = (ctx, m, o) => ({
+  weather: duelWeather(m.f, o.f, ctx.wctx), tailwind: ctx.tw, theirTailwind: ctx.ttw, trickRoom: ctx.tr, ourHp: hpOf(m.tag), theirHp: hpOf(o.tag),
+});
+const ourSpe = (ctx, m) => speedOf(m.f, ctx.tw);
+const theirSpe = (ctx, o) => speedOf(o.f, ctx.ttw);
+const goesFirst = (ctx, a, b) => (ctx.tr ? a < b : a > b);
+const tagName = (ctx, tag) => ctx.mine.find((m) => m.tag === tag)?.f.name ?? ctx.opps.find((o) => o.tag === tag)?.info.name ?? tag.split(':').slice(1).join(':');
+
+function moveOf(ctx, tag, name) {
+  const m = ctx.mine.find((x) => x.tag === tag);
+  if (m) return m.f.moves.find((mv) => mv.name === name) ?? null;
+  const o = ctx.opps.find((x) => x.tag === tag);
+  const known = o?.f?.moves.find((mv) => mv.name === name);
+  if (known) return known;
+  const raw = o?.info.meta?.moves.find((mv) => mv.name === name);
+  return raw ? metaMove(raw) : null;
+}
+
+const needsTarget = (ctx, e) => !NO_TARGET.has(e.move) && !moveOf(ctx, e.by, e.move)?.spread;
 
 function battlePage() {
   const b = state.data.battle;
   const ctx = battleCtx();
   const step = BATTLE_STEPS.some(([k]) => k === b.step) ? b.step : 'preview';
   const idx = BATTLE_STEPS.findIndex(([k]) => k === step);
-  const body = { preview: stepPreview, leads: stepLeads, play: stepPlay, done: stepDone }[step];
+  const body = { preview: stepPreview, pick: stepPick, leads: stepLeads, play: stepPlay, done: stepDone }[step];
   return `
     <div class="page-head">
-      <div><h2>Battle</h2><p class="muted">Their team, their leads, then the battle itself. Pick your four on Team overview.</p></div>
+      <div><h2>Battle</h2><p class="muted">Their team, your four, their leads, then the battle turn by turn.</p></div>
       ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
     </div>
     <ol class="steps">${BATTLE_STEPS.map(([k, label], i) => `<li><button class="${k === step ? 'on' : i < idx ? 'done' : ''}" data-battle-step="${k}"><b>${i + 1}</b>${label}</button></li>`).join('')}</ol>
@@ -1346,32 +1393,50 @@ const stepNav = (back, next, label, disabled = false) => `
   </div>`;
 
 function stepPreview(ctx) {
-  return `${opponentCard()}${speedCard()}${yourFour(ctx)}${stepNav(null, 'leads', 'Their leads', !ctx.opps.length || !ctx.plan)}${battleHistory()}`;
+  return `${opponentCard()}${speedCard()}${stepNav(null, 'pick', 'Pick your four', !ctx.opps.length)}${battleHistory()}`;
 }
 
-function yourFour(ctx) {
-  const plan = ctx.plan;
-  if (!plan) {
-    return `<section class="card four-card"><p class="muted">No lineup picked yet. Choose one of your game plans on <a data-page="team">Team overview</a>; its first two lead.</p></section>`;
-  }
-  const mons = ctx.mine.map((m, k) => `<span class="sp-mon"><img src="${monSprite(m.p)}" alt="">${esc(m.f.name)}<small>${k < 2 ? 'lead' : 'back'}</small></span>`).join('');
-  const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
-  const fit = infos.length ? planFit(plan, infos) : null;
+function pickCard(plan, i, fit, best, active) {
   return `
-    <section class="card four-card">
-      <div class="bt-head">
-        <h3>Your four: ${esc(plan.title || 'Untitled')}</h3>
-        <a data-page="team">Change on Team overview</a>
+    <article class="plan-card selectable ${active ? 'active' : ''}" data-battle-plan="${i}">
+      <header>
+        <div class="plan-title-row">
+          <h4>${esc(plan.title || 'Untitled')}</h4>
+          ${active ? '<span class="plan-badge on">Picked</span>' : '<span class="plan-badge">Pick</span>'}
+        </div>
+        ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
+        ${fit ? fitBlock(fit, best) : ''}
+      </header>
+      <div class="plan-lineup">
+        <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1, false)}${planMon(plan.slots[1], 2, false)}</div></div>
+        <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(plan.slots[2], 3, false)}${planMon(plan.slots[3], 4, false)}</div></div>
       </div>
-      <div class="four-row"><div class="sp-group">${mons}</div>${fit ? fitBlock(fit, false) : ''}</div>
       ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
-      ${fit ? `<details class="four-why"><summary>Why it fits</summary>${fitWhy(fit)}</details>` : ''}
-    </section>
-    ${matchupCard()}`;
+    </article>`;
+}
+
+function stepPick(ctx) {
+  const plans = state.data.team.plans;
+  const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
+  const fits = plans.map((p) => (infos.length ? planFit(p, infos) : null));
+  const ranked = rankPlans(fits);
+  const order = [...ranked, ...plans.map((_, i) => i).filter((i) => !ranked.includes(i))];
+  const sel = state.data.team.activePlan;
+  const fit = ctx.plan ? fits[sel] : null;
+  return `
+    <div class="page-head sub">
+      <h3>Pick your four <span class="muted">best fit first · the first two lead</span></h3>
+      <a data-page="team">Edit plans on Team overview</a>
+    </div>
+    <div class="plan-grid">${order.map((i) => pickCard(plans[i], i, fits[i], i === ranked[0], i === sel)).join('') || '<div class="card muted">No game plans yet: add some on Team overview.</div>'}</div>
+    ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
+    ${fit ? `<details class="card four-why"><summary>Why ${esc(ctx.plan.title || 'this lineup')} fits</summary>${fitWhy(fit)}</details>` : ''}
+    ${matchupCard()}
+    ${stepNav('preview', 'leads', 'Their leads', !ctx.plan)}`;
 }
 
 function stepLeads(ctx) {
-  const leads = state.data.battle.leads.filter((k) => state.data.opponent.includes(k));
+  const leads = ctx.b.leads.filter((k) => state.data.opponent.includes(k));
   const picks = ctx.opps.map((o) => `
     <button class="lead-pick ${leads.includes(o.key) ? 'on' : ''}" data-battle-lead="${esc(o.key)}">
       <img src="${o.info.sprite ?? ''}" alt=""><span>${esc(o.info.name)}</span>
@@ -1383,37 +1448,54 @@ function stepLeads(ctx) {
       <div class="lead-picks">${picks}</div>
     </section>
     ${leads.length === 2 && ctx.plan ? turnOne(ctx, leads) : ''}
-    ${stepNav('preview', 'play', 'Start the battle', leads.length !== 2)}`;
+    ${stepNav('pick', 'play', 'Start the battle', leads.length !== 2)}`;
 }
 
-function turnOneAdvice(ctx, ours, theirs, tw = false) {
+// Suggestions for our Pokémon on the field (ours, theirs: battleCtx entries). Uses HP left, Tailwind and Trick Room.
+function turnOneAdvice(ctx, ours, theirs) {
   const out = [];
-  const fakeOut = theirs.filter((o) => o.f.moves.some((m) => m.name === 'Fake Out' && m.pct >= 30));
-  const fastOnes = tw ? [] : ctx.opps.filter((o) => o.f && ctx.mine.filter((m) => speedOf(o.f) > speedOf(m.f)).length >= 2);
+  const runs = (o, name, min = 30) => o.revealed.includes(name) || (o.f.moves.find((mv) => mv.name === name)?.pct ?? 0) >= min;
+  const fresh = (o) => !ctx.b.log.some((e) => e.by === o.tag);
+  const fakeOut = theirs.filter((o) => fresh(o) && runs(o, 'Fake Out'));
+  const fastOnes = ctx.tw || ctx.tr ? [] : ctx.opps.filter((o) => o.f && !ctx.b.fainted.includes(o.tag) && ctx.mine.filter((m) => theirSpe(ctx, o) > speedOf(m.f)).length >= 2);
   const spread = [];
+  if (ctx.tr) out.push(`Trick Room is up (${ctx.b.trickRoom} turn${ctx.b.trickRoom === 1 ? '' : 's'} left): the slowest move first.`);
   for (const m of ours) {
+    const hp = hpOf(m.tag);
     if (m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length) {
       out.push(fakeOut.length
         ? `<b>${esc(m.f.name)}: Protect.</b> ${nameList(fakeOut.map((o) => esc(o.f.name)))} can Fake Out it. Set Tailwind next turn, once Fake Out stops working.`
         : `<b>${esc(m.f.name)}: Tailwind.</b> ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
       continue;
     }
-    const top = theirs.map((o) => ({ o, h: bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h).sort((a, b) => b.h.pct - a.h.pct)[0];
+    const options = theirs.map((o) => {
+      const h = bestMove(m.f, o.f, duelCtx(ctx, m, o));
+      const left = hpOf(o.tag);
+      return { o, h, left, ko: !!h && h.pct >= left && !(left >= 100 && o.f.endure) };
+    }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || c.h.pct / c.left - a.h.pct / a.left);
+    const top = options[0];
     if (top) {
-      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.h.pct >= 100 ? ', likely KO' : ''}).`);
+      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${top.left}% left` : ''}${top.ko ? ': likely KO' : ''}).`);
       if (m.f.moves.find((mv) => mv.name === top.h.move)?.spread) spread.push(top.h.move);
     }
-    const kos = theirs.map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h && x.h.pct >= 100 && !m.f.endure);
+    const priority = m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0);
+    for (const o of theirs) {
+      const left = hpOf(o.tag);
+      if (left >= 100 || (top?.ko && top.o === o)) continue;
+      const fin = priority.find((mv) => damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left);
+      if (fin) out.push(`${esc(m.f.name)}'s ${esc(fin.name)} finishes ${esc(o.f.name)} (~${left}% left) before it moves.`);
+    }
+    const kos = theirs.map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter((x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure));
     const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
-    const before = kos.filter((x) => speedOf(x.o.f) >= speedOf(m.f, tw));
-    const after = kos.filter((x) => speedOf(x.o.f) < speedOf(m.f, tw));
-    if (before.length) out.push(`${esc(m.f.name)} can be knocked out before it moves (${list(before)}): consider Protect or switching.`);
+    const before = kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
+    const after = kos.filter((x) => goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
+    if (before.length) out.push(`${esc(m.f.name)}${hp < 100 ? ` (~${hp}% left)` : ''} can be knocked out before it moves (${list(before)}): consider Protect or switching.`);
     else if (after.length) out.push(`${esc(m.f.name)} moves first but can then be knocked out (${list(after)}).`);
   }
-  if (!tw && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
-  const wide = theirs.filter((o) => o.info.meta.moves.some((mv) => mv.name === 'Wide Guard' && mv.pct >= 30));
+  if (!ctx.tw && !ctx.tr && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
+  const wide = theirs.filter((o) => runs(o, 'Wide Guard'));
   if (wide.length && spread.length) out.push(`${nameList(wide.map((o) => esc(o.f.name)))} may use Wide Guard, which blocks ${nameList([...new Set(spread)].map(esc))}.`);
-  const redirect = theirs.filter((o) => o.info.meta.moves.some((mv) => ['Rage Powder', 'Follow Me'].includes(mv.name) && mv.pct >= 30));
+  const redirect = theirs.filter((o) => runs(o, 'Rage Powder') || runs(o, 'Follow Me'));
   if (redirect.length) out.push(`${nameList(redirect.map((o) => esc(o.f.name)))} may pull single-target attacks onto itself (Rage Powder / Follow Me). Moves that hit both still work.`);
   return out;
 }
@@ -1450,18 +1532,19 @@ function turnOne(ctx, leads) {
 }
 
 function hitTables(ctx, ours, theirs) {
-  const cell = (h) => `<td class="${h?.pct >= 100 ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
-  const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
-  const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
+  const cell = (h, tag) => `<td class="${h?.pct >= hpOf(tag) ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
+  const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m, o)), o.tag)).join('')}</tr>`).join('');
+  const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m, o)), m.tag)).join('')}</tr>`).join('');
+  const head = (xs) => xs.map((x) => `<th>${esc(x.f.name)}${hpOf(x.tag) < 100 ? ` <small>${hpOf(x.tag)}%</small>` : ''}</th>`).join('');
   return `
     <div class="t1-tables">
-      <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${theirs.map((o) => `<th>${esc(o.f.name)}</th>`).join('')}</tr></thead><tbody>${yourHits}</tbody></table></div>
-      <div><h4>Their best hit</h4><table class="t1-table"><thead><tr><th></th>${ours.map((m) => `<th>${esc(m.f.name)}</th>`).join('')}</tr></thead><tbody>${theirHits}</tbody></table></div>
+      <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${head(theirs)}</tr></thead><tbody>${yourHits}</tbody></table></div>
+      <div><h4>Their best hit</h4><table class="t1-table"><thead><tr><th></th>${head(ours)}</tr></thead><tbody>${theirHits}</tbody></table></div>
     </div>`;
 }
 
 function battleField(ctx) {
-  const b = state.data.battle;
+  const b = ctx.b;
   const opp = state.data.opponent;
   const fainted = new Set(b.fainted);
   const leads = b.leads.filter((k) => opp.includes(k));
@@ -1472,26 +1555,91 @@ function battleField(ctx) {
   return { fainted, leads, seen, you, them };
 }
 
+// Order and damage surprises in one turn's log.
+function turnClues(ctx, entries) {
+  const out = new Set();
+  const read = (e) => {
+    const m = ctx.mine.find((x) => x.tag === e.by);
+    const o = ctx.opps.find((x) => x.tag === e.by);
+    const f = m?.f ?? o?.f;
+    const move = moveOf(ctx, e.by, e.move);
+    return f && move ? { e, f, move, side: m ? 'you' : 'them' } : null;
+  };
+  const xs = entries.map(read);
+  xs.forEach((a, i) => xs.slice(i + 1).forEach((c) => {
+    if (a?.side !== 'them' || c?.side !== 'you') return;
+    const clue = orderClue({ mon: a.f, move: a.move, tailwind: ctx.ttw }, { mon: c.f, move: c.move, tailwind: ctx.tw }, { trickRoom: ctx.tr });
+    if (clue) out.add(`<b>${esc(a.f.name)}</b> moved before your ${esc(c.f.name)} (usual Speed ${Math.round(clue.sa)} vs ${Math.round(clue.sb)}): likely a Choice Scarf, a faster spread or a Speed boost.`);
+  }));
+  for (const a of xs) {
+    if (!a) continue;
+    for (const [k, v] of Object.entries(a.e.dmg ?? {})) {
+      const def = ctx.mine.find((x) => x.tag === k) ?? ctx.opps.find((x) => x.tag === k);
+      if (!def?.f) continue;
+      const weather = a.side === 'you' ? duelWeather(a.f, def.f, ctx.wctx) : duelWeather(def.f, a.f, ctx.wctx);
+      const c = damageClue(a.f, def.f, a.move, v.drop, v.left, { weather });
+      if (!c) continue;
+      const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${v.drop}% to ${esc(def.f.name)}, expected ~${Math.round(c.expected)}%`;
+      if (c.kind === 'less' && v.left + v.drop >= 100 && v.left <= 10 && c.expected >= 100) out.add(`${head}: it hung on, so likely a Focus Sash or Sturdy (gone now).`);
+      else if (a.side === 'them') out.add(`${head}: ${c.kind === 'more' ? 'likely a Choice Band/Specs, Life Orb, a stat boost or a crit.' : 'a weaker set than usual, or your Intimidate, screens or a resist berry.'}`);
+      else out.add(`${head}: ${c.kind === 'more' ? 'less bulky than the usual set (or a crit).' : 'a bulkier spread, Assault Vest, a resist berry, or Intimidate/screens on their side.'}`);
+    }
+  }
+  return [...out];
+}
+
+function logLine(ctx, e, i) {
+  const hits = Object.entries(e.dmg ?? {});
+  const onlyTarget = hits.length === 1 && hits[0][0] === e.target;
+  const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${v.drop}%${v.left === 0 ? ' (KO)' : ''}`).join(', ');
+  return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}">
+    <span><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(tagName(ctx, e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span>
+    <button class="x" data-bt-undo="${i}" title="Remove from the log">×</button>
+  </li>`;
+}
+
 function stepPlay(ctx) {
-  const b = state.data.battle;
+  const b = ctx.b;
   const F = battleField(ctx);
   const { fainted, seen } = F;
   const mineBy = (id) => ctx.mine.find((m) => m.p.id === id);
   const oppBy = (k) => ctx.opps.find((o) => o.key === k);
-  const alive = ctx.mine.filter((m) => !fainted.has(`you:${m.p.id}`));
+  const alive = ctx.mine.filter((m) => !fainted.has(m.tag));
   const place = (o) => (F.them.includes(o.key) ? 0 : seen.has(o.key) ? 1 : 2);
   const theirLeft = ctx.opps
-    .filter((o) => !fainted.has(`them:${o.key}`) && (seen.has(o.key) || seen.size < 4))
+    .filter((o) => !fainted.has(o.tag) && (seen.has(o.key) || seen.size < 4))
     .sort((a, c) => place(a) - place(c));
+  const last = b.log.at(-1);
+  const aiming = last && last.turn === b.turn && last.target === undefined && needsTarget(ctx, last) ? last : null;
 
   const act = (a, side, key) => `data-bt-act="${a}" data-bt-side="${side}" data-bt-key="${esc(key)}"`;
-  const fieldCard = (side, key, name, img, spe) => `
-    <div class="fd-mon">
-      <img src="${img ?? ''}" alt="">
-      <b>${esc(name)}</b>
-      <small>Speed ${spe ?? '?'}</small>
-      <div class="fd-acts"><button class="small" ${act('out', side, key)} title="Switched out: goes to the back">Switch</button><button class="small fd-faint" ${act('faint', side, key)}>Fainted</button></div>
-    </div>`;
+  const theirChips = (o) => {
+    if (o.revealed.length >= 4 || !o.info.meta) return o.revealed;
+    return [...o.revealed, ...o.info.meta.moves.map((mv) => mv.name).filter((n) => !o.revealed.includes(n))].slice(0, Math.max(6, o.revealed.length));
+  };
+  const fieldCard = (side, x) => {
+    const you = side === 'you';
+    const name = you ? x.f.name : x.info.name;
+    const spe = x.f ? (you ? ourSpe(ctx, x) : theirSpe(ctx, x)) : null;
+    const hp = hpOf(x.tag);
+    const moves = you ? buildFor(x.p).moves.filter(Boolean) : theirChips(x);
+    const key = you ? x.p.id : x.key;
+    const aim = aiming && aiming.by !== x.tag;
+    return `
+      <div class="fd-mon ${aim ? 'aim' : ''}">
+        <div class="fd-top">
+          <img src="${(you ? monSprite(x.p) : x.info.sprite) ?? ''}" alt="">
+          <div><b>${esc(name)}</b><small>Speed ${spe ?? '?'}</small></div>
+        </div>
+        <div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}" data-bt-hp="${esc(x.tag)}" title="Click where its HP bar is now (far left = fainted)"><i style="width:${hp}%"></i><span>${hp}%</span></div>
+        <div class="fd-moves">
+          ${moves.map((mv) => `<button class="mv ${!you && x.revealed.includes(mv) ? 'seen' : ''}" data-bt-by="${esc(x.tag)}" data-bt-move="${esc(mv)}" title="Log: ${esc(name)} used ${esc(mv)}">${esc(mv)}</button>`).join('')}
+          ${you ? '' : `<button class="mv more" data-bt-by="${esc(x.tag)}" data-bt-move="" title="A move not listed">+</button>`}
+        </div>
+        ${aim ? `<button class="fd-target" data-bt-target="${esc(x.tag)}">Hit by ${esc(aiming.move)}</button>` : ''}
+        <div class="fd-acts"><button class="small" ${act('out', side, key)} title="Switched out: goes to the back">Switch</button><button class="small fd-faint" ${act('faint', side, key)}>Fainted</button></div>
+      </div>`;
+  };
   const empty = '<div class="fd-mon empty"><span>Empty</span><small>Click who comes in</small></div>';
   const chip = (a, side, key, name, img, note = '') => `<button class="sp-mon fd-chip ${a}" ${act(a, side, key)} title="${a === 'in' ? 'Send in' : 'Undo fainted'}"><img src="${img ?? ''}" alt="">${esc(name)}${note ? `<small>${note}</small>` : ''}</button>`;
   const side = (label, cls, slots, back, out, extra = '') => `
@@ -1505,66 +1653,88 @@ function stepPlay(ctx) {
       </div>
     </div>`;
 
-  const ourSlots = [0, 1].map((i) => {
-    const m = mineBy(F.you[i]);
-    return m ? fieldCard('you', m.p.id, m.f.name, monSprite(m.p), speedOf(m.f, b.tailwind)) : empty;
-  }).join('');
-  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip('in', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
-  const ourOut = ctx.mine.filter((m) => fainted.has(`you:${m.p.id}`)).map((m) => chip('revive', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
-  const theirSlots = [0, 1].map((i) => {
-    const o = oppBy(F.them[i]);
-    return o ? fieldCard('them', o.key, o.info.name, o.info.sprite, o.f ? speedOf(o.f) : null) : empty;
-  }).join('');
-  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip('in', 'them', o.key, o.info.name, o.info.sprite, seen.has(o.key) ? '' : 'not seen')).join('');
-  const theirOut = ctx.opps.filter((o) => fainted.has(`them:${o.key}`)).map((o) => chip('revive', 'them', o.key, o.info.name, o.info.sprite)).join('');
+  const ourSlots = [0, 1].map((i) => (mineBy(F.you[i]) ? fieldCard('you', mineBy(F.you[i])) : empty)).join('');
+  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip('in', 'you', m.p.id, m.f.name, monSprite(m.p), hpOf(m.tag) < 100 ? `${hpOf(m.tag)}%` : '')).join('');
+  const ourOut = ctx.mine.filter((m) => fainted.has(m.tag)).map((m) => chip('revive', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
+  const theirSlots = [0, 1].map((i) => (oppBy(F.them[i]) ? fieldCard('them', oppBy(F.them[i])) : empty)).join('');
+  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip('in', 'them', o.key, o.info.name, o.info.sprite, !seen.has(o.key) ? 'not seen' : hpOf(o.tag) < 100 ? `${hpOf(o.tag)}%` : '')).join('');
+  const theirOut = ctx.opps.filter((o) => fainted.has(o.tag)).map((o) => chip('revive', 'them', o.key, o.info.name, o.info.sprite)).join('');
   const notBrought = seen.size >= 4 ? ctx.opps.filter((o) => !seen.has(o.key)).map((o) => esc(o.info.name)) : [];
+  const effects = Object.entries(EFFECTS).map(([k, [label, n]]) => `<button class="small ${b[k] ? 'on' : ''}" data-bt-effect="${k}" title="${b[k] ? 'Click to turn off' : `Click when it goes up (lasts ${n} turns)`}">${label}${b[k] ? `: ${b[k]} turn${b[k] === 1 ? '' : 's'} left` : ''}</button>`).join('');
 
   const oursOn = F.you.map(mineBy).filter(Boolean);
   const theirsOn = F.them.map(oppBy).filter((o) => o?.f);
-  const now = oursOn.length && theirsOn.length ? `
-    <section class="card turn1-card">
-      <h3>This turn: ${oursOn.map((m) => esc(m.f.name)).join(' + ')} vs ${theirsOn.map((o) => esc(o.f.name)).join(' + ')}</h3>
-      <ul class="t1-advice">${turnOneAdvice(ctx, oursOn, theirsOn, b.tailwind).map((s) => `<li>${s}</li>`).join('')}</ul>
-      ${hitTables(ctx, oursOn, theirsOn)}
-    </section>` : '';
+  const advice = oursOn.length && theirsOn.length ? turnOneAdvice(ctx, oursOn, theirsOn) : [];
+  const now = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === b.turn);
+  const clues = turnClues(ctx, now.map(([e]) => e));
+  const past = [...new Set(b.log.filter((e) => e.turn < b.turn).map((e) => e.turn))];
+  const earlier = past.length ? `
+    <details class="earlier"><summary>Earlier turns (${past.length})</summary>
+      ${past.map((t) => `<h5>Turn ${t}</h5><ol class="turn-log">${b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === t).map(([e, i]) => logLine(ctx, e, i)).join('')}</ol>`).join('')}
+    </details>` : '';
 
   const rows = theirLeft.filter((o) => o.f).map((o) => {
-    const duels = alive.map((m) => ({ m, d: duel(m.f, o.f, duelCtx(ctx, m.f, o.f, b.tailwind)) }));
+    const left = hpOf(o.tag);
+    const duels = alive.map((m) => ({ m, d: duel(m.f, o.f, duelCtx(ctx, m, o)) }));
     const wins = duels.filter((x) => x.d.win).sort((a, c) => a.d.taken - c.d.taken);
-    const before = alive.filter((m) => speedOf(o.f) > speedOf(m.f, b.tailwind)).map((m) => m.f.name);
+    const before = alive.filter((m) => goesFirst(ctx, theirSpe(ctx, o), ourSpe(ctx, m))).map((m) => m.f.name);
+    const finish = left < 100 ? alive.flatMap((m) => m.f.moves
+      .filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0 && damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left)
+      .map((mv) => `${m.f.name}'s ${mv.name}`)) : [];
     let text;
     if (wins.length) {
       text = `${duelText(wins[0].m.f.name, wins[0].d)}.${wins.length > 1 ? ` Also ${nameList(wins.slice(1).map((x) => x.m.f.name))}.` : ''}`;
     } else {
-      const most = alive.map((m) => ({ m, h: bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h).sort((a, c) => c.h.pct - a.h.pct)[0];
+      const most = alive.map((m) => ({ m, h: bestMove(m.f, o.f, duelCtx(ctx, m, o)) })).filter((x) => x.h).sort((a, c) => c.h.pct - a.h.pct)[0];
       text = `Nobody you have left beats it one-on-one.${most ? ` Most damage: ${most.m.f.name}'s ${most.h.move} (${roughPct(most.h.pct)}). Hit it with both.` : ''}`;
     }
-    const cls = wins.length ? (wins[0].d.taken <= 50 ? 'pt-strong' : 'pt-answered') : 'pt-open';
+    if (finish.length) text = `${nameList(finish)} finishes it first. ${text}`;
+    const cls = wins.length || finish.length ? (finish.length || wins[0].d.taken <= 50 ? 'pt-strong' : 'pt-answered') : 'pt-open';
     const where = ['on the field', 'in the back', 'may still come in'][place(o)];
-    return `<li class="${cls}"><img src="${o.info.sprite}" alt=""><div><b>${esc(o.info.name)}</b> <small class="muted">${where}</small>
+    return `<li class="${cls}"><img src="${o.info.sprite}" alt=""><div><b>${esc(o.info.name)}</b> <small class="muted">${where}${left < 100 ? ` · ~${left}% left` : ''}</small>
       <p>${esc(text)}${before.length ? ` <span class="muted">It moves before your ${esc(nameList(before))}.</span>` : ''}</p></div></li>`;
   }).join('');
   const ladder = [
-    ...alive.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f, b.tailwind), you: true, on: F.you.includes(m.p.id) })),
-    ...theirLeft.filter((o) => o.f).map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f), on: F.them.includes(o.key), unseen: !seen.has(o.key) })),
-  ].sort((a, c) => c.spe - a.spe);
+    ...alive.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: ourSpe(ctx, m), you: true, on: F.you.includes(m.p.id) })),
+    ...theirLeft.filter((o) => o.f).map((o) => ({ name: o.f.name, img: o.info.sprite, spe: theirSpe(ctx, o), on: F.them.includes(o.key), unseen: !seen.has(o.key) })),
+  ].sort((a, c) => (ctx.tr ? a.spe - c.spe : c.spe - a.spe));
+
   return `
     <section class="card field-card">
       <div class="bt-head">
-        <h3>Field</h3>
-        <button class="small ${b.tailwind ? 'on' : ''}" data-action="battle-tailwind">${b.tailwind ? 'Your Tailwind is up' : 'Your Tailwind is down'}</button>
+        <h3>Field <span class="muted">turn ${b.turn}</span></h3>
+        <div class="effects">${effects}</div>
       </div>
       <div class="fd-sides">
         ${side('You', 'you', ourSlots, ourBack, ourOut)}
         ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
       </div>
-      <p class="hint">When one faints, press Fainted, then click who comes in. To switch, press Switch, then click the replacement. Click a fainted one to undo.</p>
+      <p class="hint">Each turn, tap the moves in the order they were used, then click the target's HP bar where it is now: that logs both who was hit and how hard. Far left on the bar means fainted. Tailwind and Trick Room count down when you end the turn.</p>
     </section>
-    ${now}
+    <section class="card turn-card">
+      <div class="bt-head">
+        <h3>Turn ${b.turn}</h3>
+        <button class="primary small" data-action="end-turn">End turn ${b.turn} →</button>
+      </div>
+      <div class="turn-grid">
+        <div>
+          <h4>Suggested</h4>
+          <ul class="t1-advice">${advice.map((s) => `<li>${s}</li>`).join('') || '<li class="muted">Put one of yours and one of theirs on the field.</li>'}</ul>
+        </div>
+        <div>
+          <h4>What happened</h4>
+          ${aiming ? `<p class="aim-hint">Who did ${esc(tagName(ctx, aiming.by))}'s ${esc(aiming.move)} hit? Press “Hit by” on it or click its HP bar. <button class="link" data-bt-target="">Skip</button></p>` : ''}
+          <ol class="turn-log">${now.map(([e, i]) => logLine(ctx, e, i)).join('') || '<li class="muted">Nothing logged yet: tap a move on the field.</li>'}</ol>
+          ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
+          ${earlier}
+        </div>
+      </div>
+      ${oursOn.length && theirsOn.length ? `<details class="dmg-details"><summary>Damage tables</summary>${hitTables(ctx, oursOn, theirsOn)}</details>` : ''}
+    </section>
     <div class="bt-cols">
       <section class="card"><h3>Who handles what <span class="muted">${theirLeft.length} of theirs left</span></h3><ul class="bt-answers">${rows || '<li class="muted">Nothing left on their side.</li>'}</ul></section>
-      <section class="card"><h3>Speed now${b.tailwind ? ' <span class="muted">with your Tailwind</span>' : ''}</h3>
-        <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.on ? 'lead' : ''} ${r.unseen ? 'unseen' : ''}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}${r.on ? '<small>on field</small>' : ''}</li>`).join('')}</ol>
+      <section class="card"><h3>Speed now${ctx.tr ? ' <span class="muted">Trick Room: slowest first</span>' : ''}</h3>
+        <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.on ? 'lead' : ''} ${r.unseen ? 'unseen' : ''}"><b>${Math.round(r.spe)}</b><img src="${r.img}" alt="">${esc(r.name)}${r.on ? '<small>on field</small>' : ''}</li>`).join('')}</ol>
       </section>
     </div>
     <div class="step-nav">
@@ -1574,22 +1744,23 @@ function stepPlay(ctx) {
 }
 
 function battleSummary(ctx) {
-  const b = state.data.battle;
+  const b = ctx.b;
   const fainted = new Set(b.fainted);
-  const lost = ctx.mine.filter((m) => fainted.has(`you:${m.p.id}`)).map((m) => m.f.name);
+  const lost = ctx.mine.filter((m) => fainted.has(m.tag)).map((m) => m.f.name);
   const left = ctx.mine.length - lost.length;
   const backs = [...new Set(b.seen)].filter((k) => state.data.opponent.includes(k) && !b.leads.includes(k));
-  return { lost, left, backs, score: b.result === 'win' && ctx.mine.length ? `${left}-0` : null };
+  const turns = b.log.length ? Math.max(...b.log.map((e) => e.turn)) : 0;
+  return { lost, left, backs, turns, score: b.result === 'win' && ctx.mine.length ? `${left}-0` : null };
 }
 
 function stepDone(ctx) {
-  const b = state.data.battle;
+  const b = ctx.b;
   const s = battleSummary(ctx);
   return `
     <section class="card result-card ${b.result ?? ''}">
       <h3>${b.result === 'win' ? `Win${s.score ? ` ${s.score}` : ''}` : b.result === 'loss' ? 'Loss' : 'Result'}</h3>
       <p>${ctx.plan ? `${esc(ctx.plan.title)}: ` : ''}${ctx.mine.map((m) => esc(m.f.name)).join(', ')} vs ${state.data.opponent.map(esc).join(', ')}.</p>
-      <p class="muted">They led ${nameList(b.leads.map(esc)) || 'with ?'}${s.backs.length ? ` and brought ${nameList(s.backs.map(esc))}` : ''}. ${s.lost.length ? `You lost ${nameList(s.lost.map(esc))}.` : 'Nothing of yours fainted.'}</p>
+      <p class="muted">They led ${nameList(b.leads.map(esc)) || 'with ?'}${s.backs.length ? ` and brought ${nameList(s.backs.map(esc))}` : ''}. ${s.lost.length ? `You lost ${nameList(s.lost.map(esc))}.` : 'Nothing of yours fainted.'}${s.turns ? ` ${b.log.length} moves logged over ${s.turns} turn${s.turns === 1 ? '' : 's'}.` : ''}</p>
       <textarea rows="3" data-root-path="battle.note" placeholder="What happened? What would you do differently? (optional)">${esc(b.note)}</textarea>
       <div class="step-nav">
         <button data-battle-step="play">← Back</button>
@@ -1608,7 +1779,7 @@ function battleHistory() {
       <ul class="bt-history">${list.map((x) => `
         <li class="${x.result}">
           <b>${x.result === 'win' ? 'Win' : 'Loss'}${x.score ? ` ${x.score}` : ''}</b>
-          <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
+          <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}${x.turns?.length ? ` <span class="muted">· ${x.turns.length} moves logged</span>` : ''}
           ${x.note ? `<p>${esc(x.note)}</p>` : ''}
         </li>`).join('')}</ul>
     </section>`;
@@ -1616,7 +1787,7 @@ function battleHistory() {
 
 function saveBattle() {
   const ctx = battleCtx();
-  const b = state.data.battle;
+  const b = ctx.b;
   const s = battleSummary(ctx);
   state.data.battles.push({
     date: new Date().toISOString().slice(0, 10),
@@ -1628,6 +1799,7 @@ function saveBattle() {
     leads: [...b.leads],
     brought: [...new Set([...b.leads, ...b.seen])],
     fainted: [...b.fainted],
+    turns: b.log.map((e) => ({ ...e })),
     note: b.note.trim(),
   });
   state.data.battle = newBattle();
@@ -1637,20 +1809,87 @@ function saveBattle() {
   toast('Saved to the battle log');
 }
 
-function battleClick(t) {
+function faint(b, tag) {
+  const [side, ...rest] = tag.split(':');
+  const key = rest.join(':');
+  b.field[side] = b.field[side].filter((k) => k !== key);
+  if (!b.fainted.includes(tag)) b.fainted = [...b.fainted, tag];
+  b.hp[tag] = 0;
+}
+
+// Set HP and, if the last logged move this turn hit it, record the target and damage on that move.
+function setHp(b, tag, v) {
+  const prev = b.hp[tag] ?? 100;
+  b.hp[tag] = v;
+  const last = b.log.at(-1);
+  if (last && last.turn === b.turn && last.by !== tag && (v < prev || last.dmg?.[tag])) {
+    const ctx = battleCtx();
+    if (last.target === undefined && needsTarget(ctx, last)) last.target = tag;
+    const before = last.dmg?.[tag] ? last.dmg[tag].left + last.dmg[tag].drop : prev;
+    const dmg = { ...(last.dmg ?? {}) };
+    if (before - v > 0) dmg[tag] = { drop: before - v, left: v };
+    else delete dmg[tag];
+    last.dmg = dmg;
+  }
+  if (v === 0) faint(b, tag);
+}
+
+function logMove(b, by, move) {
+  b.log.push({ turn: b.turn, by, move });
+  if (move === 'Tailwind') b[by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = EFFECTS.tailwind[1];
+  if (move === 'Trick Room') b.trickRoom = b.trickRoom ? 0 : EFFECTS.trickRoom[1];
+}
+
+function undoLog(b, i) {
+  const [e] = b.log.splice(i, 1);
+  if (!e) return;
+  for (const [k, v] of Object.entries(e.dmg ?? {})) {
+    if (v.left === 0) {
+      b.fainted = b.fainted.filter((x) => x !== k);
+      const side = k.startsWith('you:') ? 'you' : 'them';
+      const key = k.slice(k.indexOf(':') + 1);
+      if (b.field[side].length < 2 && !b.field[side].includes(key)) b.field[side].push(key);
+    } else if (b.fainted.includes(k)) continue;
+    b.hp[k] = Math.min(100, hpOf(k) + v.drop);
+  }
+  if (e.move === 'Tailwind') b[e.by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = 0;
+  if (e.move === 'Trick Room') b.trickRoom = b.trickRoom ? 0 : EFFECTS.trickRoom[1];
+}
+
+function battleClick(t, e) {
   const b = state.data.battle;
   const d = t.dataset;
   if (d.battleStep) {
     b.step = d.battleStep;
     if (b.step === 'play') {
       const plan = activePlan();
-      const fresh = !b.fainted.length && !b.seen.length;
+      const fresh = !b.fainted.length && !b.seen.length && !b.log.length;
       if (fresh || !b.field.you.length) b.field.you = plan ? plan.slots.slice(0, 2).filter(Boolean) : [];
       if (fresh || !b.field.them.length) b.field.them = [...b.leads];
     }
+  } else if (d.battlePlan !== undefined) {
+    state.data.team.activePlan = Number(d.battlePlan);
+    state.scope = 'lineup';
   } else if (d.battleLead !== undefined) {
     b.leads = b.leads.includes(d.battleLead) ? b.leads.filter((k) => k !== d.battleLead) : [...b.leads, d.battleLead].slice(-2);
     b.field.them = [];
+  } else if (d.btHp) {
+    if (!e?.detail) return true;
+    const r = t.getBoundingClientRect();
+    const v = Math.max(0, Math.min(100, Math.round(((e.clientX - r.left) / r.width) * 20) * 5));
+    setHp(b, d.btHp, v);
+  } else if (d.btMove !== undefined) {
+    const move = d.btMove || prompt('Which move did it use?')?.trim();
+    if (!move) return true;
+    logMove(b, d.btBy, move);
+  } else if (d.btTarget !== undefined) {
+    const last = b.log.at(-1);
+    if (last) last.target = d.btTarget || null;
+  } else if (d.btUndo !== undefined) undoLog(b, Number(d.btUndo));
+  else if (d.btEffect) b[d.btEffect] = b[d.btEffect] ? 0 : EFFECTS[d.btEffect][1];
+  else if (d.action === 'end-turn') {
+    b.turn += 1;
+    for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
   } else if (d.btAct) {
     const { btSide: side, btKey: key } = d;
     const tag = `${side}:${key}`;
@@ -1663,15 +1902,15 @@ function battleClick(t) {
       b.field[side] = [...live, key];
       if (side === 'them' && !b.leads.includes(key) && !b.seen.includes(key)) b.seen = [...b.seen, key];
     } else if (d.btAct === 'out') b.field[side] = live.filter((k) => k !== key);
-    else if (d.btAct === 'faint') {
-      b.field[side] = live.filter((k) => k !== key);
-      b.fainted = [...b.fainted, tag];
-    } else if (d.btAct === 'revive') b.fainted = b.fainted.filter((x) => x !== tag);
+    else if (d.btAct === 'faint') faint(b, tag);
+    else if (d.btAct === 'revive') {
+      b.fainted = b.fainted.filter((x) => x !== tag);
+      delete b.hp[tag];
+    }
   } else if (d.battleResult) {
     b.result = d.battleResult;
     b.step = 'done';
-  } else if (d.action === 'battle-tailwind') b.tailwind = !b.tailwind;
-  else if (d.action === 'save-battle') return saveBattle();
+  } else if (d.action === 'save-battle') return saveBattle();
   else if (d.action === 'reset-battle') {
     if (!confirm('Start a new battle? This clears their team and this battle’s progress (finished battles stay in the log).')) return;
     state.data.battle = newBattle();
@@ -1856,7 +2095,6 @@ function teamPage() {
       </div>
     </div>
     ${gamePlans()}
-    ${state.data.opponent.length ? `<p class="hint">Fit icons are against the opponent on the <a data-page="battle">Battle page</a> (${state.data.opponent.map(esc).join(', ')}).</p>` : ''}
     <div class="page-head sub"><h3>Your team</h3></div>
     ${teamSheet()}
     <div class="page-head sub">
@@ -1950,16 +2188,17 @@ function teamSheet() {
   }).join('')}</div>`;
 }
 
-function planMon(id, n) {
+function planMon(id, n, link = true) {
   const p = byId(id);
   if (!p) return `<div class="plan-mon empty"><span class="plan-n">${n}</span><div class="plan-sprite noimg">?</div><span class="plan-name muted">Empty</span></div>`;
   const form = formFor(p);
+  const tag = link ? 'button' : 'div';
   return `
-    <button class="plan-mon" data-select="${p.id}" title="Open ${esc(p.species)}" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
+    <${tag} class="plan-mon" ${link ? `data-select="${p.id}" title="Open ${esc(p.species)}"` : ''} style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
       <span class="plan-n">${n}</span>
       ${form.spriteId ? `<img class="plan-sprite" src="${sprite(form.spriteId)}" alt="">` : '<div class="plan-sprite noimg">?</div>'}
       <span class="plan-name">${esc(p.nickname || p.species)}</span>
-    </button>`;
+    </${tag}>`;
 }
 
 const roughPct = (n) => `~${Math.min(100, Math.round(n))}%`;
@@ -1990,9 +2229,6 @@ function gamePlans() {
   const plans = state.data.team.plans;
   const editing = state.editPlans;
   const members = teamIds().map(byId);
-  const opps = opponents().filter((o) => o.attacks);
-  const fits = opps.length ? plans.map((plan) => planFit(plan, opps)) : [];
-  const best = rankPlans(fits)[0];
   const options = (sel) => `<option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nickname || p.species)}</option>`).join('')}`;
 
   const card = (plan, i) => {
@@ -2011,16 +2247,14 @@ function gamePlans() {
         </article>`;
     }
     const active = state.data.team.activePlan === i;
-    const fit = fits[i];
     return `
-      <article class="plan-card selectable ${active ? 'active' : ''}" data-plan="${i}" title="${active ? 'Click to stop using this lineup' : 'Click to use this lineup'}">
+      <article class="plan-card ${active ? 'active' : ''}">
         <header>
           <div class="plan-title-row">
             <h4>${esc(plan.title || 'Untitled')}</h4>
-            ${active ? '<span class="plan-badge on">In use</span>' : '<span class="plan-badge">Use</span>'}
+            ${active ? '<span class="plan-badge on">Picked for this battle</span>' : ''}
           </div>
           ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
-          ${fit ? fitBlock(fit, i === best) : ''}
         </header>
         <div class="plan-lineup">
           <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
@@ -2041,7 +2275,7 @@ function gamePlans() {
       </div>
     </div>
     <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>
-    ${fits.some(Boolean) && !editing ? fitLegend() : ''}`;
+    ${editing ? '' : '<p class="hint">Pick one for a match on the <a data-page="battle">Battle page</a>, where they are ranked against the opponent.</p>'}`;
 }
 
 const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads. Ties go to the higher plan in the list.</p>`;
@@ -2262,12 +2496,12 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-lead], [data-bt-act], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
 
-  if (battleClick(t) !== false) {
+  if (battleClick(t, e) !== false) {
     // handled by the battle page
   } else if (t.dataset.pickMove !== undefined) {
     const i = Number(t.dataset.pickMove);
@@ -2297,12 +2531,6 @@ document.addEventListener('click', (e) => {
     team.plans.splice(i, 1);
     if (team.activePlan === i) team.activePlan = null;
     else if (team.activePlan > i) team.activePlan--;
-    markEdited();
-  } else if (t.dataset.plan !== undefined) {
-    const i = Number(t.dataset.plan);
-    const team = state.data.team;
-    team.activePlan = team.activePlan === i ? null : i;
-    if (team.activePlan !== null) state.scope = 'lineup';
     markEdited();
   } else if (t.dataset.action === 'clear-opponent') {
     state.data.opponent = [];

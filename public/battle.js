@@ -152,10 +152,10 @@ export function damage(att, def, move, ctx = {}) {
 }
 
 const usable = (mon, ctx) => mon.moves.filter((m) => m.cls !== 'status' && !FIRST_TURN_ONLY.has(m.name) && !(SUN_ONLY.has(m.name) && ctx.weather !== 'sun'));
-const hitsToKO = (pct, def) => {
+const hitsToKO = (pct, def, hp = 100) => {
   if (!(pct > 0)) return Infinity;
-  const n = Math.ceil(100 / pct - 1e-9);
-  return n === 1 && def.endure ? 2 : n;
+  const n = Math.ceil(hp / pct - 1e-9);
+  return n === 1 && def.endure && hp >= 100 ? 2 : n;
 };
 export const speedOf = (mon, tailwind = false) => mon.stats.spe * (mon.item === 'Choice Scarf' ? 1.5 : 1) * (tailwind ? 2 : 1);
 
@@ -170,25 +170,26 @@ export function bestMove(att, def, ctx = {}) {
 }
 
 // One-on-one: can `us` KO `them` before being KO'd, if they reply with their best move?
-// ctx: { weather, tailwind } (tailwind = ours is up). Speed ties count against us.
+// ctx: { weather, tailwind, theirTailwind, trickRoom, ourHp, theirHp } (HP as % left, default 100). Speed ties count against us.
 export function duel(us, them, ctx = {}) {
   const ourSpe = speedOf(us, ctx.tailwind);
-  const theirSpe = speedOf(them);
+  const theirSpe = speedOf(them, ctx.theirTailwind);
+  const ourHp = ctx.ourHp ?? 100;
   const ours = usable(us, ctx).map((m) => ({ m, pct: damage(us, them, m, ctx) }));
   const theirs = usable(them, ctx).map((m) => ({ m, pct: damage(them, us, m, ctx) }));
   const outcome = (o, t) => {
-    const ourHits = hitsToKO(o?.pct, them);
-    const theirHits = hitsToKO(t?.pct, us);
+    const ourHits = hitsToKO(o?.pct, them, ctx.theirHp);
+    const theirHits = hitsToKO(t?.pct, us, ourHp);
     const op = o?.m.priority ?? 0;
     const tp = t?.m.priority ?? 0;
-    const first = op > tp || (op === tp && ourSpe > theirSpe);
+    const first = op > tp || (op === tp && (ctx.trickRoom ? ourSpe < theirSpe : ourSpe > theirSpe));
     const win = ourHits !== Infinity && (first ? ourHits <= theirHits : ourHits < theirHits);
     const landed = Math.min(theirHits, first ? ourHits - 1 : ourHits);
     return {
       win, first, ourHits, theirHits,
       ourMove: o?.m.name ?? null, ourPct: o?.pct ?? 0,
       theirMove: t?.m.name ?? null, theirPct: t?.pct ?? 0,
-      taken: Math.min(100, landed * (t?.pct ?? 0)),
+      taken: Math.min(ourHp, landed * (t?.pct ?? 0)),
     };
   };
   const value = (r) => (r.win ? 1000 : 0) - r.taken - (r.ourHits === Infinity ? 500 : r.ourHits * 5);
@@ -199,6 +200,31 @@ export function duel(us, them, ctx = {}) {
     if (!best || value(worst) > value(best)) best = worst;
   }
   return best;
+}
+
+// ---------- turn log clues ----------
+
+export const priorityOf = (mon, move) => (move.priority ?? 0) + (mon.ability === 'Prankster' && move.cls === 'status' ? 1 : 0);
+
+// a moved before b in the same turn. Returns { first, second } when that breaks the usual Speed order
+// (same priority bracket, a is slower), hinting at Choice Scarf, Tailwind, Trick Room or a different spread.
+// a, b: { mon, move, tailwind }. ctx: { trickRoom }.
+export function orderClue(a, b, ctx = {}) {
+  if (priorityOf(a.mon, a.move) !== priorityOf(b.mon, b.move)) return null;
+  const sa = speedOf(a.mon, a.tailwind);
+  const sb = speedOf(b.mon, b.tailwind);
+  if (sa === sb || (ctx.trickRoom ? sa < sb : sa > sb)) return null;
+  return { first: a.mon.name, second: b.mon.name, sa, sb };
+}
+
+// HP actually lost (drop, % of max) vs the estimate. left = HP % after the hit.
+// Returns { kind: 'more' | 'less', expected } or null when it's in the normal range.
+export function damageClue(att, def, move, drop, left, ctx = {}) {
+  const expected = damage(att, def, move, ctx);
+  if (!(expected > 0) || !(drop > 0)) return null;
+  if (drop > expected * 1.25 + 8) return { kind: 'more', expected };
+  if (left > 0 && drop < expected * 0.7 - 8) return { kind: 'less', expected };
+  return null;
 }
 
 // ---------- plan scoring ----------

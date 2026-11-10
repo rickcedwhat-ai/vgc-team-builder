@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { damage, duel, duelWeather, effectiveness, evaluatePlan, hitMult, rankPlans, calcStats } from '../public/battle.js';
+import { ours, theirs, roster, plan } from './fixtures.mjs';
+
+test('type chart: dual types multiply, abilities override', () => {
+  assert.equal(effectiveness('Rock', ['Fire', 'Flying']), 4);
+  assert.equal(effectiveness('Ground', ['Ground', 'Flying']), 0);
+  assert.equal(effectiveness('Fairy', ['Ghost', 'Poison']), 0.5);
+  assert.equal(effectiveness('Ground', ['Steel'], 'Levitate'), 0);
+});
+
+test('weather: Weather Ball takes the weather type, sand shields Rock types from special hits', () => {
+  assert.equal(hitMult({ name: 'Weather Ball', type: 'Normal', cls: 'special' }, ['Grass'], null, 'sun'), 3);
+  assert.equal(hitMult({ name: 'Moonblast', type: 'Fairy', cls: 'special' }, ['Rock', 'Dark'], null, 'sand'), 1.33);
+});
+
+test('Champions stats: HP = base + SP + 75, others scale with nature', () => {
+  const s = calcStats({ hp: 60, atk: 67, def: 85, spa: 77, spd: 75, spe: 116 }, { hp: 2, spa: 32, spe: 32 }, 'Timid');
+  assert.equal(s.hp, 137);
+  assert.equal(s.spe, 184);
+  assert.equal(s.atk, 78);
+});
+
+test('damage: Tyranitar Rock Slide on Mega Charizard Y is a big 4× hit', () => {
+  const pct = damage(ours('tyranitar'), theirs('Charizard'), ours('tyranitar').moves.find((m) => m.name === 'Rock Slide'));
+  assert.ok(pct > 100, `expected an OHKO, got ${pct.toFixed(0)}%`);
+});
+
+test('damage: Gliscor takes nothing from Ground or Electric moves', () => {
+  const g = ours('gliscor');
+  const steelix = theirs('Steelix');
+  const toxtricity = theirs('Toxtricity');
+  assert.equal(damage(steelix, g, steelix.moves.find((m) => m.name === 'High Horsepower')), 0);
+  assert.equal(damage(toxtricity, g, toxtricity.moves.find((m) => m.name === 'Overdrive')), 0);
+});
+
+test('duel: Gliscor beats Toxtricity one-on-one', () => {
+  assert.ok(duel(ours('gliscor'), theirs('Toxtricity')).win);
+});
+
+test('duel: Mega Steelix walls Gliscor alone (250 Def); Arcanine’s Flare Blitz is the answer', () => {
+  assert.equal(duel(ours('gliscor'), theirs('Steelix')).win, false);
+  assert.ok(duel(ours('arcanine'), theirs('Steelix')).win);
+});
+
+test('duel: Arcanine loses to Mega Gengar without Tailwind (the Nov 10 loss), wins with it', () => {
+  const plain = duel(ours('arcanine'), theirs('Gengar'));
+  assert.equal(plain.win, false);
+  assert.equal(plain.first, false, 'Gengar should move first');
+  assert.ok(duel(ours('arcanine'), theirs('Gengar'), { tailwind: true }).win);
+});
+
+test('duel: Extreme Speed is never picked against a Ghost', () => {
+  assert.notEqual(duel(ours('arcanine'), theirs('Gengar'), { tailwind: true }).ourMove, 'Extreme Speed');
+});
+
+test('duel: Focus Sash survives one hit', () => {
+  const w = ours('whimsicott');
+  const d = duel(theirs('Charizard'), w, { weather: 'sun' });
+  assert.ok(d.ourHits >= 2);
+});
+
+test('weather only counts when its setter is in the duel, and Cloud Nine cancels it', () => {
+  assert.equal(duelWeather(ours('arcanine'), theirs('Steelix')), null, 'Tyranitar’s sand should not boost Steelix vs Arcanine');
+  assert.equal(duelWeather(ours('tyranitar'), theirs('Steelix')), 'sand');
+  assert.equal(duelWeather(ours('arcanine'), theirs('Charizard')), 'sun', 'Mega Charizard Y brings its own sun');
+  assert.equal(duelWeather(ours('tyranitar'), theirs('Charizard')), 'sand', 'slower setter’s weather stays');
+  assert.equal(duelWeather(ours('tyranitar'), theirs('Drampa')), null);
+  assert.equal(duelWeather(ours('arcanine'), theirs('Steelix'), { weather: 'rain', fixed: true }), 'rain');
+});
+
+test('our own sand makes Mega Steelix win vs Arcanine (Sand Force), so it must not be assumed', () => {
+  assert.equal(duel(ours('arcanine'), theirs('Steelix'), { weather: 'sand' }).win, false);
+  assert.ok(duel(ours('arcanine'), theirs('Steelix'), { weather: duelWeather(ours('arcanine'), theirs('Steelix')) }).win);
+});
+
+const evalAll = (opps) => {
+  const theirTeam = opps.map(theirs);
+  const evals = roster.team.plans.map((p) => evaluatePlan(p.slots.map(ours), theirTeam));
+  return { evals, order: rankPlans(evals) };
+};
+
+test('lead order counts: vs Fake Out + sun leads, leading Gliscor beats leading Whimsicott with the same four', () => {
+  const { evals } = evalAll(['Incineroar', 'Torkoal', 'Tinkaton', 'Rillaboom', 'Sinistcha', 'Garchomp']);
+  const steel = evals[roster.team.plans.indexOf(plan('Steel'))];
+  const sun = evals[roster.team.plans.indexOf(plan('Sun'))];
+  assert.ok(sun.score > steel.score, `sun ${sun.score} vs steel ${steel.score}`);
+});
+
+test('only one best fit even when two plans bring the same four', () => {
+  const { order } = evalAll(['Volcarona', "Sirfetch'd", 'Steelix', 'Drampa', 'Tauros', 'Scovillain']);
+  assert.equal(order.length, roster.team.plans.length);
+  assert.equal(new Set(order).size, order.length);
+});
+
+test('exactly one best fit, and every plan gets reasons for each opponent', () => {
+  const { evals, order } = evalAll(['Charizard', 'Steelix', 'Whimsicott', 'Gengar', 'Drampa', 'Azumarill']);
+  assert.equal(new Set(order).size, roster.team.plans.length);
+  for (const e of evals) assert.equal(e.rows.length, 6);
+});
+
+test('vs the Mega Gengar / Charizard team (the Nov 10 loss), Default with Tyranitar + Sylveon ranks first', () => {
+  const { evals, order } = evalAll(['Charizard', 'Steelix', 'Whimsicott', 'Gengar', 'Drampa', 'Azumarill']);
+  assert.equal(roster.team.plans[order[0]].title, 'Default', `order: ${order.map((i) => roster.team.plans[i].title).join(' > ')}`);
+  const fighting = evals[roster.team.plans.indexOf(plan('Fighting'))];
+  assert.notEqual(fighting.rows.find((r) => r.o.name === 'Charizard').status, 'strong', 'Fighting/Ground has no clean Charizard answer');
+  const gengar = evals[order[0]].rows.find((r) => r.o.name === 'Gengar');
+  assert.equal(gengar.answers[0].p.name, 'Tyranitar');
+});
+
+test('Fake Out leads flag your Tailwind setter', () => {
+  const e = evaluatePlan(plan('Default').slots.map(ours), ['Incineroar', 'Torkoal', 'Rillaboom', 'Tinkaton'].map(theirs));
+  assert.ok(e.notes.some((n) => n.kind === 'fakeout'));
+});

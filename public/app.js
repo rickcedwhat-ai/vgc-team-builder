@@ -1,39 +1,11 @@
-const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+import {
+  STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES,
+  effectiveness, calcStats, hitMult, evaluatePlan, rankPlans,
+} from './battle.js';
+
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
 const MAX_SP_TOTAL = 66;
 const MAX_SP_STAT = 32;
-
-const NATURES = {
-  Hardy: [], Docile: [], Serious: [], Bashful: [], Quirky: [],
-  Lonely: ['atk', 'def'], Brave: ['atk', 'spe'], Adamant: ['atk', 'spa'], Naughty: ['atk', 'spd'],
-  Bold: ['def', 'atk'], Relaxed: ['def', 'spe'], Impish: ['def', 'spa'], Lax: ['def', 'spd'],
-  Timid: ['spe', 'atk'], Hasty: ['spe', 'def'], Jolly: ['spe', 'spa'], Naive: ['spe', 'spd'],
-  Modest: ['spa', 'atk'], Mild: ['spa', 'def'], Quiet: ['spa', 'spe'], Rash: ['spa', 'spd'],
-  Calm: ['spd', 'atk'], Gentle: ['spd', 'def'], Sassy: ['spd', 'spe'], Careful: ['spd', 'spa'],
-};
-
-const TYPES = ['Normal', 'Fire', 'Water', 'Electric', 'Grass', 'Ice', 'Fighting', 'Poison', 'Ground', 'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy'];
-
-const CHART = {
-  Normal: { nve: ['Rock', 'Steel'], immune: ['Ghost'] },
-  Fire: { se: ['Grass', 'Ice', 'Bug', 'Steel'], nve: ['Fire', 'Water', 'Rock', 'Dragon'] },
-  Water: { se: ['Fire', 'Ground', 'Rock'], nve: ['Water', 'Grass', 'Dragon'] },
-  Electric: { se: ['Water', 'Flying'], nve: ['Electric', 'Grass', 'Dragon'], immune: ['Ground'] },
-  Grass: { se: ['Water', 'Ground', 'Rock'], nve: ['Fire', 'Grass', 'Poison', 'Flying', 'Bug', 'Dragon', 'Steel'] },
-  Ice: { se: ['Grass', 'Ground', 'Flying', 'Dragon'], nve: ['Fire', 'Water', 'Ice', 'Steel'] },
-  Fighting: { se: ['Normal', 'Ice', 'Rock', 'Dark', 'Steel'], nve: ['Poison', 'Flying', 'Psychic', 'Bug', 'Fairy'], immune: ['Ghost'] },
-  Poison: { se: ['Grass', 'Fairy'], nve: ['Poison', 'Ground', 'Rock', 'Ghost'], immune: ['Steel'] },
-  Ground: { se: ['Fire', 'Electric', 'Poison', 'Rock', 'Steel'], nve: ['Grass', 'Bug'], immune: ['Flying'] },
-  Flying: { se: ['Grass', 'Fighting', 'Bug'], nve: ['Electric', 'Rock', 'Steel'] },
-  Psychic: { se: ['Fighting', 'Poison'], nve: ['Psychic', 'Steel'], immune: ['Dark'] },
-  Bug: { se: ['Grass', 'Psychic', 'Dark'], nve: ['Fire', 'Fighting', 'Poison', 'Flying', 'Ghost', 'Steel', 'Fairy'] },
-  Rock: { se: ['Fire', 'Ice', 'Flying', 'Bug'], nve: ['Fighting', 'Ground', 'Steel'] },
-  Ghost: { se: ['Psychic', 'Ghost'], nve: ['Dark'], immune: ['Normal'] },
-  Dragon: { se: ['Dragon'], nve: ['Steel'], immune: ['Fairy'] },
-  Dark: { se: ['Psychic', 'Ghost'], nve: ['Fighting', 'Dark', 'Fairy'] },
-  Steel: { se: ['Ice', 'Rock', 'Fairy'], nve: ['Fire', 'Water', 'Electric', 'Steel'] },
-  Fairy: { se: ['Fighting', 'Dragon', 'Dark'], nve: ['Fire', 'Poison', 'Steel'] },
-};
 
 const TYPE_COLORS = {
   Normal: '#828282', Fire: '#e4613e', Water: '#3a9de2', Electric: '#dfbc28', Grass: '#439837', Ice: '#47c8c8',
@@ -46,17 +18,6 @@ const CATEGORY_ICONS = {
   special: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#5f8fff" stroke-width="2.6"/><circle cx="12" cy="12" r="5" fill="none" stroke="#5f8fff" stroke-width="2.6"/><circle cx="12" cy="12" r="1.6" fill="#5f8fff"/></svg>',
   status: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#b3b8c4" stroke-width="2.4"/><path d="M12 2.5a4.75 4.75 0 0 1 0 9.5a4.75 4.75 0 0 0 0 9.5a9.5 9.5 0 0 1 0-19z" fill="#b3b8c4"/></svg>',
 };
-
-const ABILITY_DEFENSE = {
-  Levitate: { Ground: 0 }, 'Earth Eater': { Ground: 0 },
-  'Flash Fire': { Fire: 0 }, 'Well-Baked Body': { Fire: 0 }, Heatproof: { Fire: 0.5 },
-  'Water Absorb': { Water: 0 }, 'Storm Drain': { Water: 0 }, 'Dry Skin': { Water: 0, Fire: 1.25 },
-  'Volt Absorb': { Electric: 0 }, 'Lightning Rod': { Electric: 0 }, 'Motor Drive': { Electric: 0 },
-  'Sap Sipper': { Grass: 0 }, 'Thick Fat': { Fire: 0.5, Ice: 0.5 }, 'Purifying Salt': { Ghost: 0.5 },
-  'Water Bubble': { Fire: 0.5 },
-};
-
-const ATE_ABILITIES = { Pixilate: 'Fairy', Aerilate: 'Flying', Refrigerate: 'Ice', Galvanize: 'Electric' };
 
 const ITEMS = [
   'Focus Sash', 'Sitrus Berry', 'Lum Berry', 'Leftovers', 'Choice Scarf', 'Choice Specs', 'Choice Band', 'Life Orb',
@@ -225,17 +186,6 @@ function formFor(p) {
   return { types: p.types, baseStats: p.baseStats, abilityOverride: null, spriteId: p.dexId };
 }
 
-function calcStats(base, sp, nature) {
-  const [up, down] = NATURES[nature] ?? [];
-  const out = {};
-  for (const s of STATS) {
-    const b = Number(base[s]) || 0;
-    const v = Number(sp[s]) || 0;
-    if (s === 'hp') out[s] = b + v + 75;
-    else out[s] = Math.floor((b + v + 20) * (s === up ? 1.1 : s === down ? 0.9 : 1));
-  }
-  return out;
-}
 
 function statsFor(p, mode = state.mode) {
   const b = buildFor(p, mode);
@@ -270,18 +220,6 @@ function planCost(p) {
   return { lines, total: lines.reduce((s, l) => s + l.vp, 0) };
 }
 
-function effectiveness(atkType, defTypes, ability) {
-  let m = 1;
-  const row = CHART[atkType];
-  for (const t of defTypes) {
-    if (row.immune?.includes(t)) m *= 0;
-    else if (row.se?.includes(t)) m *= 2;
-    else if (row.nve?.includes(t)) m *= 0.5;
-  }
-  const mod = ABILITY_DEFENSE[ability]?.[atkType];
-  if (mod !== undefined) m = mod === 0 ? 0 : m * mod;
-  return m;
-}
 
 function activeAbility(p) {
   return formFor(p).abilityOverride ?? buildFor(p).ability;
@@ -499,14 +437,6 @@ const opponents = () => state.data.opponent.map(oppInfo);
 
 const SPEED_MOVES = ['Fake Out', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb'];
 
-const WEATHER_ABILITIES = { Drought: 'sun', Drizzle: 'rain', 'Sand Stream': 'sand', 'Snow Warning': 'snow', 'Orichalcum Pulse': 'sun' };
-const WEATHER = {
-  sun: { label: 'Sun', icon: '☀️', ball: 'Fire', boost: { Fire: 1.5, Water: 0.5 } },
-  rain: { label: 'Rain', icon: '🌧️', ball: 'Water', boost: { Water: 1.5, Fire: 0.5 } },
-  sand: { label: 'Sand', icon: '🏜️', ball: 'Rock', boost: {}, guard: { type: 'Rock', cls: 'special' } },
-  snow: { label: 'Snow', icon: '❄️', ball: 'Ice', boost: {}, guard: { type: 'Ice', cls: 'physical' } },
-};
-const WEATHER_MOVES = { 'Sunny Day': 'sun', 'Rain Dance': 'rain', Sandstorm: 'sand', Snowscape: 'snow', 'Chilly Reception': 'snow' };
 const moveKey = (a) => (a.name === 'Weather Ball' ? a.name : a.type);
 
 // Their weather comes from abilities first (always on), then weather moves; ours from lineup abilities.
@@ -524,15 +454,6 @@ function weatherFor(lineup, opps) {
   return state.weather === 'auto' ? autoWeather(lineup, opps).kind : state.weather === 'none' ? null : state.weather;
 }
 
-// Effective multiplier: type chart × weather power change × sand/snow defense boost.
-function hitMult(move, defTypes, ability, kind) {
-  const w = WEATHER[kind];
-  const type = move.name === 'Weather Ball' && w ? w.ball : move.type;
-  let m = effectiveness(type, defTypes, ability);
-  if (w) m *= w.boost[type] ?? 1;
-  if (w?.guard && move.cls === w.guard.cls && defTypes.includes(w.guard.type)) m /= 1.5;
-  return Math.round(m * 100) / 100;
-}
 
 function bestThreat(o, p, kind) {
   let best = null;
@@ -563,17 +484,42 @@ function bestHitOn(p, o, kind) {
 
 const defTypesOf = (p) => formFor(p).types.filter(Boolean);
 
+const SPREAD_TARGETS = ['all-opponents', 'all-other-pokemon'];
+
+function ourFighter(p) {
+  const b = buildFor(p);
+  const ability = activeAbility(p);
+  const moves = b.moves.map((name) => {
+    const i = name ? ready(lookup('move', name)) : null;
+    return i && { name, type: i.type, cls: i.cls, power: i.power, priority: i.priority ?? 0, spread: SPREAD_TARGETS.includes(i.target) };
+  }).filter(Boolean);
+  return {
+    id: p.id, name: p.nickname || p.species, types: defTypesOf(p), ability, item: b.item, stats: statsFor(p), moves,
+    endure: b.item === 'Focus Sash' || ability === 'Sturdy', weather: WEATHER_ABILITIES[ability] ?? null,
+  };
+}
+
+// Their likely set: Mega if most players use it, top-4 moves plus anything 20%+ run, the usual item if 50%+ hold it.
+function theirFighter(o) {
+  const m = o.meta;
+  const stats = o.mega?.stats ?? m?.stats;
+  if (!stats) return null;
+  const item = o.mega ? null : m.items[0]?.pct >= 50 ? m.items[0].name : null;
+  return {
+    name: o.name, sprite: o.sprite, types: o.defTypes, ability: o.defAbility, item, stats, lead: o.lead,
+    endure: item === 'Focus Sash' || o.defAbility === 'Sturdy', weather: o.setter?.sure ? o.setter.kind : null,
+    moves: m.moves.filter((mv, i) => i < 4 || mv.pct >= 20).map((mv) => ({
+      name: mv.name, type: mv.type, cls: mv.cat.toLowerCase(), power: mv.power, priority: mv.priority ?? 0, spread: !!mv.spread, hits: mv.hits, pct: mv.pct,
+    })),
+  };
+}
+
 function planFit(plan, opps) {
   const lineup = plan.slots.map(byId).filter(Boolean);
-  const kind = weatherFor(lineup, opps);
-  const hitters = opps.map((o) => lineup.filter((p) => bestHitOn(p, o, kind)?.m >= 2).length);
-  const covered = hitters.filter(Boolean).length;
-  const weak = opps.reduce((sum, o) => sum + lineup.reduce((s, p) => {
-    const m = bestThreat(o, p, kind)?.m ?? 1;
-    return s + (m >= 4 ? 2 : m >= 2 ? 1 : 0);
-  }, 0), 0);
-  const depth = hitters.reduce((a, b) => a + b, 0);
-  return { covered, weak, score: covered * 2 + depth - weak };
+  const theirs = opps.map(theirFighter).filter(Boolean);
+  if (lineup.length < 2 || !theirs.length) return null;
+  const fixed = state.weather !== 'auto';
+  return evaluatePlan(lineup.map(ourFighter), theirs, { fixed, weather: fixed ? weatherFor(lineup, opps) : autoWeather(lineup, opps).theirs ?? null });
 }
 
 const activePlan = () => state.data.team.plans[state.data.team.activePlan] ?? null;
@@ -1631,13 +1577,37 @@ function planMon(id, n) {
     </button>`;
 }
 
+const roughPct = (n) => `~${Math.min(100, Math.round(n))}%`;
+
+function duelText(name, d) {
+  const ko = d.ourHits === 1 ? `KOs in one hit with ${d.ourMove}` : `KOs in ${d.ourHits} hits with ${d.ourMove} (${roughPct(d.ourPct)} each)`;
+  return `${name} ${d.first ? 'moves first and ' : ''}${ko}, ${d.taken < 1 ? 'taking no damage' : `taking ${roughPct(d.taken)}`}`;
+}
+
+function fitRowText(r) {
+  const top = r.answers[0];
+  if (top) return `${r.o.name}: ${duelText(top.p.name, top.d)}${r.answers.length > 1 ? `. Also beaten by ${nameList(r.answers.slice(1).map((a) => a.p.name))}` : ''}.`;
+  if (r.status === 'tailwind') return `${r.o.name}: only with Tailwind up. ${duelText(r.tailwind[0].p.name, r.tailwind[0].tw)}.`;
+  return `${r.o.name}: nothing in this lineup beats it one-on-one${r.beats.length ? `, and it beats ${nameList(r.beats.map((p) => p.name))}` : ''}.`;
+}
+
+function fitLeadText(fit) {
+  if (!fit.leads.length) return '';
+  const parts = fit.leads.map((l) => (l.by.length ? `${l.o.name}: ${nameList(l.by.map((p) => p.name))} beat${l.by.length > 1 ? '' : 's'} it`
+    : l.beatsBoth ? `${l.o.name} beats both your leads` : `${l.o.name}: no clean answer up front`));
+  const notes = fit.notes.map((n) => (n.kind === 'fakeout'
+    ? `${nameList(n.by.map((o) => o.name))} may Fake Out ${n.setter.name}: Protect it turn 1`
+    : 'Both are slower than your leads: no Tailwind needed turn 1'));
+  return `Vs likely leads ${fit.leads.map((l) => l.o.name).join(' + ')}: ${[...parts, ...notes].join('. ')}.`;
+}
+
 function gamePlans() {
   const plans = state.data.team.plans;
   const editing = state.editPlans;
   const members = teamIds().map(byId);
   const opps = opponents().filter((o) => o.attacks);
   const fits = opps.length ? plans.map((plan) => planFit(plan, opps)) : [];
-  const bestScore = fits.length ? Math.max(...fits.map((f) => f.score)) : null;
+  const best = rankPlans(fits)[0];
   const options = (sel) => `<option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nickname || p.species)}</option>`).join('')}`;
 
   const card = (plan, i) => {
@@ -1665,11 +1635,7 @@ function gamePlans() {
             ${active ? '<span class="plan-badge on">In use</span>' : '<span class="plan-badge">Use</span>'}
           </div>
           ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
-          ${fit ? `<div class="plan-fit">
-            <span class="fit-pos" title="Opponents at least one of these four hits super-effectively">Hits ${fit.covered}/${opps.length}</span>
-            <span class="fit-neg" title="Times their same-type attacks hit one of these four super-effectively (4× counts twice)">${fit.weak} weak spot${fit.weak === 1 ? '' : 's'}</span>
-            ${fit.score === bestScore ? '<span class="fit-best">Best fit</span>' : ''}
-          </div>` : ''}
+          ${fit ? fitBlock(fit, i === best, active) : ''}
         </header>
         <div class="plan-lineup">
           <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
@@ -1689,7 +1655,24 @@ function gamePlans() {
         <button class="${editing ? 'on' : ''}" data-action="toggle-plan-edit">${editing ? 'Done' : 'Edit'}</button>
       </div>
     </div>
-    <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>`;
+    <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>
+    ${fits.some(Boolean) && !editing ? `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads. Ties go to the higher plan in the list.</p>` : ''}`;
+}
+
+function fitBlock(fit, best, active) {
+  const names = (status) => fit.rows.filter((r) => r.status === status).map((r) => esc(r.o.name));
+  const open = names('open');
+  const tw = names('tailwind');
+  return `
+    <div class="plan-fit">
+      <span class="fit-pos" title="Opponents a Pokémon in this lineup beats one-on-one">Beats ${fit.answered}/${fit.rows.length}</span>
+      ${tw.length ? `<span class="fit-mid" title="Only beaten once Tailwind is up">Needs Tailwind: ${tw.join(', ')}</span>` : ''}
+      ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
+      ${best ? '<span class="fit-best">Best fit</span>' : ''}
+    </div>
+    <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>
+    ${best || active ? `<ul class="plan-why">${fit.rows.map((r) => `<li class="pt-${r.status}">${esc(fitRowText(r))}</li>`).join('')}</ul>` : ''}
+    ${fit.leads.length ? `<p class="plan-leads">${esc(fitLeadText(fit))}</p>` : ''}`;
 }
 
 function inventoryCard() {

@@ -3,6 +3,8 @@
 Shared source of truth for the user's Pokémon Champions roster. The user edits it in the browser UI; agents edit `data/roster.json` directly. The UI polls the file every ~1.5s and reloads when it changes, so both sides always see the same data.
 
 - Run: `npm run dev` (http://localhost:5188, override with `PORT`). Zero dependencies.
+- Battle math (type chart, stats, damage estimates, one-on-one duels, plan scoring) lives in `public/battle.js` as pure functions; the UI in `public/app.js` only adapts roster/meta data into fighters. Test it with `npm test` (Node's built-in runner, real `meta.json` + roster data). Add a test when you change scoring.
+- "Best fit" on a game plan: each lineup member is dueled one-on-one against each opponent's usual Smogon set (damage, Speed, priority, Focus Sash/Sturdy, Intimidate, weather only when its setter is in the duel). Opponents are marked beaten with half HP or less lost / beaten / only with Tailwind / open. Lead pairs also score against the opponent's two most likely leads (plus a small penalty for leading a Tailwind setter into likely Fake Out). Ties go to the higher plan.
 - The server refuses UI saves that would overwrite a newer file on disk (409), so agent edits are never clobbered.
 - Every UI save snapshots the previous file into `data/history/` (at most one per minute, last 100 kept).
 

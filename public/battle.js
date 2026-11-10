@@ -1,0 +1,263 @@
+// Battle math shared by the UI and the tests: type chart, stats, damage estimates, one-on-one duels and plan scoring.
+// Everything here is pure: fighters are plain objects, no DOM or app state.
+//
+// Fighter: { name, types, ability, item, stats: {hp, atk, def, spa, spd, spe}, endure, lead?, moves: [Move] }
+// Move:    { name, type, cls: 'physical' | 'special' | 'status', power, priority?, spread?, hits?, pct? }
+
+export const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+
+export const NATURES = {
+  Hardy: [], Docile: [], Serious: [], Bashful: [], Quirky: [],
+  Lonely: ['atk', 'def'], Brave: ['atk', 'spe'], Adamant: ['atk', 'spa'], Naughty: ['atk', 'spd'],
+  Bold: ['def', 'atk'], Relaxed: ['def', 'spe'], Impish: ['def', 'spa'], Lax: ['def', 'spd'],
+  Timid: ['spe', 'atk'], Hasty: ['spe', 'def'], Jolly: ['spe', 'spa'], Naive: ['spe', 'spd'],
+  Modest: ['spa', 'atk'], Mild: ['spa', 'def'], Quiet: ['spa', 'spe'], Rash: ['spa', 'spd'],
+  Calm: ['spd', 'atk'], Gentle: ['spd', 'def'], Sassy: ['spd', 'spe'], Careful: ['spd', 'spa'],
+};
+
+export const TYPES = ['Normal', 'Fire', 'Water', 'Electric', 'Grass', 'Ice', 'Fighting', 'Poison', 'Ground', 'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy'];
+
+export const CHART = {
+  Normal: { nve: ['Rock', 'Steel'], immune: ['Ghost'] },
+  Fire: { se: ['Grass', 'Ice', 'Bug', 'Steel'], nve: ['Fire', 'Water', 'Rock', 'Dragon'] },
+  Water: { se: ['Fire', 'Ground', 'Rock'], nve: ['Water', 'Grass', 'Dragon'] },
+  Electric: { se: ['Water', 'Flying'], nve: ['Electric', 'Grass', 'Dragon'], immune: ['Ground'] },
+  Grass: { se: ['Water', 'Ground', 'Rock'], nve: ['Fire', 'Grass', 'Poison', 'Flying', 'Bug', 'Dragon', 'Steel'] },
+  Ice: { se: ['Grass', 'Ground', 'Flying', 'Dragon'], nve: ['Fire', 'Water', 'Ice', 'Steel'] },
+  Fighting: { se: ['Normal', 'Ice', 'Rock', 'Dark', 'Steel'], nve: ['Poison', 'Flying', 'Psychic', 'Bug', 'Fairy'], immune: ['Ghost'] },
+  Poison: { se: ['Grass', 'Fairy'], nve: ['Poison', 'Ground', 'Rock', 'Ghost'], immune: ['Steel'] },
+  Ground: { se: ['Fire', 'Electric', 'Poison', 'Rock', 'Steel'], nve: ['Grass', 'Bug'], immune: ['Flying'] },
+  Flying: { se: ['Grass', 'Fighting', 'Bug'], nve: ['Electric', 'Rock', 'Steel'] },
+  Psychic: { se: ['Fighting', 'Poison'], nve: ['Psychic', 'Steel'], immune: ['Dark'] },
+  Bug: { se: ['Grass', 'Psychic', 'Dark'], nve: ['Fire', 'Fighting', 'Poison', 'Flying', 'Ghost', 'Steel', 'Fairy'] },
+  Rock: { se: ['Fire', 'Ice', 'Flying', 'Bug'], nve: ['Fighting', 'Ground', 'Steel'] },
+  Ghost: { se: ['Psychic', 'Ghost'], nve: ['Dark'], immune: ['Normal'] },
+  Dragon: { se: ['Dragon'], nve: ['Steel'], immune: ['Fairy'] },
+  Dark: { se: ['Psychic', 'Ghost'], nve: ['Fighting', 'Dark', 'Fairy'] },
+  Steel: { se: ['Ice', 'Rock', 'Fairy'], nve: ['Fire', 'Water', 'Electric', 'Steel'] },
+  Fairy: { se: ['Fighting', 'Dragon', 'Dark'], nve: ['Fire', 'Poison', 'Steel'] },
+};
+
+export const ABILITY_DEFENSE = {
+  Levitate: { Ground: 0 }, 'Earth Eater': { Ground: 0 },
+  'Flash Fire': { Fire: 0 }, 'Well-Baked Body': { Fire: 0 }, Heatproof: { Fire: 0.5 },
+  'Water Absorb': { Water: 0 }, 'Storm Drain': { Water: 0 }, 'Dry Skin': { Water: 0, Fire: 1.25 },
+  'Volt Absorb': { Electric: 0 }, 'Lightning Rod': { Electric: 0 }, 'Motor Drive': { Electric: 0 },
+  'Sap Sipper': { Grass: 0 }, 'Thick Fat': { Fire: 0.5, Ice: 0.5 }, 'Purifying Salt': { Ghost: 0.5 },
+  'Water Bubble': { Fire: 0.5 },
+};
+
+export const ATE_ABILITIES = { Pixilate: 'Fairy', Aerilate: 'Flying', Refrigerate: 'Ice', Galvanize: 'Electric' };
+
+export const WEATHER_ABILITIES = { Drought: 'sun', Drizzle: 'rain', 'Sand Stream': 'sand', 'Snow Warning': 'snow', 'Orichalcum Pulse': 'sun' };
+export const WEATHER = {
+  sun: { label: 'Sun', icon: '☀️', ball: 'Fire', boost: { Fire: 1.5, Water: 0.5 } },
+  rain: { label: 'Rain', icon: '🌧️', ball: 'Water', boost: { Water: 1.5, Fire: 0.5 } },
+  sand: { label: 'Sand', icon: '🏜️', ball: 'Rock', boost: {}, guard: { type: 'Rock', cls: 'special' } },
+  snow: { label: 'Snow', icon: '❄️', ball: 'Ice', boost: {}, guard: { type: 'Ice', cls: 'physical' } },
+};
+export const WEATHER_MOVES = { 'Sunny Day': 'sun', 'Rain Dance': 'rain', Sandstorm: 'sand', Snowscape: 'snow', 'Chilly Reception': 'snow' };
+
+export function effectiveness(atkType, defTypes, ability) {
+  let m = 1;
+  const row = CHART[atkType];
+  for (const t of defTypes) {
+    if (row.immune?.includes(t)) m *= 0;
+    else if (row.se?.includes(t)) m *= 2;
+    else if (row.nve?.includes(t)) m *= 0.5;
+  }
+  const mod = ABILITY_DEFENSE[ability]?.[atkType];
+  if (mod !== undefined) m = mod === 0 ? 0 : m * mod;
+  return m;
+}
+
+export function calcStats(base, sp, nature) {
+  const [up, down] = NATURES[nature] ?? [];
+  const out = {};
+  for (const s of STATS) {
+    const b = Number(base[s]) || 0;
+    const v = Number(sp[s]) || 0;
+    if (s === 'hp') out[s] = b + v + 75;
+    else out[s] = Math.floor((b + v + 20) * (s === up ? 1.1 : s === down ? 0.9 : 1));
+  }
+  return out;
+}
+
+// Effective multiplier: type chart × weather power change × sand/snow defense boost.
+export function hitMult(move, defTypes, ability, kind) {
+  const w = WEATHER[kind];
+  const type = move.name === 'Weather Ball' && w ? w.ball : move.type;
+  let m = effectiveness(type, defTypes, ability);
+  if (w) m *= w.boost[type] ?? 1;
+  if (w?.guard && move.cls === w.guard.cls && defTypes.includes(w.guard.type)) m /= 1.5;
+  return Math.round(m * 100) / 100;
+}
+
+// ---------- damage ----------
+
+const TYPE_ITEMS = {
+  Charcoal: 'Fire', 'Mystic Water': 'Water', 'Miracle Seed': 'Grass', Magnet: 'Electric', 'Never-Melt Ice': 'Ice',
+  'Black Belt': 'Fighting', 'Poison Barb': 'Poison', 'Soft Sand': 'Ground', 'Sharp Beak': 'Flying', 'Twisted Spoon': 'Psychic',
+  'Silver Powder': 'Bug', 'Hard Stone': 'Rock', 'Spell Tag': 'Ghost', 'Dragon Fang': 'Dragon', 'Black Glasses': 'Dark',
+  'Metal Coat': 'Steel', 'Silk Scarf': 'Normal', 'Fairy Feather': 'Fairy',
+};
+// Moves whose listed power is 0 / variable, at a typical value.
+const POWER = { 'Heavy Slam': 100, 'Heat Crash': 100, 'Low Kick': 80, 'Grass Knot': 80, Eruption: 150, 'Water Spout': 150, 'Knock Off': 97 };
+const FIXED = { 'Seismic Toss': 50, 'Night Shade': 50 };
+const FIRST_TURN_ONLY = new Set(['Fake Out', 'First Impression']);
+const SUN_ONLY = new Set(['Solar Beam', 'Solar Blade']);
+
+// Average damage as % of the defender's max HP. ctx: { weather }.
+export function damage(att, def, move, ctx = {}) {
+  const w = WEATHER[ctx.weather];
+  let type = move.type;
+  let power = POWER[move.name] ?? move.power;
+  if (move.name === 'Weather Ball' && w) {
+    type = w.ball;
+    power = 100;
+  }
+  const ate = ATE_ABILITIES[att.ability];
+  if (ate && type === 'Normal' && move.cls !== 'status') {
+    type = ate;
+    power *= 1.2;
+  }
+  const eff = effectiveness(type, def.types, def.ability);
+  if (!eff) return 0;
+  if (FIXED[move.name]) return Math.min(100, (FIXED[move.name] / def.stats.hp) * 100);
+  if (!power || move.cls === 'status') return 0;
+
+  const physical = move.cls === 'physical';
+  let a = move.name === 'Body Press' ? att.stats.def : move.name === 'Foul Play' ? def.stats.atk : physical ? att.stats.atk : att.stats.spa;
+  let d = physical ? def.stats.def : def.stats.spd;
+  if (physical && (att.ability === 'Huge Power' || att.ability === 'Pure Power')) a *= 2;
+  if (physical && att.item === 'Choice Band') a *= 1.5;
+  if (!physical && att.item === 'Choice Specs') a *= 1.5;
+  if (!physical && att.ability === 'Solar Power' && ctx.weather === 'sun') a *= 1.5;
+  if (physical && def.ability === 'Intimidate' && att.ability !== 'Hyper Cutter') a *= 2 / 3;
+  if (w?.guard && move.cls === w.guard.cls && def.types.includes(w.guard.type)) d *= 1.5;
+  if (att.ability === 'Technician' && power <= 60) power *= 1.5;
+  if (att.ability === 'Tough Claws' && physical) power *= 1.3;
+  if (att.ability === 'Sand Force' && ctx.weather === 'sand' && ['Rock', 'Ground', 'Steel'].includes(type)) power *= 1.3;
+  if (TYPE_ITEMS[att.item] === type) power *= 1.2;
+
+  let dmg = Math.floor(Math.floor((22 * power * a) / d) / 50) + 2;
+  if (move.spread) dmg *= 0.75;
+  if (w) dmg *= w.boost[type] ?? 1;
+  const stab = att.types.includes(type) ? (att.ability === 'Adaptability' ? 2 : 1.5) : 1;
+  dmg *= 0.925 * stab * eff;
+  if (att.item === 'Life Orb') dmg *= 1.3;
+  if (att.item === 'Expert Belt' && eff > 1) dmg *= 1.2;
+  const hits = !move.hits ? 1 : typeof move.hits === 'number' ? move.hits : att.ability === 'Skill Link' ? move.hits[1] : 3;
+  return (dmg * hits * 100) / def.stats.hp;
+}
+
+const usable = (mon, ctx) => mon.moves.filter((m) => m.cls !== 'status' && !FIRST_TURN_ONLY.has(m.name) && !(SUN_ONLY.has(m.name) && ctx.weather !== 'sun'));
+const hitsToKO = (pct, def) => {
+  if (!(pct > 0)) return Infinity;
+  const n = Math.ceil(100 / pct - 1e-9);
+  return n === 1 && def.endure ? 2 : n;
+};
+export const speedOf = (mon, tailwind = false) => mon.stats.spe * (mon.item === 'Choice Scarf' ? 1.5 : 1) * (tailwind ? 2 : 1);
+
+// One-on-one: can `us` KO `them` before being KO'd, if they reply with their best move?
+// ctx: { weather, tailwind } (tailwind = ours is up). Speed ties count against us.
+export function duel(us, them, ctx = {}) {
+  const ourSpe = speedOf(us, ctx.tailwind);
+  const theirSpe = speedOf(them);
+  const ours = usable(us, ctx).map((m) => ({ m, pct: damage(us, them, m, ctx) }));
+  const theirs = usable(them, ctx).map((m) => ({ m, pct: damage(them, us, m, ctx) }));
+  const outcome = (o, t) => {
+    const ourHits = hitsToKO(o?.pct, them);
+    const theirHits = hitsToKO(t?.pct, us);
+    const op = o?.m.priority ?? 0;
+    const tp = t?.m.priority ?? 0;
+    const first = op > tp || (op === tp && ourSpe > theirSpe);
+    const win = ourHits !== Infinity && (first ? ourHits <= theirHits : ourHits < theirHits);
+    const landed = Math.min(theirHits, first ? ourHits - 1 : ourHits);
+    return {
+      win, first, ourHits, theirHits,
+      ourMove: o?.m.name ?? null, ourPct: o?.pct ?? 0,
+      theirMove: t?.m.name ?? null, theirPct: t?.pct ?? 0,
+      taken: Math.min(100, landed * (t?.pct ?? 0)),
+    };
+  };
+  const value = (r) => (r.win ? 1000 : 0) - r.taken - (r.ourHits === Infinity ? 500 : r.ourHits * 5);
+  let best = null;
+  for (const o of ours.length ? ours : [null]) {
+    const replies = (theirs.length ? theirs : [null]).map((t) => outcome(o, t));
+    const worst = replies.reduce((a, b) => (value(b) < value(a) ? b : a));
+    if (!best || value(worst) > value(best)) best = worst;
+  }
+  return best;
+}
+
+// ---------- plan scoring ----------
+
+const POINTS = { strong: 3, answered: 2, tailwind: 1 };
+const NO_WEATHER = new Set(['Cloud Nine', 'Air Lock']);
+
+// Weather during a one-on-one: a setter's own weather (the slower setter's wins), else the team weather.
+// ctx.weather is their team's weather; ctx.fixed means the user picked one for everything.
+export function duelWeather(p, o, ctx = {}) {
+  if (ctx.fixed) return ctx.weather ?? null;
+  if (NO_WEATHER.has(p.ability) || NO_WEATHER.has(o.ability)) return null;
+  if (p.weather && o.weather) return speedOf(p) < speedOf(o) ? p.weather : o.weather;
+  return p.weather ?? o.weather ?? ctx.weather ?? null;
+}
+
+// How a four-Pokémon plan handles one opponent team. lineup is in slot order (first two lead).
+// Fighters may carry `weather` (the weather their ability sets).
+export function evaluatePlan(lineup, opps, ctx = {}) {
+  const hasTailwind = lineup.some((p) => p.moves.some((m) => m.name === 'Tailwind'));
+  const rows = opps.map((o) => {
+    const duels = lineup.map((p) => {
+      const c = { weather: duelWeather(p, o, ctx) };
+      const d = duel(p, o, c);
+      const tw = !d.win && hasTailwind ? duel(p, o, { ...c, tailwind: true }) : null;
+      return { p, d, tw: tw?.win ? tw : null, beaten: duel(o, p, c).win };
+    });
+    const answers = duels.filter((x) => x.d.win).sort((a, b) => a.d.taken - b.d.taken || a.d.ourHits - b.d.ourHits);
+    const tailwind = duels.filter((x) => x.tw).sort((a, b) => a.tw.taken - b.tw.taken);
+    const beats = duels.filter((x) => x.beaten).map((x) => x.p);
+    const status = answers[0]?.d.taken <= 50 ? 'strong' : answers.length ? 'answered' : tailwind.length ? 'tailwind' : 'open';
+    const points = (POINTS[status] ?? (beats.length >= 3 ? -5 : -3)) + (answers.length >= 2 ? 1 : 0);
+    return { o, status, answers, tailwind, beats, points };
+  });
+
+  const ourLeads = lineup.slice(0, 2);
+  const theirLeads = opps.filter((o) => o.lead != null).sort((a, b) => b.lead - a.lead).slice(0, 2);
+  const leads = theirLeads.map((o) => {
+    const row = rows.find((r) => r.o === o);
+    const answers = row.answers.filter((a) => ourLeads.includes(a.p));
+    const by = answers.map((a) => a.p);
+    const strong = answers[0]?.d.taken <= 50;
+    const beatsBoth = ourLeads.length > 0 && ourLeads.every((p) => row.beats.includes(p));
+    return { o, by, strong, beatsBoth, points: by.length ? (strong ? 1.5 : 1) : beatsBoth ? -1 : 0 };
+  });
+
+  const notes = [];
+  const setter = ourLeads.find((p) => p.moves.some((m) => m.name === 'Tailwind'));
+  const fakeOut = theirLeads.filter((o) => o.moves.some((m) => m.name === 'Fake Out' && (m.pct ?? 100) >= 30));
+  if (setter && fakeOut.length) notes.push({ kind: 'fakeout', setter, by: fakeOut, points: -0.5 });
+  if (theirLeads.length && ourLeads.length && theirLeads.every((o) => ourLeads.every((p) => speedOf(p) > speedOf(o)))) {
+    notes.push({ kind: 'slow', leads: theirLeads });
+  }
+
+  const score = rows.reduce((s, r) => s + r.points, 0) + leads.reduce((s, l) => s + l.points, 0)
+    + notes.reduce((s, n) => s + (n.points ?? 0), 0);
+  return {
+    score, rows, leads, notes,
+    open: rows.filter((r) => r.status === 'open').length,
+    answered: rows.filter((r) => r.status === 'strong' || r.status === 'answered').length,
+    strong: rows.filter((r) => r.status === 'strong').length,
+  };
+}
+
+// Plan indexes best first: score, then fewer open threats, then more strong answers, then list order.
+export function rankPlans(evals) {
+  return evals
+    .map((e, i) => ({ e, i }))
+    .filter((x) => x.e)
+    .sort((a, b) => b.e.score - a.e.score || a.e.open - b.e.open || b.e.strong - a.e.strong || a.i - b.i)
+    .map((x) => x.i);
+}

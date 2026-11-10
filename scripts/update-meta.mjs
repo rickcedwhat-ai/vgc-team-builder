@@ -59,10 +59,30 @@ const top = (counts, total, n, name) => Object.entries(counts)
 const leads = {};
 for (const m of leadsText.matchAll(/^\|\s*\d+\s*\|\s*(.+?)\s*\|\s*[\d.]+%\s*\|\s*(\d+)/gm)) leads[m[1]] = Number(m[2]);
 
-const NATURE_SPE = { Timid: 1.1, Jolly: 1.1, Hasty: 1.1, Naive: 1.1, Brave: 0.9, Relaxed: 0.9, Quiet: 0.9, Sassy: 0.9 };
-const speedOf = (d, spread) => {
+const STAT_KEYS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+const NATURES = {
+  Lonely: ['atk', 'def'], Brave: ['atk', 'spe'], Adamant: ['atk', 'spa'], Naughty: ['atk', 'spd'],
+  Bold: ['def', 'atk'], Relaxed: ['def', 'spe'], Impish: ['def', 'spa'], Lax: ['def', 'spd'],
+  Timid: ['spe', 'atk'], Hasty: ['spe', 'def'], Jolly: ['spe', 'spa'], Naive: ['spe', 'spd'],
+  Modest: ['spa', 'atk'], Mild: ['spa', 'def'], Quiet: ['spa', 'spe'], Rash: ['spa', 'spd'],
+  Calm: ['spd', 'atk'], Gentle: ['spd', 'def'], Sassy: ['spd', 'spe'], Careful: ['spd', 'spa'],
+};
+// Level 50 stats in Champions: HP = base + SP + 75, others = floor((base + SP + 20) × nature).
+const statsOf = (d, spread) => {
   const [nature, sp] = spread.split(':');
-  return Math.floor((d.baseStats.spe + Number(sp.split('/')[5]) + 20) * (NATURE_SPE[nature] ?? 1));
+  const pts = sp.split('/').map(Number);
+  const [up, down] = NATURES[nature] ?? [];
+  return Object.fromEntries(STAT_KEYS.map((k, i) => [k, k === 'hp'
+    ? d.baseStats.hp + pts[i] + 75
+    : Math.floor((d.baseStats[k] + pts[i] + 20) * (k === up ? 1.1 : k === down ? 0.9 : 1))]));
+};
+const speedOf = (d, spread) => statsOf(d, spread).spe;
+const topSpread = (list) => {
+  let best = null;
+  for (const { d, entry } of list) {
+    for (const [s, w] of Object.entries(entry.Spreads)) if (!best || w > best.w) best = { d, s, w };
+  }
+  return best ? statsOf(best.d, best.s) : null;
 };
 // Weighted 10th / 50th / 90th percentile Speed at level 50 across every spread players run.
 function speedRange(list) {
@@ -115,9 +135,15 @@ for (const { base, entries } of groups.values()) {
     usage: Math.round(entries.reduce((s, e) => s + e.entry.usage, 0) * 1000) / 10,
     lead: raw ? Math.min(100, Math.round((200 * led) / raw)) : null,
     speed: speedRange(entries.filter((e) => !e.isMega)),
+    stats: topSpread(entries.filter((e) => !e.isMega)),
     moves: top(moveCounts, total, 8, (k) => moves[k]?.name).map((m) => {
       const mv = moves[toId(m.name)];
-      return { ...m, type: mv.type, cat: mv.category, power: mv.basePower || null };
+      return {
+        ...m, type: mv.type, cat: mv.category, power: mv.basePower || null,
+        ...(mv.priority ? { priority: mv.priority } : {}),
+        ...(['allAdjacentFoes', 'allAdjacent'].includes(mv.target) ? { spread: true } : {}),
+        ...(mv.multihit ? { hits: mv.multihit } : {}),
+      };
     }),
     abilities: baseWeight ? top(abilityCounts, baseWeight, 3, (k) => abilities[k]?.name) : [],
     items: top(itemCounts, total, 3, (k) => items[k]?.name),
@@ -127,6 +153,7 @@ for (const { base, entries } of groups.values()) {
       ability: Object.values(e.d.abilities)[0],
       pct: pct(weight(e), total),
       speed: speedRange([e]),
+      stats: topSpread([e]),
     })).sort((a, b) => b.pct - a.pct),
   });
 }

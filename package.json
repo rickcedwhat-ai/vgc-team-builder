@@ -6,6 +6,7 @@
   "description": "Shared roster + team planner for Pokémon Champions VGC",
   "scripts": {
     "dev": "node server.mjs",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "meta": "node scripts/update-meta.mjs"
   }
 }

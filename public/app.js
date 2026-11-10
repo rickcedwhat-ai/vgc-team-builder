@@ -95,6 +95,9 @@ const state = {
   pickerFilter: '',
   editPlans: false,
   pickerSort: 'name',
+  meta: null,
+  oppQuery: '',
+  oppIndex: 0,
 };
 
 const moveInfo = new Map();
@@ -396,11 +399,99 @@ function lookupMon(name) {
   return 'pending';
 }
 
-function opponents() {
-  return state.data.opponent.map((name) => {
-    const raw = lookupMon(name);
-    return { name, raw, info: ready(raw) };
-  });
+const toId = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+let metaById = new Map();
+
+function loadMeta() {
+  fetch('/meta.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((m) => {
+      if (!m) return;
+      state.meta = m;
+      metaById = new Map(m.species.map((s) => [toId(s.name), s]));
+      requestRender();
+    })
+    .catch(() => {});
+}
+
+const metaFor = (name) => metaById.get(toId(name)) ?? metaById.get(toId(name.replace(/^mega\s+/i, ''))) ?? null;
+const sdSprite = (id) => `https://play.pokemonshowdown.com/sprites/home-centered/${id}.png`;
+
+function lev(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function speciesMatches(query, limit = 6) {
+  const q = toId(query);
+  if (!q || !state.meta) return [];
+  const taken = new Set(state.data.opponent.map((n) => toId(metaFor(n)?.name ?? n)));
+  const tol = q.length < 4 ? 0 : q.length < 7 ? 1 : 2;
+  return state.meta.species
+    .map((s, rank) => {
+      const id = toId(s.name);
+      if (taken.has(id)) return null;
+      let score = id === q ? 0 : id.startsWith(q) ? 1 : id.includes(q) ? 2 : null;
+      if (score === null) {
+        const d = Math.min(lev(q, id), lev(q, id.slice(0, q.length)));
+        if (d <= tol) score = 3 + d;
+      }
+      return score === null ? null : { s, score, rank };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.score - b.score || a.rank - b.rank)
+    .slice(0, limit)
+    .map((x) => x.s);
+}
+
+function addOpponent(name) {
+  const list = state.data.opponent;
+  if (list.length >= 6) return toast('They only bring six. Remove one first.');
+  list.push(name);
+  state.oppQuery = '';
+  state.oppIndex = 0;
+  markEdited();
+}
+
+function oppInfo(name) {
+  const m = metaFor(name);
+  if (m) {
+    const mega = m.megas.find((x) => x.pct >= 50) ?? null;
+    const ability = m.abilities[0]?.pct >= 50 ? m.abilities[0].name : null;
+    const ate = ATE_ABILITIES[mega?.ability ?? ability];
+    const stab = new Set([...m.types, ...(mega?.types ?? [])]);
+    const attacks = m.moves
+      .filter((mv, i) => mv.cat !== 'Status' && (i < 4 || mv.pct >= (stab.has(mv.type) ? 10 : 20)))
+      .map((mv) => ({ name: mv.name, pct: mv.pct, type: ate && mv.type === 'Normal' ? ate : mv.type }))
+      .filter((a, i, all) => all.findIndex((b) => b.type === a.type) === i);
+    return {
+      name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability,
+      defTypes: mega?.types ?? m.types, defAbility: mega?.ability ?? ability, attacks,
+    };
+  }
+  const raw = lookupMon(name);
+  const info = ready(raw);
+  if (!info) return { name, pending: raw === 'pending' };
+  return {
+    name, types: info.types, sprite: sprite(info.id), defTypes: info.types, defAbility: null,
+    attacks: info.types.map((t) => ({ name: `${t} attacks`, type: t })),
+  };
+}
+
+const opponents = () => state.data.opponent.map(oppInfo);
+
+function bestThreat(o, p) {
+  let best = null;
+  for (const a of o.attacks) {
+    const m = effectiveness(a.type, defTypesOf(p), activeAbility(p));
+    if (!best || m > best.m) best = { m, a };
+  }
+  return best;
 }
 
 function attackTypes(p) {
@@ -415,10 +506,10 @@ const defTypesOf = (p) => formFor(p).types.filter(Boolean);
 
 function planFit(plan, opps) {
   const lineup = plan.slots.map(byId).filter(Boolean);
-  const hitters = opps.map((o) => lineup.filter((p) => bestHit(attackTypes(p), o.info.types) >= 2).length);
+  const hitters = opps.map((o) => lineup.filter((p) => bestHit(attackTypes(p), o.defTypes, o.defAbility) >= 2).length);
   const covered = hitters.filter(Boolean).length;
   const weak = opps.reduce((sum, o) => sum + lineup.reduce((s, p) => {
-    const m = bestHit(o.info.types, defTypesOf(p), activeAbility(p));
+    const m = bestThreat(o, p)?.m ?? 1;
     return s + (m >= 4 ? 2 : m >= 2 ? 1 : 0);
   }, 0), 0);
   const depth = hitters.reduce((a, b) => a + b, 0);
@@ -972,38 +1063,90 @@ function analysisMembers() {
 
 const multLabel = (m) => (m === null ? '—' : m === 0 ? '0' : m === 0.25 ? '¼' : m === 0.5 ? '½' : `${m}×`);
 
+const metaMonth = () => {
+  const [y, m] = (state.meta?.month ?? '').split('-').map(Number);
+  return y ? new Date(y, m - 1).toLocaleString('en', { month: 'short', year: 'numeric' }) : '';
+};
+
+function oppChip(o, i) {
+  const remove = `<button class="opp-x" data-opp-remove="${i}" title="Remove">×</button>`;
+  if (!o.types) {
+    return `<div class="opp-mon missing">${remove}<div class="opp-q">${o.pending ? '…' : '?'}</div><span class="opp-name">${esc(o.name)}</span><small class="muted">${o.pending ? 'loading' : 'not found'}</small></div>`;
+  }
+  const m = o.meta;
+  const megas = m?.megas.filter((x) => x.pct >= 10) ?? [];
+  const megaLine = megas.map((x) => `<div class="opp-mega" title="${esc(x.name)}: ${x.types.join('/')}, ${esc(x.ability)}">
+      Mega ${x.pct}% · ${esc(x.ability)} ${x.types.join() === m.types.join() ? '' : x.types.map((t) => typeIcon(t)).join('')}</div>`).join('');
+  const moveRow = (mv) => `<li style="--c:${TYPE_COLORS[mv.type]}" title="${esc(mv.type)} · ${esc(mv.cat)}${mv.power ? ` · ${mv.power} BP` : ''}">
+      <span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b></li>`;
+  const top4 = m?.moves.slice(0, 4) ?? [];
+  const extra = m ? o.attacks.filter((a) => !top4.some((t) => t.name === a.name || (t.cat !== 'Status' && t.type === a.type))) : [];
+  const ability = m?.abilities[0];
+  const item = m?.items[0];
+  return `
+    <div class="opp-mon" style="--c1:${TYPE_COLORS[o.types[0]]};--c2:${TYPE_COLORS[o.types[1] ?? o.types[0]]}">
+      ${remove}
+      <img src="${o.sprite}" alt="" onerror="this.onerror=null;this.src='${m ? `https://play.pokemonshowdown.com/sprites/gen5/${m.sprite}.png` : ''}'">
+      <span class="opp-name">${esc(o.name)}</span>
+      <span class="opp-types">${o.types.map((t) => typeIcon(t)).join('')}</span>
+      ${megaLine}
+      ${m ? `
+        <ul class="opp-moves">${top4.map(moveRow).join('')}</ul>
+        ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `${esc(a.name)} ${Math.round(a.pct)}%`).join(', ')}</div>` : ''}
+        <div class="opp-extra">${ability ? `${esc(ability.name)} ${Math.round(ability.pct)}%` : ''}${item ? ` · ${esc(item.name)} ${Math.round(item.pct)}%` : ''}</div>`
+        : '<small class="muted">No usage data: types only</small>'}
+    </div>`;
+}
+
 function opponentCard() {
   const opps = opponents();
-  const chips = opps.map(({ name, raw, info }) => `
-    <div class="opp-mon ${info ? '' : 'missing'}" style="${info ? `--c1:${TYPE_COLORS[info.types[0]]};--c2:${TYPE_COLORS[info.types[1] ?? info.types[0]]}` : ''}">
-      ${info ? `<img src="${sprite(info.id)}" alt="">` : `<div class="opp-q">${raw === 'pending' ? '…' : '?'}</div>`}
-      <span class="opp-name">${esc(name)}</span>
-      <span class="opp-types">${info ? info.types.map((t) => typeIcon(t)).join('') : `<small class="muted">${raw === 'pending' ? 'loading' : 'not found'}</small>`}</span>
-    </div>`).join('');
+  const full = opps.length >= 6;
+  const matches = speciesMatches(state.oppQuery);
+  const idx = Math.min(state.oppIndex, Math.max(matches.length - 1, 0));
+  const suggest = state.oppQuery && matches.length ? `
+    <div class="opp-suggest">
+      ${matches.map((s, i) => `
+        <button class="opp-sug ${i === idx ? 'on' : ''}" data-opp-add="${esc(s.name)}">
+          <img src="${sdSprite(s.sprite)}" alt="">
+          <span>${esc(s.name)}</span>
+          <span class="opp-types">${s.types.map((t) => typeIcon(t)).join('')}</span>
+          <small>${s.usage}%</small>
+        </button>`).join('')}
+    </div>` : state.oppQuery && state.meta ? '<div class="opp-suggest"><div class="opp-sug none">No match. Enter adds it as typed.</div></div>' : '';
   return `
     <section class="card opp-card">
       <div class="opp-head">
-        <h3>Opponent's team <span class="muted">from team preview</span></h3>
+        <h3>Opponent's team <span class="muted">from team preview · ${opps.length}/6</span></h3>
         ${opps.length ? '<button class="small" data-action="clear-opponent">Clear</button>' : ''}
       </div>
-      <input data-root-path="opponent" data-type="list" value="${esc(state.data.opponent.join(', '))}" placeholder="Type the six you see, separated by commas, then press Enter (e.g. Garchomp, Corviknight, Froslass…)">
-      ${opps.length ? `<div class="opp-row">${chips}</div>` : ''}
+      ${full ? '' : `
+        <div class="opp-add">
+          <input data-key="opp-add" value="${esc(state.oppQuery)}" autocomplete="off" spellcheck="false"
+            placeholder="${opps.length ? 'Next one…' : 'Type a Pokémon and press Enter, then the next one'}">
+          ${suggest}
+        </div>`}
+      ${opps.length ? `<div class="opp-row">${opps.map(oppChip).join('')}</div>` : ''}
+      ${state.meta && opps.length ? `<p class="hint">Moves, abilities and items: % of players running them, from <a href="${esc(state.meta.url)}" target="_blank" rel="noopener">Smogon usage stats</a> (Champions VGC, ${metaMonth()}, ${state.meta.cutoff}+ rating, ${(state.meta.battles / 1e6).toFixed(1)}M battles). Held items stay hidden in-game, so these are odds.</p>` : ''}
     </section>`;
 }
 
 function matchupCard() {
   const plan = activePlan();
-  const opps = opponents().filter((o) => o.info);
+  const opps = opponents().filter((o) => o.attacks);
   if (!plan || !opps.length) return '';
   const lineup = plan.slots.map(byId).filter(Boolean);
   const cls = (m, good) => (m === null || m === 1 ? 'mu-n' : (m > 1) === good ? 'mu-g' : 'mu-b');
-  const rows = opps.map(({ name, info }) => `
+  const rows = opps.map((o) => `
     <tr>
-      <th><div class="mu-opp"><img src="${sprite(info.id)}" alt=""><span>${esc(name)}</span></div></th>
+      <th><div class="mu-opp"><img src="${o.sprite}" alt=""><span>${esc(o.name)}${o.mega ? '<small>as Mega</small>' : ''}</span></div></th>
       ${lineup.map((p) => {
-        const you = bestHit(attackTypes(p), info.types);
-        const them = bestHit(info.types, defTypesOf(p), activeAbility(p));
-        return `<td><span class="mu-you ${cls(you, true)}" title="${esc(p.species)}'s best move vs ${esc(name)}">${multLabel(you)}</span><span class="mu-them ${cls(them, false)}" title="${esc(name)}'s STAB vs ${esc(p.species)}">${multLabel(them)}</span></td>`;
+        const you = bestHit(attackTypes(p), o.defTypes, o.defAbility);
+        const them = bestThreat(o, p);
+        const tm = them?.m ?? null;
+        return `<td>
+          <span class="mu-you ${cls(you, true)}" title="${esc(p.species)}'s best move vs ${esc(o.name)}">${multLabel(you)}</span><span class="mu-them ${cls(tm, false)}" title="${esc(o.name)}'s best common attack vs ${esc(p.species)}: ${esc(them?.a.name ?? '—')}">${multLabel(tm)}</span>
+          ${tm > 1 ? `<small class="mu-move">${esc(them.a.name)}</small>` : ''}
+        </td>`;
       }).join('')}
     </tr>`).join('');
   return `
@@ -1015,7 +1158,7 @@ function matchupCard() {
           <tbody>${rows}</tbody>
         </table>
       </div>
-      <p class="hint"><span class="mu-you mu-g">2×</span> your best move against them · <span class="mu-them mu-b">2×</span> their same-type attacks against you. Types only: coverage moves like Corviknight's Body Press (Fighting) don't show up here.</p>
+      <p class="hint"><span class="mu-you mu-g">2×</span> your best move against them · <span class="mu-them mu-b">2×</span> their best common attack against you (named when it's super-effective). Their attacks come from the usage stats: top-4 moves plus any attack at least 1 in 5 run (1 in 10 for same-type). A Mega that more than half of players use counts with its Mega typing and ability.</p>
     </section>`;
 }
 
@@ -1171,7 +1314,7 @@ function gamePlans() {
   const plans = state.data.team.plans;
   const editing = state.editPlans;
   const members = teamIds().map(byId);
-  const opps = opponents().filter((o) => o.info);
+  const opps = opponents().filter((o) => o.attacks);
   const fits = opps.length ? plans.map((plan) => planFit(plan, opps)) : [];
   const bestScore = fits.length ? Math.max(...fits.map((f) => f.score)) : null;
   const options = (sel) => `<option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nickname || p.species)}</option>`).join('')}`;
@@ -1392,6 +1535,11 @@ document.addEventListener('input', (e) => {
     state.pickerFilter = el.value;
     return requestRender();
   }
+  if (el.dataset.key === 'opp-add') {
+    state.oppQuery = el.value;
+    state.oppIndex = 0;
+    return requestRender();
+  }
   if (!applyField(el)) return;
   if (el.dataset.type === 'number' || el.type === 'checkbox' || el.tagName === 'SELECT') requestRender();
   else renderSync();
@@ -1412,7 +1560,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -1454,6 +1602,11 @@ document.addEventListener('click', (e) => {
     markEdited();
   } else if (t.dataset.action === 'clear-opponent') {
     state.data.opponent = [];
+    markEdited();
+  } else if (t.dataset.oppAdd) {
+    addOpponent(t.dataset.oppAdd);
+  } else if (t.dataset.oppRemove !== undefined) {
+    state.data.opponent.splice(Number(t.dataset.oppRemove), 1);
     markEdited();
   } else if (t.dataset.confirm) {
     const k = t.dataset.confirm;
@@ -1518,7 +1671,35 @@ window.addEventListener('focusout', () => setTimeout(() => {
   if (!document.activeElement?.matches?.('input, textarea, select')) poll();
 }, 50));
 
+document.addEventListener('mousedown', (e) => {
+  if (e.target.closest('[data-opp-add]')) e.preventDefault();
+});
+
+function oppKey(e) {
+  const query = e.target.value.trim();
+  const matches = speciesMatches(query);
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const name = matches[Math.min(state.oppIndex, matches.length - 1)]?.name ?? query;
+    if (name) addOpponent(name);
+  } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!matches.length) return;
+    e.preventDefault();
+    const n = matches.length;
+    state.oppIndex = (Math.min(state.oppIndex, n - 1) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+  } else if (e.key === 'Escape') {
+    state.oppQuery = '';
+  } else if (e.key === 'Backspace' && !e.target.value && state.data.opponent.length) {
+    state.data.opponent.pop();
+    markEdited();
+  } else {
+    return;
+  }
+  requestRender();
+}
+
 document.addEventListener('keydown', (e) => {
+  if (e.target.dataset?.key === 'opp-add') return oppKey(e);
   if (e.key === 'Escape' && state.picker !== null) {
     closePicker();
     requestRender();
@@ -1537,5 +1718,6 @@ window.addEventListener('hashchange', () => {
 await load();
 readHash();
 render();
+loadMeta();
 setInterval(poll, 1500);
 setInterval(renderSync, 15000);

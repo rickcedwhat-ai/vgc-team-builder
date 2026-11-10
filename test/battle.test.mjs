@@ -148,6 +148,17 @@ test('orderClue: flags a slower Pokémon moving first, not priority or Prankster
   assert.equal(orderClue({ mon: venu, move: sludge }, { mon: whim, move: moonblast }, { trickRoom: true }), null);
 });
 
+test('orderClue: Grassy Glide from a Grassy Surge Pokémon is priority, not a Speed clue', () => {
+  const rilla = theirs('Rillaboom');
+  const ttar = ours('tyranitar');
+  const glide = rilla.moves.find((m) => m.name === 'Grassy Glide');
+  const slide = ttar.moves.find((m) => m.name === 'Rock Slide');
+  assert.equal(rilla.ability, 'Grassy Surge');
+  assert.ok(speedOf(rilla) < speedOf(ttar));
+  assert.equal(orderClue({ mon: rilla, move: glide }, { mon: ttar, move: slide }), null);
+  assert.ok(orderClue({ mon: { ...rilla, ability: 'Overgrow' }, move: glide }, { mon: ttar, move: slide }));
+});
+
 test('damageClue: much more or less damage than the usual set suggests', () => {
   const aero = theirs('Aerodactyl');
   const ttar = ours('tyranitar');

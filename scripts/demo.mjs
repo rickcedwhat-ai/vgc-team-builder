@@ -1,4 +1,4 @@
-// A throwaway copy of the roster with a mocked battle, served on its own port so the real roster is never touched.
+// A throwaway copy of the roster with a mocked, finished battle, served on its own port so the real roster is never touched.
 // Usage: npm run demo  (http://localhost:5189, override with PORT). Each run rebuilds the mock from data/roster.json.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,92 +11,107 @@ const roster = JSON.parse(await readFile(path.join(root, 'data', 'roster.json'),
 const planIndex = roster.team.plans.findIndex((p) => p.title === 'Default');
 if (planIndex < 0) throw new Error('The mock battle is built around the "Default" game plan');
 
-// Our max HP (level 50 builds) so our hits can be written in real HP like in game.
+// Our max HP (level 50 builds): our HP is written in real HP like in game, theirs in %.
 const MAX = { whimsicott: 137, tyranitar: 177, sylveon: 202, arcanine: 197 };
-const pct = (tag, v) => {
-  const id = tag.startsWith('you:') && tag.slice(4);
-  return id ? Math.round((v / MAX[id]) * 10000) / 100 : v;
-};
-
-// hit(turn, by, move, target, { tag: [before, after] }) with ours in HP and theirs in %.
-const hit = (turn, by, move, target, changes = {}) => {
-  const e = { turn, by, move };
-  if (target) e.target = target;
-  const dmg = Object.fromEntries(Object.entries(changes).map(([tag, [before, after]]) => {
-    const left = pct(tag, after);
-    return [tag, { drop: Math.round((pct(tag, before) - left) * 100) / 100, left }];
-  }));
-  if (Object.keys(dmg).length) e.dmg = dmg;
-  return e;
-};
+const pct = (tag, v) => (tag.startsWith('you:') ? Math.round((v / MAX[tag.slice(4)]) * 10000) / 100 : v);
 
 const W = 'you:whimsicott', T = 'you:tyranitar', A = 'you:arcanine', S = 'you:sylveon';
 const INC = 'them:Incineroar', RIL = 'them:Rillaboom', CHOMP = 'them:Garchomp', GAMBIT = 'them:Kingambit';
 
-const turns = [
-  // Turn 1: Fake Out on Whimsicott, Grassy Glide (priority in their terrain) on Tyranitar, Rock Slide back.
-  hit(1, INC, 'Fake Out', W, { [W]: [137, 110] }),
-  hit(1, RIL, 'Grassy Glide', T, { [T]: [177, 52] }),
-  hit(1, T, 'Rock Slide', null, { [INC]: [100, 62], [RIL]: [100, 70] }),
-  // Turn 2: Tailwind goes up, Tyranitar goes down before it moves, Arcanine comes in.
-  hit(2, W, 'Tailwind'),
-  hit(2, RIL, 'Grassy Glide', T, { [T]: [52, 0] }),
-  hit(2, INC, 'Darkest Lariat', W, { [W]: [110, 52] }),
-  // Turn 3: Encore locks Incineroar, Arcanine removes Rillaboom (and takes recoil), Garchomp comes in.
-  hit(3, W, 'Encore', INC),
-  hit(3, A, 'Flare Blitz', RIL, { [RIL]: [70, 0] }),
-  hit(3, INC, 'Darkest Lariat', A, { [A]: [160, 118] }),
-  // Turn 4: Moonblast on Garchomp, then Extreme Speed (in progress: no target picked yet).
-  hit(4, W, 'Moonblast', CHOMP, { [CHOMP]: [100, 22] }),
-];
-const inProgress = [...turns, { turn: 4, by: A, move: 'Extreme Speed' }];
+// Plays the battle through the same state the Battle page keeps (see AGENTS.md → battle).
+const b = {
+  step: 'play',
+  leads: ['Incineroar', 'Rillaboom'],
+  seen: [],
+  field: { you: ['whimsicott', 'tyranitar'], them: ['Incineroar', 'Rillaboom'] },
+  fainted: [], hp: {}, maxHp: {}, status: {}, turn: 1, log: [],
+  tailwind: 0, theirTailwind: 0, trickRoom: 0,
+  weather: { kind: 'sand', turns: 5 }, // Tyranitar's Sand Stream as it leads
+  snapshots: [], result: null, note: '',
+};
+const snapshot = () => {
+  const keep = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'tailwind', 'theirTailwind', 'trickRoom'];
+  b.snapshots = [...b.snapshots.filter((s) => s.turn !== b.turn), structuredClone(Object.fromEntries(keep.map((k) => [k, b[k]])))];
+};
+const faint = (tag) => {
+  const [side, key] = tag.split(':');
+  b.field[side] = b.field[side].filter((k) => k !== key);
+  b.fainted.push(tag);
+  b.hp[tag] = 0;
+};
+// move(by, name, target, { tag: hpAfter }): ours in real HP, theirs in %.
+const move = (by, name, target, hits = {}) => {
+  if (!b.log.some((e) => e.turn === b.turn)) snapshot();
+  const e = { turn: b.turn, by, move: name };
+  if (target) e.target = target;
+  for (const [tag, after] of Object.entries(hits)) {
+    const before = b.hp[tag] ?? 100;
+    const left = pct(tag, after);
+    (e.dmg ??= {})[tag] = { drop: Math.round((before - left) * 100) / 100, left };
+    b.hp[tag] = left;
+    if (left === 0) faint(tag);
+  }
+  if (name === 'Tailwind') b[by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = 4;
+  b.log.push(e);
+};
+const setHp = (tag, after) => { b.hp[tag] = pct(tag, after); }; // recoil and other HP changes nobody logs as a hit
+const comeIn = (side, key) => {
+  b.field[side].push(key);
+  if (side === 'them' && !b.leads.includes(key)) b.seen.push(key);
+};
+const endTurn = () => {
+  b.turn += 1;
+  for (const k of ['tailwind', 'theirTailwind', 'trickRoom']) b[k] = Math.max(0, b[k] - 1);
+  if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
+  snapshot();
+};
+
+// Damage stays near the app's estimates so the replay doesn't flag made-up clues.
+snapshot();
+// Turn 1: Fake Out on Whimsicott, Grassy Glide (priority in Rillaboom's terrain) on Tyranitar, Rock Slide into both.
+move(INC, 'Fake Out', W, { [W]: 107 });
+move(RIL, 'Grassy Glide', T, { [T]: 52 });
+move(T, 'Rock Slide', null, { [INC]: 60, [RIL]: 71 });
+endTurn();
+// Turn 2: Tailwind goes up, Tyranitar falls before it moves, Arcanine replaces it (Intimidate).
+move(W, 'Tailwind');
+move(RIL, 'Grassy Glide', T, { [T]: 0 });
+move(INC, 'Darkest Lariat', W, { [W]: 61 });
+comeIn('you', 'arcanine');
+endTurn();
+// Turn 3: Encore locks Incineroar into Darkest Lariat, Flare Blitz takes Rillaboom (recoil), Garchomp comes in.
+move(W, 'Encore', INC);
+move(A, 'Flare Blitz', RIL, { [RIL]: 0 });
+setHp(A, 148);
+move(INC, 'Darkest Lariat', A, { [A]: 110 });
+comeIn('them', 'Garchomp');
+endTurn();
+// Turn 4: Extreme Speed chips Garchomp first, Moonblast finishes it, Kingambit comes in.
+move(A, 'Extreme Speed', CHOMP, { [CHOMP]: 72 });
+move(W, 'Moonblast', CHOMP, { [CHOMP]: 0 });
+move(INC, 'Darkest Lariat', A, { [A]: 72 });
+comeIn('them', 'Kingambit');
+endTurn();
+// Turn 5: Sucker Punch takes Whimsicott, Flare Blitz burns Kingambit (heavy recoil), Parting Shot has no one to switch to.
+// Sylveon replaces Whimsicott; Tailwind and sand both run out.
+move(GAMBIT, 'Sucker Punch', W, { [W]: 0 });
+move(A, 'Flare Blitz', GAMBIT, { [GAMBIT]: 10 });
+b.status[GAMBIT] = 'brn';
+setHp(A, 10);
+move(INC, 'Parting Shot', A);
+comeIn('you', 'sylveon');
+endTurn();
+// Turn 6: Extreme Speed finishes Kingambit, Hyper Voice finishes Incineroar before it moves.
+move(A, 'Extreme Speed', GAMBIT, { [GAMBIT]: 0 });
+delete b.status[GAMBIT];
+move(S, 'Hyper Voice', null, { [INC]: 0 });
+b.result = 'win';
+b.step = 'done';
+b.note = 'Mock battle (demo data): Fake Out + Grassy Glide took Tyranitar early; Tailwind, Encore and Extreme Speed carried the rest. Flare Blitz recoil left Arcanine on 10 HP.';
 
 roster.opponent = ['Incineroar', 'Rillaboom', 'Garchomp', 'Kingambit', 'Sneasler', 'Gholdengo'];
 roster.team.activePlan = planIndex;
-roster.battle = {
-  step: 'play',
-  leads: ['Incineroar', 'Rillaboom'],
-  seen: ['Garchomp'],
-  field: { you: ['whimsicott', 'arcanine'], them: ['Incineroar', 'Garchomp'] },
-  fainted: [T, RIL],
-  hp: { [W]: pct(W, 52), [T]: 0, [A]: pct(A, 118), [INC]: 62, [RIL]: 0, [CHOMP]: 22 },
-  maxHp: {},
-  status: { [INC]: 'brn' },
-  turn: 4,
-  log: inProgress,
-  tailwind: 2,
-  theirTailwind: 0,
-  trickRoom: 0,
-  weather: { kind: 'sand', turns: 2 },
-  result: null,
-  note: '',
-};
-
-// The same game played out, as it would look in the battle log once saved.
-const finished = [
-  ...turns,
-  hit(4, A, 'Extreme Speed', CHOMP, { [CHOMP]: [22, 0] }),
-  hit(4, INC, 'Darkest Lariat', A, { [A]: [118, 80] }),
-  hit(5, GAMBIT, 'Sucker Punch', W, { [W]: [52, 0] }),
-  hit(5, A, 'Flare Blitz', GAMBIT, { [GAMBIT]: [100, 30] }),
-  hit(5, INC, 'Flare Blitz', A, { [A]: [80, 62] }),
-  hit(6, A, 'Extreme Speed', GAMBIT, { [GAMBIT]: [30, 0] }),
-  hit(6, S, 'Hyper Voice', null, { [INC]: [62, 0] }),
-];
-roster.battles = [...(roster.battles ?? []), {
-  date: new Date().toISOString().slice(0, 10),
-  result: 'win',
-  score: '2-0',
-  plan: 'Default',
-  lineup: [...roster.team.plans[planIndex].slots],
-  opponent: [...roster.opponent],
-  leads: ['Incineroar', 'Rillaboom'],
-  brought: ['Incineroar', 'Rillaboom', 'Garchomp', 'Kingambit'],
-  fainted: [T, RIL, CHOMP, W, GAMBIT, INC],
-  turns: finished,
-  note: 'Mock battle (demo data)',
-}];
-
+roster.battle = b;
 roster.updatedBy = 'agent';
 roster.updatedAt = new Date().toISOString();
 await mkdir(path.dirname(out), { recursive: true });

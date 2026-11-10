@@ -1344,7 +1344,7 @@ function matchupCard() {
 function newBattle() {
   return {
     step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, maxHp: {}, status: {}, turn: 1, log: [],
-    tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, result: null, note: '',
+    tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, snapshots: [], result: null, note: '',
   };
 }
 
@@ -1687,14 +1687,88 @@ function turnClues(ctx, entries) {
   return [...out];
 }
 
-function logLine(ctx, e, i) {
+function turnTabs(b, shown) {
+  if (b.turn < 2) return '';
+  const n = Array.from({ length: b.turn }, (_, i) => i + 1);
+  return `<div class="turn-tabs"><span class="sp-label">Turns</span>${n.map((t) => `<button class="small ${t === shown ? 'on' : ''}" data-bt-view="${t}">${t === b.turn && !b.result ? `${t} · now` : t}</button>`).join('')}</div>`;
+}
+
+// A past turn, read-only: the field as it started, the moves logged, and the HP each Pokémon ended on.
+function replayTurn(ctx, n) {
+  const b = ctx.b;
+  const snap = b.snapshots.find((s) => s.turn === n);
+  const next = b.snapshots.find((s) => s.turn === n + 1);
+  const endHp = (tag) => (next ? next.hp[tag] : b.hp[tag]) ?? 100;
+  const entries = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === n);
+  const rctx = snap ? {
+    ...ctx, wctx: { fixed: true, weather: snap.weather?.kind ?? null }, tw: snap.tailwind > 0, ttw: snap.theirTailwind > 0, tr: snap.trickRoom > 0,
+  } : ctx;
+  const hpText = (tag, v) => (maxHpOf(ctx, tag) ? `${rawHp(ctx, tag, v)}` : `${Math.round(v)}%`);
+  const mon = (side, key) => {
+    const tag = `${side}:${key}`;
+    const m = side === 'you' ? ctx.mine.find((x) => x.p.id === key) : ctx.opps.find((x) => x.key === key);
+    if (!m) return '';
+    const start = snap.hp[tag] ?? 100;
+    const end = endHp(tag);
+    const st = snap.status[tag];
+    const name = side === 'you' ? m.f.name : m.info.name;
+    const img = side === 'you' ? monSprite(m.p) : m.info.sprite;
+    return `
+      <div class="fd-mon">
+        <div class="fd-top">
+          <img src="${img ?? ''}" alt="">
+          <div class="fd-name"><b>${esc(name)}${st ? `<span class="st st-${st}" title="${STATUSES[st]}">${st.toUpperCase()}</span>` : ''}</b>
+            <small>${hpText(tag, start)}${end !== start ? ` → ${end === 0 ? 'fainted' : hpText(tag, end)}` : ''}${maxHpOf(ctx, tag) ? ` / ${maxHpOf(ctx, tag)}` : ''}</small></div>
+        </div>
+        <div class="hp ${end <= 25 ? 'low' : end <= 50 ? 'mid' : ''}"><b class="lost" style="width:${start}%"></b><i style="width:${end}%"></i></div>
+      </div>`;
+  };
+  const effects = snap ? [
+    snap.tailwind && `Your Tailwind (${snap.tailwind} left)`,
+    snap.theirTailwind && `Their Tailwind (${snap.theirTailwind} left)`,
+    snap.trickRoom && `Trick Room (${snap.trickRoom} left)`,
+    snap.weather && `${WEATHER[snap.weather.kind].icon} ${WEATHER[snap.weather.kind].label} (${snap.weather.turns} left)`,
+  ].filter(Boolean) : [];
+  const fieldSide = (side, label) => `
+    <div class="fd-side ${side}">
+      <span class="fd-label">${label}</span>
+      <div class="fd-slots">${snap.field[side].map((k) => mon(side, k)).join('') || '<div class="fd-mon empty"><span>Empty</span></div>'}</div>
+    </div>`;
+  const clues = turnClues(rctx, entries.map(([e]) => e));
+  return `
+    <section class="card field-card replay">
+      <div class="bt-head">
+        <h3>Turn ${n} <span class="muted">as it started</span></h3>
+        ${turnTabs(b, n)}
+      </div>
+      ${snap ? `
+        <div class="fd-sides">${fieldSide('you', 'You')}${fieldSide('them', 'Them')}</div>
+        <p class="hint">${effects.length ? `Up: ${effects.join(' · ')}. ` : ''}Bars show the HP each one ended the turn on (faded: where it started).${snap.fainted.length ? ` Fainted before this turn: ${nameList(snap.fainted.map((t) => esc(tagName(ctx, t))))}.` : ''}</p>`
+        : '<p class="muted">No field snapshot for this turn (it was logged before turn history existed), but its moves are below.</p>'}
+    </section>
+    <section class="card turn-card">
+      <h3>What happened in turn ${n}</h3>
+      <ol class="turn-log">${entries.map(([e, i]) => logLine(ctx, e, i, true)).join('') || '<li class="muted">Nothing was logged this turn.</li>'}</ol>
+      ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
+    </section>
+    <div class="step-nav">
+      ${n > 1 ? `<button data-bt-view="${n - 1}">← Turn ${n - 1}</button>` : '<span></span>'}
+      <span class="step-end">
+        ${n < b.turn ? `<button data-bt-view="${n + 1}">${n + 1 === b.turn && !b.result ? `Turn ${n + 1} (now)` : `Turn ${n + 1}`} →</button>` : ''}
+        ${b.result ? '<button class="primary" data-battle-step="done">Back to the result</button>'
+          : n + 1 === b.turn ? '' : `<button class="primary" data-bt-view="${b.turn}">Back to now</button>`}
+      </span>
+    </div>`;
+}
+
+function logLine(ctx, e, i, readOnly = false) {
   const hits = Object.entries(e.dmg ?? {});
   const onlyTarget = hits.length === 1 && hits[0][0] === e.target;
   const lost = (k, v) => (maxHpOf(ctx, k) ? `${rawHp(ctx, k, v.drop)} HP` : `${Math.round(v.drop)}%`);
   const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}`).join(', ');
   return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}">
     <span><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(tagName(ctx, e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span>
-    <button class="x" data-bt-undo="${i}" title="Remove from the log">×</button>
+    ${readOnly ? '' : `<button class="x" data-bt-undo="${i}" title="Remove from the log">×</button>`}
   </li>`;
 }
 
@@ -1735,6 +1809,7 @@ function hpAt(bar, clientX) {
 
 function stepPlay(ctx) {
   const b = ctx.b;
+  if (state.btView && (state.btView < b.turn || b.result)) return replayTurn(ctx, state.btView);
   const F = battleField(ctx);
   const { fainted, seen } = F;
   const mineBy = (id) => ctx.mine.find((m) => m.p.id === id);
@@ -1827,12 +1902,6 @@ function stepPlay(ctx) {
   const advice = oursOn.length && theirsOn.length ? turnOneAdvice(ctx, oursOn, theirsOn) : [];
   const now = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === b.turn);
   const clues = turnClues(ctx, now.map(([e]) => e));
-  const past = [...new Set(b.log.filter((e) => e.turn < b.turn).map((e) => e.turn))];
-  const earlier = past.length ? `
-    <details class="earlier"><summary>Earlier turns (${past.length})</summary>
-      ${past.map((t) => `<h5>Turn ${t}</h5><ol class="turn-log">${b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === t).map(([e, i]) => logLine(ctx, e, i)).join('')}</ol>`).join('')}
-    </details>` : '';
-
   const rows = theirLeft.filter((o) => o.f).map((o) => {
     const left = hpOf(o.tag);
     const duels = alive.map((m) => ({ m, d: duel(m.f, o.f, duelCtx(ctx, m, o)) }));
@@ -1865,6 +1934,7 @@ function stepPlay(ctx) {
         <h3>Field <span class="muted">turn ${b.turn}</span></h3>
         <div class="effects">${effects}<span class="fx-sep"></span>${weather}</div>
       </div>
+      ${turnTabs(b, b.turn)}
       <div class="fd-sides">
         ${side('You', 'you', ourSlots, ourBack, ourOut)}
         ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
@@ -1886,7 +1956,6 @@ function stepPlay(ctx) {
           ${aiming ? `<p class="aim-hint">Who did ${esc(tagName(ctx, aiming.by))}'s ${esc(aiming.move)} hit? Press “Hit by” on it or click its HP bar. <button class="link" data-bt-target="">Skip</button></p>` : ''}
           <ol class="turn-log">${now.map(([e, i]) => logLine(ctx, e, i)).join('') || '<li class="muted">Nothing logged yet: tap the moves in order, and after each hit update the HP of whoever took it.</li>'}</ol>
           ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
-          ${earlier}
         </div>
       </div>
       ${oursOn.length && theirsOn.length ? `<details class="dmg-details"><summary>Damage tables</summary>${hitTables(ctx, oursOn, theirsOn)}</details>` : ''}
@@ -1924,6 +1993,7 @@ function stepDone(ctx) {
       <textarea rows="3" data-root-path="battle.note" placeholder="What happened? What would you do differently? (optional)">${esc(b.note)}</textarea>
       <div class="step-nav">
         <button data-battle-step="play">← Back</button>
+        ${b.log.length ? '<button data-bt-view="1">Replay from turn 1</button>' : ''}
         <button class="primary" data-action="save-battle">Save to the battle log and start the next battle</button>
       </div>
     </section>
@@ -1991,6 +2061,7 @@ function saveBattle() {
   state.data.battle = newBattle();
   state.data.opponent = [];
   state.weather = 'auto';
+  state.btView = null;
   markEdited();
   toast('Saved to the battle log');
 }
@@ -2021,7 +2092,15 @@ function setHp(b, tag, v) {
   if (v === 0) faint(b, tag);
 }
 
+// The field as a turn starts, so past turns can be looked at again.
+function takeSnapshot(b) {
+  const keep = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'tailwind', 'theirTailwind', 'trickRoom'];
+  const snap = JSON.parse(JSON.stringify(Object.fromEntries(keep.map((k) => [k, b[k]]))));
+  b.snapshots = [...b.snapshots.filter((s) => s.turn !== b.turn), snap].sort((x, y) => x.turn - y.turn);
+}
+
 function logMove(b, by, move) {
+  if (!b.log.some((e) => e.turn === b.turn)) takeSnapshot(b);
   const e = { turn: b.turn, by, move };
   if (move === 'Tailwind') b[by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = EFFECTS.tailwind[1];
   if (move === 'Trick Room') b.trickRoom = b.trickRoom ? 0 : EFFECTS.trickRoom[1];
@@ -2079,8 +2158,13 @@ function battleClick(t, e) {
       const fresh = !b.fainted.length && !b.seen.length && !b.log.length;
       if (fresh || !b.field.you.length) b.field.you = plan ? plan.slots.slice(0, 2).filter(Boolean) : [];
       if (fresh || !b.field.them.length) b.field.them = [...b.leads];
-      if (fresh) b.weather = leadWeather(battleCtx(), b);
+      if (fresh) {
+        b.weather = leadWeather(battleCtx(), b);
+        b.snapshots = [];
+        takeSnapshot(b);
+      }
     }
+    state.btView = null;
   } else if (d.battlePlan !== undefined) {
     state.data.team.activePlan = Number(d.battlePlan);
     state.scope = 'lineup';
@@ -2103,7 +2187,15 @@ function battleClick(t, e) {
     if (last) last.target = d.btTarget || null;
   } else if (d.btUndo !== undefined) undoLog(b, Number(d.btUndo));
   else if (d.btEffect) b[d.btEffect] = b[d.btEffect] ? 0 : EFFECTS[d.btEffect][1];
-  else if (d.btWeather) b.weather = b.weather?.kind === d.btWeather ? null : { kind: d.btWeather, turns: WEATHER_TURNS };
+  else if (d.btView) {
+    const n = Number(d.btView);
+    state.btView = n < b.turn || b.result ? n : null;
+    if (b.step === 'play') {
+      requestRender();
+      return true;
+    }
+    b.step = 'play';
+  } else if (d.btWeather) b.weather = b.weather?.kind === d.btWeather ? null : { kind: d.btWeather, turns: WEATHER_TURNS };
   else if (d.btMenu !== undefined) {
     state.btMenu = state.btMenu === d.btMenu ? null : d.btMenu;
     requestRender();
@@ -2116,6 +2208,7 @@ function battleClick(t, e) {
     b.turn += 1;
     for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
     if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
+    takeSnapshot(b);
   } else if (d.btAct) {
     const { btSide: side, btKey: key } = d;
     const tag = `${side}:${key}`;
@@ -2755,7 +2848,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-weather], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-weather], [data-bt-view], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();

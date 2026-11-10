@@ -215,7 +215,10 @@ export function duel(us, them, ctx = {}) {
 
 // ---------- turn log clues ----------
 
-export const priorityOf = (mon, move) => (move.priority ?? 0) + (mon.ability === 'Prankster' && move.cls === 'status' ? 1 : 0);
+// Terrain isn't tracked, so Grassy Glide counts as priority only from a Pokémon that sets Grassy Terrain itself.
+export const priorityOf = (mon, move) => (move.priority ?? 0)
+  + (mon.ability === 'Prankster' && move.cls === 'status' ? 1 : 0)
+  + (mon.ability === 'Grassy Surge' && move.name === 'Grassy Glide' ? 1 : 0);
 
 // a moved before b in the same turn. Returns { first, second } when that breaks the usual Speed order
 // (same priority bracket, a is slower), hinting at Choice Scarf, Tailwind, Trick Room or a different spread.

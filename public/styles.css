@@ -349,6 +349,14 @@ button.st.on { color: #10141b; background: var(--c); }
 .hp-row .hp { flex: 1; }
 .hp-num { display: flex; align-items: center; gap: 3px; flex: none; font-size: 11px; color: var(--muted); }
 .hp-num input { width: 50px; font-size: 12px; padding: 1px 4px; text-align: right; }
+.turn-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
+.turn-tabs .sp-label { margin-right: 4px; }
+.turn-tabs button { min-width: 30px; }
+.turn-tabs button.on { border-color: var(--accent); color: var(--accent); background: rgba(242,193,78,.1); }
+.replay .bt-head { flex-wrap: wrap; }
+.replay .turn-tabs { margin-top: 0; }
+.replay .fd-mon { min-height: 0; }
+.hp b.lost { position: absolute; inset: 0 auto 0 0; background: rgba(255,255,255,.14); }
 .fx-sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 2px; }
 .fd-mon b { font-size: 13px; }
 .fd-mon small { font-size: 10.5px; color: var(--muted); }

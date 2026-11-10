@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats, speedOf, withStatus } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats, speedOf, withStatus, typeHoles } from '../public/battle.js';
 import { ours, theirs, roster, plan } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -172,4 +172,12 @@ test('status: paralysis halves Speed, burn halves physical damage only, max HP o
   const hit = zard.moves.find((m) => m.power && m.cls !== 'status');
   assert.ok(damage(zard, withStatus(whim, null, whim.stats.hp * 2), hit) < damage(zard, whim, hit));
   assert.equal(withStatus(ttar, null), ttar);
+});
+
+test('typeHoles: Default four is weak to Ground, Water and Steel, not to Fighting (two resist)', () => {
+  const holes = typeHoles(plan('Default').slots.map(ours));
+  const types = holes.map((h) => h.type);
+  for (const t of ['Ground', 'Water', 'Steel']) assert.ok(types.includes(t), `${t} missing from ${types.join(', ')}`);
+  assert.ok(!types.includes('Fighting'));
+  for (const h of holes) assert.ok(h.weak.length >= 2 && h.weak.length > h.resist.length);
 });

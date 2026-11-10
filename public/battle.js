@@ -252,6 +252,18 @@ export function duelWeather(p, o, ctx = {}) {
   return p.weather ?? o.weather ?? ctx.weather ?? null;
 }
 
+// Attacking types that hit at least two of the lineup super-effectively and more of them than resist it,
+// worst first: [{ type, weak, resist, x4 }] (lists of fighters).
+export function typeHoles(lineup) {
+  return TYPES.map((type) => {
+    const ms = lineup.map((p) => ({ p, m: effectiveness(type, p.types, p.ability) }));
+    const pick = (f) => ms.filter(f).map((x) => x.p);
+    return { type, weak: pick((x) => x.m > 1), resist: pick((x) => x.m < 1), x4: pick((x) => x.m >= 4) };
+  })
+    .filter((h) => h.weak.length >= 2 && h.weak.length > h.resist.length)
+    .sort((a, b) => (b.weak.length - b.resist.length) - (a.weak.length - a.resist.length) || b.x4.length - a.x4.length || b.weak.length - a.weak.length);
+}
+
 // How a four-Pokémon plan handles one opponent team. lineup is in slot order (first two lead).
 // Fighters may carry `weather` (the weather their ability sets).
 export function evaluatePlan(lineup, opps, ctx = {}) {

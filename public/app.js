@@ -1,7 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus,
+  priorityOf, orderClue, damageClue, withStatus, typeHoles,
 } from './battle.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
@@ -525,6 +525,44 @@ function planFit(plan, opps) {
   if (lineup.length < 2 || !theirs.length) return null;
   const fixed = state.weather !== 'auto';
   return evaluatePlan(lineup.map(ourFighter), theirs, { fixed, weather: fixed ? weatherFor(lineup, opps) : autoWeather(lineup, opps).theirs ?? null });
+}
+
+// A lineup's holes without knowing the opponent: type weaknesses, and top-usage Pokémon nothing in it beats one-on-one.
+const META_THREATS = 30;
+let holesCache = { key: null, plans: new Map() };
+function planHoles(plan) {
+  const lineup = plan.slots.map(byId).filter(Boolean);
+  if (!state.meta || lineup.length < 2) return null;
+  const fighters = lineup.map(ourFighter);
+  if (fighters.some((f, i) => f.moves.length < buildFor(lineup[i]).moves.filter(Boolean).length)) return null;
+  const key = `${state.data.updatedAt}|${state.meta.month}`;
+  if (holesCache.key !== key) holesCache = { key, plans: new Map() };
+  const k = plan.slots.join();
+  if (!holesCache.plans.has(k)) {
+    const top = state.meta.species.slice(0, META_THREATS).map((s) => theirFighter(oppInfo(s.name))).filter(Boolean);
+    const rows = evaluatePlan(fighters, top).rows;
+    holesCache.plans.set(k, {
+      types: typeHoles(fighters),
+      open: rows.filter((r) => r.status === 'open'),
+      tailwind: rows.filter((r) => r.status === 'tailwind'),
+    });
+  }
+  return holesCache.plans.get(k);
+}
+
+function holesBlock(plan) {
+  const h = planHoles(plan);
+  if (!h) return '';
+  const names = (xs) => xs.map((f) => esc(f.name)).join(', ');
+  const types = h.types.slice(0, 4).map((t) => `<span class="hole" title="${t.type}: ${names(t.weak)} ${t.weak.length === 1 ? 'is' : 'are'} weak${t.x4.length ? ` (${names(t.x4)} 4×)` : ''}; ${t.resist.length ? `${names(t.resist)} resist${t.resist.length === 1 ? 's' : ''}` : 'nothing resists'}">${typeIcon(t.type)}${t.type} <span class="muted">${t.weak.length}/${plan.slots.filter(Boolean).length}</span>${t.x4.length ? ' <b>4×</b>' : ''}</span>`).join('');
+  const threat = (r) => `<span class="threat" title="${esc(r.o.name)} beats ${r.beats.length ? names(r.beats) : 'none of them'} one-on-one, and nothing in this four beats it${r.status === 'tailwind' ? ' without Tailwind' : ''}">${esc(r.o.name)}</span>`;
+  const more = (xs, n) => (xs.length > n ? ` <span class="muted">+${xs.length - n}</span>` : '');
+  const lines = [
+    types && `<p><b>Weak to</b>${types}</p>`,
+    h.open.length && `<p><b>No answer to</b>${h.open.slice(0, 5).map(threat).join('')}${more(h.open, 5)}</p>`,
+    h.tailwind.length && `<p><b>Only with Tailwind</b>${h.tailwind.slice(0, 4).map(threat).join('')}${more(h.tailwind, 4)}</p>`,
+  ].filter(Boolean);
+  return `<div class="plan-holes">${lines.join('') || '<p class="muted">No big type holes, and it has an answer to every top-30 Pokémon.</p>'}</div>`;
 }
 
 const activePlan = () => state.data.team.plans[state.data.team.activePlan] ?? null;
@@ -1450,7 +1488,6 @@ function pickCard(plan, i, fit, best, active) {
         <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1, false)}${planMon(plan.slots[1], 2, false)}</div></div>
         <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(plan.slots[2], 3, false)}${planMon(plan.slots[3], 4, false)}</div></div>
       </div>
-      ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
     </article>`;
 }
 
@@ -2405,7 +2442,7 @@ function gamePlans() {
           <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(plan.slots[2], 3)}${planMon(plan.slots[3], 4)}</div></div>
         </div>
         ${dupes.length ? '<p class="warn">The same Pokémon is in two slots.</p>' : ''}
-        ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
+        ${holesBlock(plan)}
         ${out.length ? `<p class="plan-out muted">Sits out: ${out.map((p) => esc(p.nickname || p.species)).join(', ')}</p>` : ''}
       </article>`;
   };
@@ -2419,7 +2456,9 @@ function gamePlans() {
       </div>
     </div>
     <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>
-    ${editing ? '' : '<p class="hint">Pick one for a match on the <a data-page="battle">Battle page</a>, where they are ranked against the opponent.</p>'}`;
+    ${editing ? '' : `<p class="hint">Pick one for a match on the <a data-page="battle">Battle page</a>, where they are ranked against the opponent and the turn 1 plan shows up.
+      Weak to: attacking types that hit at least two of the four super-effectively and more of them than resist it.
+      No answer to: among the ${META_THREATS} most used Pokémon, ones nothing in the four beats one-on-one with their usual set (hover for who they beat).</p>`}`;
 }
 
 const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads. Ties go to the higher plan in the list.</p>`;

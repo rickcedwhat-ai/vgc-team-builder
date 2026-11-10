@@ -1304,7 +1304,7 @@ function newBattle() {
   return { step: 'preview', leads: [], seen: [], fainted: [], tailwind: false, result: null, note: '' };
 }
 
-const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
+const BATTLE_STEPS = [['preview', 'Team preview'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
 
 function battleCtx() {
@@ -1328,10 +1328,10 @@ function battlePage() {
   const ctx = battleCtx();
   const step = BATTLE_STEPS.some(([k]) => k === b.step) ? b.step : 'preview';
   const idx = BATTLE_STEPS.findIndex(([k]) => k === step);
-  const body = { preview: stepPreview, pick: stepPick, leads: stepLeads, play: stepPlay, done: stepDone }[step];
+  const body = { preview: stepPreview, leads: stepLeads, play: stepPlay, done: stepDone }[step];
   return `
     <div class="page-head">
-      <div><h2>Battle</h2><p class="muted">Their team, your four, their leads, then the battle itself.</p></div>
+      <div><h2>Battle</h2><p class="muted">Their team, their leads, then the battle itself. Pick your four on Team overview.</p></div>
       ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
     </div>
     <ol class="steps">${BATTLE_STEPS.map(([k, label], i) => `<li><button class="${k === step ? 'on' : i < idx ? 'done' : ''}" data-battle-step="${k}"><b>${i + 1}</b>${label}</button></li>`).join('')}</ol>
@@ -1345,46 +1345,28 @@ const stepNav = (back, next, label, disabled = false) => `
   </div>`;
 
 function stepPreview(ctx) {
-  return `${opponentCard()}${speedCard()}${stepNav(null, 'pick', 'Pick your four', !ctx.opps.length)}${battleHistory()}`;
+  return `${opponentCard()}${speedCard()}${yourFour(ctx)}${stepNav(null, 'leads', 'Their leads', !ctx.opps.length || !ctx.plan)}${battleHistory()}`;
 }
 
-function stepPick(ctx) {
-  const plans = state.data.team.plans;
+function yourFour(ctx) {
+  const plan = ctx.plan;
+  if (!plan) {
+    return `<section class="card four-card"><p class="muted">No lineup picked yet. Choose one of your game plans on <a data-page="team">Team overview</a>; its first two lead.</p></section>`;
+  }
+  const mons = ctx.mine.map((m, k) => `<span class="sp-mon"><img src="${monSprite(m.p)}" alt="">${esc(m.f.name)}<small>${k < 2 ? 'lead' : 'back'}</small></span>`).join('');
   const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
-  const fits = plans.map((p) => (infos.length ? planFit(p, infos) : null));
-  const ranked = rankPlans(fits);
-  const order = [...ranked, ...plans.map((_, i) => i).filter((i) => !ranked.includes(i))];
-  const sel = state.data.team.activePlan;
-  const rows = order.map((i, r) => {
-    const plan = plans[i];
-    const mons = plan.slots.map((id, k) => {
-      const p = byId(id);
-      return p ? `<img class="${k < 2 ? 'lead' : ''}" src="${monSprite(p)}" alt="" title="${k < 2 ? 'Lead' : 'Back'}: ${esc(p.species)}">` : '';
-    }).join('');
-    return `
-      <div class="pick-row ${i === sel ? 'on' : ''}" data-battle-plan="${i}">
-        <span class="pick-rank">${r + 1}</span>
-        <div class="pick-title"><b>${esc(plan.title || 'Untitled')}</b>${plan.when ? `<small>${esc(plan.when)}</small>` : ''}</div>
-        <div class="pick-mons">${mons}</div>
-        <div class="pick-fit">${fits[i] ? fitBlock(fits[i], i === ranked[0]) : ''}</div>
-      </div>`;
-  }).join('');
-  const plan = activePlan();
-  const fit = plan ? fits[sel] : null;
+  const fit = infos.length ? planFit(plan, infos) : null;
   return `
-    <section class="card">
-      <h3>Pick your four <span class="muted">best fit first · click one to use it · first two lead</span></h3>
-      <div class="pick-list">${rows || '<p class="muted">No game plans yet: add some on Team overview.</p>'}</div>
-      ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
+    <section class="card four-card">
+      <div class="bt-head">
+        <h3>Your four: ${esc(plan.title || 'Untitled')}</h3>
+        <a data-page="team">Change on Team overview</a>
+      </div>
+      <div class="four-row"><div class="sp-group">${mons}</div>${fit ? fitBlock(fit, false) : ''}</div>
+      ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
+      ${fit ? `<details class="four-why"><summary>Why it fits</summary>${fitWhy(fit)}</details>` : ''}
     </section>
-    ${plan ? `
-      <section class="card">
-        <h3>Why ${esc(plan.title || 'this lineup')}</h3>
-        ${fit ? fitWhy(fit) : ''}
-        ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
-      </section>
-      ${matchupCard()}` : ''}
-    ${stepNav('preview', 'leads', 'Their leads', !plan)}`;
+    ${matchupCard()}`;
 }
 
 function stepLeads(ctx) {
@@ -1400,7 +1382,7 @@ function stepLeads(ctx) {
       <div class="lead-picks">${picks}</div>
     </section>
     ${leads.length === 2 && ctx.plan ? turnOne(ctx, leads) : ''}
-    ${stepNav('pick', 'play', 'Start the battle', leads.length !== 2)}`;
+    ${stepNav('preview', 'play', 'Start the battle', leads.length !== 2)}`;
 }
 
 function turnOneAdvice(ctx, ours, theirs) {
@@ -1603,10 +1585,7 @@ function battleClick(t) {
   const b = state.data.battle;
   const d = t.dataset;
   if (d.battleStep) b.step = d.battleStep;
-  else if (d.battlePlan !== undefined) {
-    state.data.team.activePlan = Number(d.battlePlan);
-    state.scope = 'lineup';
-  } else if (d.battleLead !== undefined) {
+  else if (d.battleLead !== undefined) {
     b.leads = b.leads.includes(d.battleLead) ? b.leads.filter((k) => k !== d.battleLead) : [...b.leads, d.battleLead].slice(-2);
   } else if (d.battleFaint) b.fainted = toggle(b.fainted, d.battleFaint);
   else if (d.battleThem !== undefined) {
@@ -2212,7 +2191,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-battle-faint], [data-battle-them], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-lead], [data-battle-faint], [data-battle-them], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();

@@ -14,6 +14,7 @@ Shared source of truth for the user's Pokémon Champions roster. The user edits 
 - `confirmed` tracks which `current` fields the user has verified. Anything not confirmed is an agent guess. When the user tells you a real value, set it in `current` and flip the matching `confirmed` flag to `true`. Never mark a guess as confirmed.
 - `status`: `owned` | `home` (transferred from Pokémon HOME, free) | `trial` (7-day loan, can't be trained) | `candidate` (not recruited yet; adds `costs.recruit` to the plan).
 - `team.members` is an ordered list of up to 6 Pokémon ids.
+- `team.plans` holds bring-4 scenarios: `{ title, when, slots: [lead1, lead2, back1, back2], turn1 }` (slots are Pokémon ids). The Team overview page shows them as lineup cards; prefer adding a scenario over writing lineups into `team.notes`.
 - `inventory` holds owned held items, Mega Stones, and Training / Teammate Ticket counts. Item clause: no two team members may hold the same item.
 - Trial Pokémon can carry `trialEndsOn` (YYYY-MM-DD); the sidebar shows days left.
 - `mega` (optional) is the Mega form: `types`, `ability`, `baseStats`, and a PokéAPI `spriteId` (null falls back to the base sprite).

@@ -93,6 +93,7 @@ const state = {
   pendingRender: false,
   picker: null,
   pickerFilter: '',
+  editPlans: false,
   pickerSort: 'name',
 };
 
@@ -163,6 +164,13 @@ function normalize() {
   d.settings ??= {};
   d.settings.costs ??= { recruit: 2500, move: 250, nature: 500, ability: 500, statPoint: 5, megaStone: 2000 };
   d.team ??= { members: [], notes: '' };
+  d.team.plans ??= [];
+  for (const plan of d.team.plans) {
+    plan.title ??= '';
+    plan.when ??= '';
+    plan.turn1 ??= '';
+    plan.slots = [0, 1, 2, 3].map((i) => plan.slots?.[i] ?? '');
+  }
   d.inventory ??= {};
   d.inventory.items ??= [];
   d.inventory.megaStones ??= [];
@@ -938,6 +946,7 @@ function teamPage() {
       </div>
     </div>
     ${teamSheet()}
+    ${gamePlans()}
     <div class="page-head sub">
       <h3>Analysis</h3>
       <div class="tabs small">
@@ -1023,6 +1032,66 @@ function teamSheet() {
         <div class="sheet-stats">${STATS.map((s) => `<span><small>${STAT_LABEL[s]}</small><b>${st[s]}</b></span>`).join('')}</div>
       </article>`;
   }).join('')}</div>`;
+}
+
+function planMon(id, n) {
+  const p = byId(id);
+  if (!p) return `<div class="plan-mon empty"><span class="plan-n">${n}</span><div class="plan-sprite noimg">?</div><span class="plan-name muted">Empty</span></div>`;
+  const form = formFor(p);
+  return `
+    <button class="plan-mon" data-select="${p.id}" title="Open ${esc(p.species)}" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
+      <span class="plan-n">${n}</span>
+      ${form.spriteId ? `<img class="plan-sprite" src="${sprite(form.spriteId)}" alt="">` : '<div class="plan-sprite noimg">?</div>'}
+      <span class="plan-name">${esc(p.nickname || p.species)}</span>
+    </button>`;
+}
+
+function gamePlans() {
+  const plans = state.data.team.plans;
+  const editing = state.editPlans;
+  const members = teamIds().map(byId);
+  const options = (sel) => `<option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nickname || p.species)}</option>`).join('')}`;
+
+  const card = (plan, i) => {
+    const out = members.filter((p) => !plan.slots.includes(p.id));
+    const dupes = plan.slots.filter((id, k) => id && plan.slots.indexOf(id) !== k);
+    if (editing) {
+      return `
+        <article class="plan-card editing">
+          <input class="plan-title-input" data-root-path="team.plans.${i}.title" value="${esc(plan.title)}" placeholder="Scenario name">
+          <input data-root-path="team.plans.${i}.when" value="${esc(plan.when)}" placeholder="When to use it (e.g. vs Fighting-heavy teams)">
+          <div class="plan-edit-slots">
+            ${plan.slots.map((id, k) => `<label>${k < 2 ? 'Lead' : 'Back'} ${k + 1}<select data-root-path="team.plans.${i}.slots.${k}">${options(id)}</select></label>`).join('')}
+          </div>
+          <textarea rows="2" data-root-path="team.plans.${i}.turn1" placeholder="Turn 1 plan">${esc(plan.turn1)}</textarea>
+          <button class="danger small" data-del-plan="${i}">Delete scenario</button>
+        </article>`;
+    }
+    return `
+      <article class="plan-card">
+        <header>
+          <h4>${esc(plan.title || 'Untitled')}</h4>
+          ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
+        </header>
+        <div class="plan-lineup">
+          <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
+          <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(plan.slots[2], 3)}${planMon(plan.slots[3], 4)}</div></div>
+        </div>
+        ${dupes.length ? '<p class="warn">The same Pokémon is in two slots.</p>' : ''}
+        ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
+        ${out.length ? `<p class="plan-out muted">Sits out: ${out.map((p) => esc(p.nickname || p.species)).join(', ')}</p>` : ''}
+      </article>`;
+  };
+
+  return `
+    <div class="page-head sub">
+      <h3>Game plans <span class="muted">which four to bring, in order</span></h3>
+      <div class="tabs small">
+        ${editing ? '<button data-action="add-plan">+ Add scenario</button>' : ''}
+        <button class="${editing ? 'on' : ''}" data-action="toggle-plan-edit">${editing ? 'Done' : 'Edit'}</button>
+      </div>
+    </div>
+    <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>`;
 }
 
 function inventoryCard() {
@@ -1209,7 +1278,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -1229,6 +1298,16 @@ document.addEventListener('click', (e) => {
     markEdited();
   } else if (t.dataset.pickerSort) {
     state.pickerSort = t.dataset.pickerSort;
+  } else if (t.dataset.action === 'toggle-plan-edit') {
+    state.editPlans = !state.editPlans;
+  } else if (t.dataset.action === 'add-plan') {
+    state.data.team.plans.push({ title: '', when: '', slots: teamIds().slice(0, 4).concat(['', '', '', '']).slice(0, 4), turn1: '' });
+    markEdited();
+  } else if (t.dataset.delPlan !== undefined) {
+    const plan = state.data.team.plans[Number(t.dataset.delPlan)];
+    if (!confirm(`Delete the "${plan.title || 'Untitled'}" scenario?`)) return;
+    state.data.team.plans.splice(Number(t.dataset.delPlan), 1);
+    markEdited();
   } else if (t.dataset.confirm) {
     const k = t.dataset.confirm;
     if (k.startsWith('moves.')) {

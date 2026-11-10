@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:52:37.604Z",
+  "updatedAt": "2026-11-10T03:58:30.760Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 17250,
@@ -50,7 +50,53 @@
       "gliscor",
       "aggron"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in.\n\n2026-11-09: recruiting Gliscor as the 5th member. Scizor is still in the current Roster Ranch lineup (no more coupons spent today) and is the next recruit to consider; check the shop for Scizorite. Decoy for team preview is now just one slot (Aggron or Drampa) once Gliscor is in.\n\nItem plan (2026-11-09): Whimsicott Focus Sash (keeps Sp. Atk investment instead of HP), Sylveon Leftovers (or a shop Fairy booster / Throat Spray), Gliscor Toxic Orb if sold, Tyranitar Lum Berry until Tyranitarite, Arcanine Sitrus Berry, decoy Aggron Quick Claw. Mega Tyranitar (2000 VP) deferred until the 6th recruit is chosen.\n\nDefault bring-4 (2026-11-09): lead Whimsicott + Tyranitar (Prankster Tailwind + Rock Slide flinches), back Sylveon + Arcanine. Gliscor is the flex 5th: swap it in for Arcanine or Tyranitar against Fighting, Ground or Electric-heavy teams. Note: Tyranitar sand breaks Whimsicott Focus Sash after turn 1. Held items are hidden at ranked team preview, so the decoy item only has to be unique."
+    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that. Gliscor ability: Poison Heal if the shop sells Toxic Orb, otherwise Hyper Cutter. Sylveon: Fairy booster or Throat Spray if sold.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.",
+    "plans": [
+      {
+        "title": "Default",
+        "when": "Balanced or unfamiliar teams",
+        "slots": [
+          "whimsicott",
+          "tyranitar",
+          "sylveon",
+          "arcanine"
+        ],
+        "turn1": "Whimsicott Tailwind. Tyranitar Rock Slide (Protect instead if a Fighting type is facing it)."
+      },
+      {
+        "title": "Fighting or Ground heavy",
+        "when": "e.g. Conkeldurr, Lucario, Garchomp, Excadrill",
+        "slots": [
+          "whimsicott",
+          "sylveon",
+          "gliscor",
+          "arcanine"
+        ],
+        "turn1": "Whimsicott Tailwind. Sylveon Hyper Voice, super-effective on Fighting. Arcanine’s Intimidate later weakens their physical hits."
+      },
+      {
+        "title": "Steel, Electric or Fire heavy",
+        "when": "Teams that wall your Fairy attacks",
+        "slots": [
+          "whimsicott",
+          "arcanine",
+          "gliscor",
+          "tyranitar"
+        ],
+        "turn1": "Whimsicott Tailwind. Arcanine Flare Blitz the Steel type. Gliscor’s High Horsepower hits all three types super-effectively."
+      },
+      {
+        "title": "Water or Ice heavy",
+        "when": "Keep Gliscor home (Ice 4×, Water 2×)",
+        "slots": [
+          "whimsicott",
+          "sylveon",
+          "tyranitar",
+          "arcanine"
+        ],
+        "turn1": "Whimsicott Tailwind (Grass resists Water). Sylveon Hyper Voice. Bring Tyranitar and Arcanine in once Tailwind is up."
+      }
+    ]
   },
   "pokemon": [
     {
@@ -94,7 +140,7 @@
       },
       "current": {
         "ability": "Sand Stream",
-        "item": "Lum Berry",
+        "item": "King's Rock",
         "nature": "Jolly",
         "moves": [
           "Rock Slide",
@@ -338,7 +384,7 @@
       },
       "current": {
         "ability": "Sturdy",
-        "item": "Focus Sash",
+        "item": "",
         "nature": "Adamant",
         "moves": [
           "Stone Edge",

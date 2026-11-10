@@ -1644,8 +1644,9 @@ function battleClick(t) {
     b.step = d.battleStep;
     if (b.step === 'play') {
       const plan = activePlan();
-      if (!b.field.you.length && !b.fainted.some((x) => x.startsWith('you:'))) b.field.you = plan ? plan.slots.slice(0, 2).filter(Boolean) : [];
-      if (!b.field.them.length && !b.fainted.some((x) => x.startsWith('them:'))) b.field.them = [...b.leads];
+      const fresh = !b.fainted.length && !b.seen.length;
+      if (fresh || !b.field.you.length) b.field.you = plan ? plan.slots.slice(0, 2).filter(Boolean) : [];
+      if (fresh || !b.field.them.length) b.field.them = [...b.leads];
     }
   } else if (d.battleLead !== undefined) {
     b.leads = b.leads.includes(d.battleLead) ? b.leads.filter((k) => k !== d.battleLead) : [...b.leads, d.battleLead].slice(-2);

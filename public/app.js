@@ -142,6 +142,7 @@ function normalize() {
   if (!(d.team.activePlan in d.team.plans)) d.team.activePlan = null;
   d.opponent ??= [];
   d.battle = { ...newBattle(), ...(d.battle ?? {}) };
+  d.battle.field = { you: [], them: [], ...(d.battle.field ?? {}) };
   d.battles ??= [];
   d.inventory ??= {};
   d.inventory.items ??= [];
@@ -1263,8 +1264,8 @@ function matchupCard() {
         const them = bestThreat(o, p, kind);
         const tm = them?.m;
         return `<td>
-          <span class="mu-you ${cls(you?.m, true)}" title="${esc(p.species)}'s best move vs ${esc(o.name)}: ${esc(you?.mv.name ?? '—')}">${multLabel(you?.m)}${you ? wMark(you.mv, o.defTypes, o.defAbility, you.m) : ''}</span><span class="mu-them ${cls(tm, false)}" title="${esc(o.name)}'s best common attack vs ${esc(p.species)}: ${esc(them?.a.name ?? '—')}">${multLabel(tm)}${them ? wMark(them.a, defTypesOf(p), activeAbility(p), tm) : ''}</span>
-          ${tm >= 1.5 ? `<small class="mu-move">${esc(them.a.name)}</small>` : ''}
+          <div class="mu-pair"><span class="mu-you ${cls(you?.m, true)}" title="${esc(p.species)}'s best move vs ${esc(o.name)}: ${esc(you?.mv.name ?? '—')}">${multLabel(you?.m)}${you ? wMark(you.mv, o.defTypes, o.defAbility, you.m) : ''}</span><span class="mu-them ${cls(tm, false)}" title="${esc(o.name)}'s best common attack vs ${esc(p.species)}: ${esc(them?.a.name ?? '—')}">${multLabel(tm)}${them ? wMark(them.a, defTypesOf(p), activeAbility(p), tm) : ''}</span></div>
+          <small class="mu-move">${tm >= 1.5 ? esc(them.a.name) : '&nbsp;'}</small>
         </td>`;
       }).join('')}
     </tr>`).join('');
@@ -1301,7 +1302,7 @@ function matchupCard() {
 // ---------- battle page ----------
 
 function newBattle() {
-  return { step: 'preview', leads: [], seen: [], fainted: [], tailwind: false, result: null, note: '' };
+  return { step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], tailwind: false, result: null, note: '' };
 }
 
 const BATTLE_STEPS = [['preview', 'Team preview'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
@@ -1385,10 +1386,10 @@ function stepLeads(ctx) {
     ${stepNav('preview', 'play', 'Start the battle', leads.length !== 2)}`;
 }
 
-function turnOneAdvice(ctx, ours, theirs) {
+function turnOneAdvice(ctx, ours, theirs, tw = false) {
   const out = [];
   const fakeOut = theirs.filter((o) => o.f.moves.some((m) => m.name === 'Fake Out' && m.pct >= 30));
-  const fastOnes = ctx.opps.filter((o) => o.f && ctx.mine.filter((m) => speedOf(o.f) > speedOf(m.f)).length >= 2);
+  const fastOnes = tw ? [] : ctx.opps.filter((o) => o.f && ctx.mine.filter((m) => speedOf(o.f) > speedOf(m.f)).length >= 2);
   const spread = [];
   for (const m of ours) {
     if (m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length) {
@@ -1404,12 +1405,12 @@ function turnOneAdvice(ctx, ours, theirs) {
     }
     const kos = theirs.map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h && x.h.pct >= 100 && !m.f.endure);
     const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
-    const before = kos.filter((x) => speedOf(x.o.f) >= speedOf(m.f));
-    const after = kos.filter((x) => speedOf(x.o.f) < speedOf(m.f));
+    const before = kos.filter((x) => speedOf(x.o.f) >= speedOf(m.f, tw));
+    const after = kos.filter((x) => speedOf(x.o.f) < speedOf(m.f, tw));
     if (before.length) out.push(`${esc(m.f.name)} can be knocked out before it moves (${list(before)}): consider Protect or switching.`);
     else if (after.length) out.push(`${esc(m.f.name)} moves first but can then be knocked out (${list(after)}).`);
   }
-  if (!fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
+  if (!tw && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
   const wide = theirs.filter((o) => o.info.meta.moves.some((mv) => mv.name === 'Wide Guard' && mv.pct >= 30));
   if (wide.length && spread.length) out.push(`${nameList(wide.map((o) => esc(o.f.name)))} may use Wide Guard, which blocks ${nameList([...new Set(spread)].map(esc))}.`);
   const redirect = theirs.filter((o) => o.info.meta.moves.some((mv) => ['Rage Powder', 'Follow Me'].includes(mv.name) && mv.pct >= 30));
@@ -1425,9 +1426,6 @@ function turnOne(ctx, leads) {
     ...ours.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f), you: true })),
     ...theirs.map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f) })),
   ].sort((a, b) => b.spe - a.spe);
-  const cell = (h) => `<td class="${h?.pct >= 100 ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
-  const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
-  const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
   const support = theirs.map((o) => {
     const list = o.info.meta.moves.filter((mv) => SUPPORT_MOVES.includes(mv.name) && mv.pct >= 25);
     return list.length ? `<li><b>${esc(o.f.name)}:</b> ${list.map((mv) => `${esc(mv.name)} ${Math.round(mv.pct)}%`).join(', ')}</li>` : '';
@@ -1446,34 +1444,90 @@ function turnOne(ctx, leads) {
           <ol class="sp-ladder">${order.map((r) => `<li class="${r.you ? 'you' : 'them'}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}</li>`).join('')}</ol>
         </div>
       </div>
-      <div class="t1-tables">
-        <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${theirs.map((o) => `<th>${esc(o.f.name)}</th>`).join('')}</tr></thead><tbody>${yourHits}</tbody></table></div>
-        <div><h4>Their best hit</h4><table class="t1-table"><thead><tr><th></th>${ours.map((m) => `<th>${esc(m.f.name)}</th>`).join('')}</tr></thead><tbody>${theirHits}</tbody></table></div>
-      </div>
+      ${hitTables(ctx, ours, theirs)}
       <p class="hint">Damage is an average roll against their usual set, as % of the target's HP (moves that hit both are already reduced). Their Speed is the usual value; no Tailwind yet.</p>
     </section>`;
 }
 
+function hitTables(ctx, ours, theirs) {
+  const cell = (h) => `<td class="${h?.pct >= 100 ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
+  const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
+  const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
+  return `
+    <div class="t1-tables">
+      <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${theirs.map((o) => `<th>${esc(o.f.name)}</th>`).join('')}</tr></thead><tbody>${yourHits}</tbody></table></div>
+      <div><h4>Their best hit</h4><table class="t1-table"><thead><tr><th></th>${ours.map((m) => `<th>${esc(m.f.name)}</th>`).join('')}</tr></thead><tbody>${theirHits}</tbody></table></div>
+    </div>`;
+}
+
+function battleField(ctx) {
+  const b = state.data.battle;
+  const opp = state.data.opponent;
+  const fainted = new Set(b.fainted);
+  const leads = b.leads.filter((k) => opp.includes(k));
+  const seen = new Set([...leads, ...b.seen.filter((k) => opp.includes(k))]);
+  const ids = ctx.mine.map((m) => m.p.id);
+  const you = b.field.you.filter((id) => ids.includes(id) && !fainted.has(`you:${id}`)).slice(0, 2);
+  const them = b.field.them.filter((k) => opp.includes(k) && !fainted.has(`them:${k}`)).slice(0, 2);
+  return { fainted, leads, seen, you, them };
+}
+
 function stepPlay(ctx) {
   const b = state.data.battle;
-  const fainted = new Set(b.fainted);
-  const leads = b.leads.filter((k) => state.data.opponent.includes(k));
-  const seen = new Set([...leads, ...b.seen.filter((k) => state.data.opponent.includes(k))]);
+  const F = battleField(ctx);
+  const { fainted, seen } = F;
+  const mineBy = (id) => ctx.mine.find((m) => m.p.id === id);
+  const oppBy = (k) => ctx.opps.find((o) => o.key === k);
   const alive = ctx.mine.filter((m) => !fainted.has(`you:${m.p.id}`));
+  const place = (o) => (F.them.includes(o.key) ? 0 : seen.has(o.key) ? 1 : 2);
   const theirLeft = ctx.opps
     .filter((o) => !fainted.has(`them:${o.key}`) && (seen.has(o.key) || seen.size < 4))
-    .sort((a, c) => seen.has(c.key) - seen.has(a.key));
-  const ourCards = ctx.mine.map((m, i) => {
-    const out = fainted.has(`you:${m.p.id}`);
-    return `<button class="bt-mon ${out ? 'out' : ''}" data-battle-faint="you:${esc(m.p.id)}" title="Click to mark ${out ? 'it back' : 'it fainted'}">
-      <img src="${monSprite(m.p)}" alt=""><span>${esc(m.f.name)}</span><small>${out ? 'Fainted' : i < 2 ? 'Lead' : 'Back'}</small></button>`;
+    .sort((a, c) => place(a) - place(c));
+
+  const act = (a, side, key) => `data-bt-act="${a}" data-bt-side="${side}" data-bt-key="${esc(key)}"`;
+  const fieldCard = (side, key, name, img, spe) => `
+    <div class="fd-mon">
+      <img src="${img ?? ''}" alt="">
+      <b>${esc(name)}</b>
+      <small>Speed ${spe ?? '?'}</small>
+      <div class="fd-acts"><button class="small" ${act('out', side, key)} title="Switched out: goes to the back">Switch</button><button class="small fd-faint" ${act('faint', side, key)}>Fainted</button></div>
+    </div>`;
+  const empty = '<div class="fd-mon empty"><span>Empty</span><small>Click who comes in</small></div>';
+  const chip = (a, side, key, name, img, note = '') => `<button class="sp-mon fd-chip ${a}" ${act(a, side, key)} title="${a === 'in' ? 'Send in' : 'Undo fainted'}"><img src="${img ?? ''}" alt="">${esc(name)}${note ? `<small>${note}</small>` : ''}</button>`;
+  const side = (label, cls, slots, back, out, extra = '') => `
+    <div class="fd-side ${cls}">
+      <span class="fd-label">${label}</span>
+      <div class="fd-slots">${slots}</div>
+      <div class="fd-rest">
+        <div class="fd-row"><span class="sp-label">Back</span>${back || '<span class="muted">nobody</span>'}</div>
+        ${out ? `<div class="fd-row"><span class="sp-label">Fainted</span>${out}</div>` : ''}
+        ${extra}
+      </div>
+    </div>`;
+
+  const ourSlots = [0, 1].map((i) => {
+    const m = mineBy(F.you[i]);
+    return m ? fieldCard('you', m.p.id, m.f.name, monSprite(m.p), speedOf(m.f, b.tailwind)) : empty;
   }).join('');
-  const theirCards = ctx.opps.map((o) => {
-    const out = fainted.has(`them:${o.key}`);
-    const status = out ? 'Fainted' : leads.includes(o.key) ? 'Lead' : seen.has(o.key) ? 'Came in' : seen.size >= 4 ? 'Not brought' : 'Not seen yet';
-    return `<button class="bt-mon ${out ? 'out' : ''} ${seen.has(o.key) ? '' : 'unseen'}" data-battle-them="${esc(o.key)}" title="Click: not seen → came in → fainted">
-      <img src="${o.info.sprite ?? ''}" alt=""><span>${esc(o.info.name)}</span><small>${status}</small></button>`;
+  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip('in', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
+  const ourOut = ctx.mine.filter((m) => fainted.has(`you:${m.p.id}`)).map((m) => chip('revive', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
+  const theirSlots = [0, 1].map((i) => {
+    const o = oppBy(F.them[i]);
+    return o ? fieldCard('them', o.key, o.info.name, o.info.sprite, o.f ? speedOf(o.f) : null) : empty;
   }).join('');
+  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip('in', 'them', o.key, o.info.name, o.info.sprite, seen.has(o.key) ? '' : 'not seen')).join('');
+  const theirOut = ctx.opps.filter((o) => fainted.has(`them:${o.key}`)).map((o) => chip('revive', 'them', o.key, o.info.name, o.info.sprite)).join('');
+  const notBrought = seen.size >= 4 ? ctx.opps.filter((o) => !seen.has(o.key)).map((o) => esc(o.info.name)) : [];
+
+  const oursOn = F.you.map(mineBy).filter(Boolean);
+  const theirsOn = F.them.map(oppBy).filter((o) => o?.f);
+  const now = oursOn.length && theirsOn.length ? `
+    <section class="card turn1-card">
+      <h3>This turn: ${oursOn.map((m) => esc(m.f.name)).join(' + ')} vs ${theirsOn.map((o) => esc(o.f.name)).join(' + ')}</h3>
+      <ul class="t1-advice">${turnOneAdvice(ctx, oursOn, theirsOn, b.tailwind).map((s) => `<li>${s}</li>`).join('')}</ul>
+      ${hitTables(ctx, oursOn, theirsOn)}
+    </section>` : '';
+
   const rows = theirLeft.filter((o) => o.f).map((o) => {
     const duels = alive.map((m) => ({ m, d: duel(m.f, o.f, duelCtx(ctx, m.f, o.f, b.tailwind)) }));
     const wins = duels.filter((x) => x.d.win).sort((a, c) => a.d.taken - c.d.taken);
@@ -1486,27 +1540,29 @@ function stepPlay(ctx) {
       text = `Nobody you have left beats it one-on-one.${most ? ` Most damage: ${most.m.f.name}'s ${most.h.move} (${roughPct(most.h.pct)}). Hit it with both.` : ''}`;
     }
     const cls = wins.length ? (wins[0].d.taken <= 50 ? 'pt-strong' : 'pt-answered') : 'pt-open';
-    return `<li class="${cls}"><img src="${o.info.sprite}" alt=""><div><b>${esc(o.info.name)}</b>${seen.has(o.key) ? '' : ' <small class="muted">may still come in</small>'}
+    const where = ['on the field', 'in the back', 'may still come in'][place(o)];
+    return `<li class="${cls}"><img src="${o.info.sprite}" alt=""><div><b>${esc(o.info.name)}</b> <small class="muted">${where}</small>
       <p>${esc(text)}${before.length ? ` <span class="muted">It moves before your ${esc(nameList(before))}.</span>` : ''}</p></div></li>`;
   }).join('');
   const ladder = [
-    ...alive.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f, b.tailwind), you: true })),
-    ...theirLeft.filter((o) => o.f).map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f), unseen: !seen.has(o.key) })),
+    ...alive.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f, b.tailwind), you: true, on: F.you.includes(m.p.id) })),
+    ...theirLeft.filter((o) => o.f).map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f), on: F.them.includes(o.key), unseen: !seen.has(o.key) })),
   ].sort((a, c) => c.spe - a.spe);
   return `
-    <section class="card">
+    <section class="card field-card">
       <div class="bt-head">
-        <h3>On the field</h3>
+        <h3>Field</h3>
         <button class="small ${b.tailwind ? 'on' : ''}" data-action="battle-tailwind">${b.tailwind ? 'Your Tailwind is up' : 'Your Tailwind is down'}</button>
       </div>
-      <div class="bt-side"><span class="sp-label">You</span>${ourCards}</div>
-      <div class="bt-side"><span class="sp-label">Them</span>${theirCards}</div>
-      <p class="hint">Click a Pokémon to mark it fainted. For theirs, click once when one comes in from the back, again when it faints. Advice below updates as you go.</p>
+      ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
+      ${side('You', 'you', ourSlots, ourBack, ourOut)}
+      <p class="hint">When one faints, press Fainted, then click who comes in. To switch, press Switch, then click the replacement. Click a fainted one to undo.</p>
     </section>
+    ${now}
     <div class="bt-cols">
       <section class="card"><h3>Who handles what <span class="muted">${theirLeft.length} of theirs left</span></h3><ul class="bt-answers">${rows || '<li class="muted">Nothing left on their side.</li>'}</ul></section>
       <section class="card"><h3>Speed now${b.tailwind ? ' <span class="muted">with your Tailwind</span>' : ''}</h3>
-        <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.unseen ? 'unseen' : ''}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}</li>`).join('')}</ol>
+        <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.on ? 'lead' : ''} ${r.unseen ? 'unseen' : ''}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}${r.on ? '<small>on field</small>' : ''}</li>`).join('')}</ol>
       </section>
     </div>
     <div class="step-nav">
@@ -1579,23 +1635,35 @@ function saveBattle() {
   toast('Saved to the battle log');
 }
 
-const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-
 function battleClick(t) {
   const b = state.data.battle;
   const d = t.dataset;
-  if (d.battleStep) b.step = d.battleStep;
-  else if (d.battleLead !== undefined) {
+  if (d.battleStep) {
+    b.step = d.battleStep;
+    if (b.step === 'play') {
+      const plan = activePlan();
+      if (!b.field.you.length && !b.fainted.some((x) => x.startsWith('you:'))) b.field.you = plan ? plan.slots.slice(0, 2).filter(Boolean) : [];
+      if (!b.field.them.length && !b.fainted.some((x) => x.startsWith('them:'))) b.field.them = [...b.leads];
+    }
+  } else if (d.battleLead !== undefined) {
     b.leads = b.leads.includes(d.battleLead) ? b.leads.filter((k) => k !== d.battleLead) : [...b.leads, d.battleLead].slice(-2);
-  } else if (d.battleFaint) b.fainted = toggle(b.fainted, d.battleFaint);
-  else if (d.battleThem !== undefined) {
-    const k = d.battleThem;
-    const key = `them:${k}`;
-    if (b.fainted.includes(key)) {
-      b.fainted = b.fainted.filter((x) => x !== key);
-      if (!b.leads.includes(k)) b.seen = b.seen.filter((x) => x !== k);
-    } else if (b.leads.includes(k) || b.seen.includes(k)) b.fainted = [...b.fainted, key];
-    else b.seen = [...b.seen, k];
+    b.field.them = [];
+  } else if (d.btAct) {
+    const { btSide: side, btKey: key } = d;
+    const tag = `${side}:${key}`;
+    const live = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
+    if (d.btAct === 'in') {
+      if (live.length >= 2) {
+        toast('Both spots are taken: switch one out or mark it fainted first');
+        return true;
+      }
+      b.field[side] = [...live, key];
+      if (side === 'them' && !b.leads.includes(key) && !b.seen.includes(key)) b.seen = [...b.seen, key];
+    } else if (d.btAct === 'out') b.field[side] = live.filter((k) => k !== key);
+    else if (d.btAct === 'faint') {
+      b.field[side] = live.filter((k) => k !== key);
+      b.fainted = [...b.fainted, tag];
+    } else if (d.btAct === 'revive') b.fainted = b.fainted.filter((x) => x !== tag);
   } else if (d.battleResult) {
     b.result = d.battleResult;
     b.step = 'done';
@@ -2191,7 +2259,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-lead], [data-battle-faint], [data-battle-them], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-lead], [data-bt-act], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();

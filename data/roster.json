@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T21:37:41.722Z",
+  "updatedAt": "2026-11-10T22:06:42.689Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 16050,
@@ -646,9 +646,22 @@
     "Scovillain"
   ],
   "battle": {
-    "step": "preview",
-    "leads": [],
+    "step": "play",
+    "leads": [
+      "Volcarona",
+      "Sirfetch'd"
+    ],
     "seen": [],
+    "field": {
+      "you": [
+        "whimsicott",
+        "arcanine"
+      ],
+      "them": [
+        "Volcarona",
+        "Sirfetch'd"
+      ]
+    },
     "fainted": [],
     "tailwind": false,
     "result": null,

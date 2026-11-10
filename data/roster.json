@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T04:03:44.482Z",
+  "updatedAt": "2026-11-10T04:05:07.798Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 17250,
@@ -25,7 +25,8 @@
       "Bright Powder",
       "White Herb",
       "Lum Berry",
-      "Sitrus Berry"
+      "Sitrus Berry",
+      "Fairy Feather"
     ],
     "megaStones": [
       "Aggronite",
@@ -50,7 +51,7 @@
       "gliscor",
       "aggron"
     ],
-    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that. Gliscor ability: Poison Heal if the shop sells Toxic Orb, otherwise Hyper Cutter. Sylveon: Fairy booster or Throat Spray if sold.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.",
+    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.",
     "plans": [
       {
         "title": "Default",
@@ -340,7 +341,27 @@
         ],
         "statPoints": true
       },
-      "target": null,
+      "target": {
+        "ability": "Pixilate",
+        "item": "Fairy Feather",
+        "nature": "Modest",
+        "moves": [
+          "Hyper Voice",
+          "Shadow Ball",
+          "Yawn",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 2
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
       "notes": "Male. Fairy spread damage via Pixilate Hyper Voice. Quick Attack is physical (Modest + 0 Atk), so it does little."
     },
     {
@@ -642,7 +663,7 @@
       },
       "target": {
         "ability": "Hyper Cutter",
-        "item": "Focus Band",
+        "item": "Leftovers",
         "nature": "Adamant",
         "moves": [
           "High Horsepower",
@@ -661,7 +682,7 @@
         "buyMegaStone": false,
         "useTrainingTicket": false
       },
-      "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nNo Toxic Orb in the shop (checked 2026-11-09), so Poison Heal never activates. Plan: Hyper Cutter (blocks Intimidate and other Attack drops). If Sylveon gets Throat Spray, Gliscor takes Leftovers."
+      "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nNo Toxic Orb in the shop (checked 2026-11-09), so Poison Heal never activates. Plan: Hyper Cutter (blocks Intimidate and other Attack drops). Sylveon took Fairy Feather (bought 2026-11-09), so Gliscor takes its Leftovers."
     }
   ]
 }

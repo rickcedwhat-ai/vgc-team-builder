@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T02:40:00.000Z",
+  "updatedAt": "2026-11-10T02:32:00.000Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 10000,
@@ -16,7 +16,7 @@
   },
   "team": {
     "members": ["whimsicott", "tyranitar", "arcanine", "sylveon", "aggron", "drampa"],
-    "notes": "Lead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind. Looking for a permanent replacement for trial Scovillain (Ground / Water / Steel type)."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds confirmed from screenshots on 2026-11-09; held items still unknown.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet; Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
   },
   "pokemon": [
     {
@@ -38,27 +38,27 @@
       "current": {
         "ability": "Sand Stream",
         "item": "Lum Berry",
-        "nature": "Lonely",
-        "moves": ["Dragon Dance", "Rock Slide", "Knock Off", "Fire Punch"],
+        "nature": "Jolly",
+        "moves": ["Stone Edge", "Knock Off", "Fire Punch", "Dragon Dance"],
         "statPoints": { "hp": 2, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 32 }
       },
       "confirmed": {
         "ability": true,
         "item": false,
         "nature": true,
-        "moves": [true, true, false, false],
-        "statPoints": false
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": {
         "ability": "Sand Stream",
         "item": "Lum Berry",
-        "nature": "Adamant",
-        "moves": ["Dragon Dance", "Rock Slide", "Knock Off", "Protect"],
+        "nature": "Jolly",
+        "moves": ["Rock Slide", "Knock Off", "Protect", "Dragon Dance"],
         "statPoints": { "hp": 2, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 32 },
         "buyMegaStone": false,
         "useTrainingTicket": false
       },
-      "notes": "Handoff: Lonely (-Def) hurts bulk; plan swaps to Adamant. Protect replaces Fire Punch so it can sit safely while Whimsicott sets Tailwind."
+      "notes": "Female. Jolly, not Lonely as the handoff said (screenshot: +Spe / -SpA), so no nature change needed. This is the tutorial Tyranitar set. Plan: Rock Slide over Stone Edge (spread + flinch), Protect over Fire Punch."
     },
     {
       "id": "whimsicott",
@@ -74,15 +74,15 @@
         "ability": "Prankster",
         "item": "Focus Sash",
         "nature": "Timid",
-        "moves": ["Moonblast", "Leech Seed", "Memento", "Encore"],
+        "moves": ["Moonblast", "Giga Drain", "Leech Seed", "Memento"],
         "statPoints": { "hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32 }
       },
       "confirmed": {
         "ability": true,
         "item": false,
-        "nature": false,
-        "moves": [true, true, true, false],
-        "statPoints": false
+        "nature": true,
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": {
         "ability": "Prankster",
@@ -93,7 +93,7 @@
         "buyMegaStone": false,
         "useTrainingTicket": false
       },
-      "notes": "Handoff: replace Leech Seed + Memento with Tailwind + Protect. Shift points from Sp. Atk into HP for a support build."
+      "notes": "Female. Plan: Tailwind + Protect + Encore over Giga Drain / Leech Seed / Memento, and move Sp. Atk points into HP for a support build."
     },
     {
       "id": "arcanine",
@@ -109,18 +109,18 @@
         "ability": "Intimidate",
         "item": "Safety Goggles",
         "nature": "Adamant",
-        "moves": ["Flare Blitz", "Extreme Speed", "Snarl", "Protect"],
+        "moves": ["Flare Blitz", "Play Rough", "Extreme Speed", "Bulldoze"],
         "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
       },
       "confirmed": {
         "ability": true,
         "item": false,
-        "nature": false,
-        "moves": [false, false, false, false],
-        "statPoints": false
+        "nature": true,
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": null,
-      "notes": "Intimidate physical support / offense."
+      "notes": "Male. Intimidate physical support / offense. Bulldoze hits your own partner too (careful next to Tyranitar/Aggron)."
     },
     {
       "id": "sylveon",
@@ -136,18 +136,18 @@
         "ability": "Pixilate",
         "item": "Throat Spray",
         "nature": "Modest",
-        "moves": ["Hyper Voice", "Mystical Fire", "Quick Attack", "Protect"],
-        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 2, "spe": 0 }
+        "moves": ["Hyper Voice", "Shadow Ball", "Yawn", "Quick Attack"],
+        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
       },
       "confirmed": {
-        "ability": false,
+        "ability": true,
         "item": false,
-        "nature": false,
-        "moves": [true, false, false, false],
-        "statPoints": false
+        "nature": true,
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": null,
-      "notes": "Fairy spread damage via Pixilate Hyper Voice."
+      "notes": "Male. Fairy spread damage via Pixilate Hyper Voice. Quick Attack is physical (Modest + 0 Atk), so it does little."
     },
     {
       "id": "aggron",
@@ -169,18 +169,18 @@
         "ability": "Sturdy",
         "item": "Leftovers",
         "nature": "Adamant",
-        "moves": ["Heavy Slam", "Rock Slide", "Body Press", "Protect"],
-        "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 2, "spe": 0 }
+        "moves": ["Stone Edge", "Iron Head", "Metal Burst", "Stealth Rock"],
+        "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
       },
       "confirmed": {
-        "ability": false,
+        "ability": true,
         "item": false,
-        "nature": false,
-        "moves": [false, false, false, false],
-        "statPoints": false
+        "nature": true,
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": null,
-      "notes": "Bulky option. Mega Aggron (pure Steel, Filter) is a strong option if you buy the stone."
+      "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses."
     },
     {
       "id": "drampa",
@@ -196,18 +196,18 @@
         "ability": "Berserk",
         "item": "Sitrus Berry",
         "nature": "Modest",
-        "moves": ["Draco Meteor", "Hyper Voice", "Flamethrower", "Protect"],
-        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 2, "spe": 0 }
+        "moves": ["Draco Meteor", "Hyper Voice", "Flamethrower", "Thunderbolt"],
+        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
       },
       "confirmed": {
-        "ability": false,
+        "ability": true,
         "item": false,
-        "nature": false,
-        "moves": [false, false, false, false],
-        "statPoints": false
+        "nature": true,
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": null,
-      "notes": "Slow, bulky special attacker. Good under Trick Room."
+      "notes": "Female. Slow, bulky special attacker. Good under Trick Room. No Protect."
     },
     {
       "id": "scovillain",
@@ -220,21 +220,21 @@
       "abilities": ["Chlorophyll", "Insomnia", "Moody"],
       "mega": null,
       "current": {
-        "ability": "Chlorophyll",
+        "ability": "Insomnia",
         "item": "",
-        "nature": "Modest",
-        "moves": ["Spicy Extract", "Flamethrower", "Energy Ball", "Protect"],
-        "statPoints": { "hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32 }
+        "nature": "Mild",
+        "moves": ["Flamethrower", "Giga Drain", "Spicy Extract", "Overheat"],
+        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
       },
       "confirmed": {
-        "ability": false,
+        "ability": true,
         "item": false,
-        "nature": false,
-        "moves": [false, false, false, false],
-        "statPoints": false
+        "nature": true,
+        "moves": [true, true, true, true],
+        "statPoints": true
       },
       "target": null,
-      "notes": "7-day trial recruit: can't be trained. Needs a permanent replacement."
+      "notes": "Male. 7-day trial recruit (hourglass icon): can't be trained. Needs a permanent replacement."
     }
   ]
 }

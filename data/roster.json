@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:42:43.792Z",
+  "updatedAt": "2026-11-10T03:52:37.604Z",
   "updatedBy": "agent",
   "settings": {
-    "vp": 19000,
+    "vp": 17250,
     "costs": {
       "recruit": 2500,
       "move": 250,
@@ -47,9 +47,10 @@
       "tyranitar",
       "arcanine",
       "sylveon",
-      "gliscor"
+      "gliscor",
+      "aggron"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in.\n\n2026-11-09: recruiting Gliscor as the 5th member. Scizor is still in the current Roster Ranch lineup (no more coupons spent today) and is the next recruit to consider; check the shop for Scizorite. Decoy for team preview is now just one slot (Aggron or Drampa) once Gliscor is in.\n\nItem plan (2026-11-09): Whimsicott Focus Sash (keeps Sp. Atk investment instead of HP), Sylveon Leftovers (or a shop Fairy booster / Throat Spray), Gliscor Toxic Orb if sold, Tyranitar Lum Berry until Tyranitarite, Arcanine Sitrus Berry, decoy Aggron Quick Claw. Mega Tyranitar (2000 VP) deferred until the 6th recruit is chosen."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in.\n\n2026-11-09: recruiting Gliscor as the 5th member. Scizor is still in the current Roster Ranch lineup (no more coupons spent today) and is the next recruit to consider; check the shop for Scizorite. Decoy for team preview is now just one slot (Aggron or Drampa) once Gliscor is in.\n\nItem plan (2026-11-09): Whimsicott Focus Sash (keeps Sp. Atk investment instead of HP), Sylveon Leftovers (or a shop Fairy booster / Throat Spray), Gliscor Toxic Orb if sold, Tyranitar Lum Berry until Tyranitarite, Arcanine Sitrus Berry, decoy Aggron Quick Claw. Mega Tyranitar (2000 VP) deferred until the 6th recruit is chosen.\n\nDefault bring-4 (2026-11-09): lead Whimsicott + Tyranitar (Prankster Tailwind + Rock Slide flinches), back Sylveon + Arcanine. Gliscor is the flex 5th: swap it in for Arcanine or Tyranitar against Fighting, Ground or Electric-heavy teams. Note: Tyranitar sand breaks Whimsicott Focus Sash after turn 1. Held items are hidden at ranked team preview, so the decoy item only has to be unique."
   },
   "pokemon": [
     {
@@ -96,9 +97,9 @@
         "item": "Lum Berry",
         "nature": "Jolly",
         "moves": [
-          "Stone Edge",
+          "Rock Slide",
           "Knock Off",
-          "Fire Punch",
+          "Protect",
           "Dragon Dance"
         ],
         "statPoints": {
@@ -122,27 +123,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Sand Stream",
-        "item": "Lum Berry",
-        "nature": "Jolly",
-        "moves": [
-          "Rock Slide",
-          "Knock Off",
-          "Protect",
-          "Dragon Dance"
-        ],
-        "statPoints": {
-          "hp": 2,
-          "atk": 32,
-          "def": 0,
-          "spa": 0,
-          "spd": 0,
-          "spe": 32
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Female. Jolly, not Lonely as the handoff said (screenshot: +Spe / -SpA), so no nature change needed. This is the tutorial Tyranitar set. Plan: Rock Slide over Stone Edge (spread + flinch), Protect over Fire Punch."
     },
     {
@@ -171,13 +152,13 @@
       "mega": null,
       "current": {
         "ability": "Prankster",
-        "item": "Leftovers",
+        "item": "Focus Sash",
         "nature": "Timid",
         "moves": [
           "Moonblast",
-          "Giga Drain",
-          "Leech Seed",
-          "Memento"
+          "Tailwind",
+          "Protect",
+          "Encore"
         ],
         "statPoints": {
           "hp": 2,
@@ -200,27 +181,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Prankster",
-        "item": "Focus Sash",
-        "nature": "Timid",
-        "moves": [
-          "Moonblast",
-          "Tailwind",
-          "Protect",
-          "Encore"
-        ],
-        "statPoints": {
-          "hp": 2,
-          "atk": 0,
-          "def": 0,
-          "spa": 32,
-          "spd": 0,
-          "spe": 32
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Female. Plan: Tailwind + Protect + Encore over Giga Drain / Leech Seed / Memento, and move Sp. Atk points into HP for a support build."
     },
     {
@@ -254,7 +215,7 @@
           "Flare Blitz",
           "Play Rough",
           "Extreme Speed",
-          "Bulldoze"
+          "Protect"
         ],
         "statPoints": {
           "hp": 32,
@@ -277,27 +238,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Intimidate",
-        "item": "Sitrus Berry",
-        "nature": "Adamant",
-        "moves": [
-          "Flare Blitz",
-          "Play Rough",
-          "Extreme Speed",
-          "Protect"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 32,
-          "def": 0,
-          "spa": 0,
-          "spd": 0,
-          "spe": 2
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Male. Intimidate physical support / offense. Bulldoze hits your own partner too (careful next to Tyranitar/Aggron)."
     },
     {
@@ -324,13 +265,13 @@
       "mega": null,
       "current": {
         "ability": "Pixilate",
-        "item": "Quick Claw",
+        "item": "Leftovers",
         "nature": "Modest",
         "moves": [
           "Hyper Voice",
           "Shadow Ball",
           "Yawn",
-          "Quick Attack"
+          "Protect"
         ],
         "statPoints": {
           "hp": 32,
@@ -353,27 +294,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Pixilate",
-        "item": "Leftovers",
-        "nature": "Modest",
-        "moves": [
-          "Hyper Voice",
-          "Shadow Ball",
-          "Yawn",
-          "Protect"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 0,
-          "def": 0,
-          "spa": 32,
-          "spd": 0,
-          "spe": 2
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Male. Fairy spread damage via Pixilate Hyper Voice. Quick Attack is physical (Modest + 0 Atk), so it does little."
     },
     {

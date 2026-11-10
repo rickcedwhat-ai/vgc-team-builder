@@ -548,7 +548,7 @@ function getLearnset(p) {
       const moves = d.moves.map((m) => titleFromSlug(m.move.name)).sort();
       learnsets.set(slug, moves);
       cacheSet(`learnset:${slug}`, moves);
-      if (state.selectedId === p.id) requestRender();
+      if (state.selectedId === p.id || state.btAdding) requestRender();
     })
     .catch(() => {});
   return [];
@@ -1336,7 +1336,10 @@ function battleCtx() {
     const f = info.meta ? theirFighter(info) : null;
     const revealed = [...new Set(b.log.filter((e) => e.by === tag).map((e) => e.move))];
     if (f) {
-      const known = revealed.map((n) => info.meta.moves.find((mv) => mv.name === n)).filter(Boolean).map(metaMove);
+      const known = revealed.map((n) => {
+        const mv = info.meta.moves.find((x) => x.name === n);
+        return mv ? metaMove(mv) : apiMove(n);
+      }).filter(Boolean);
       f.moves = known.length >= 4 ? known : [...known, ...f.moves.filter((mv) => !revealed.includes(mv.name))];
     }
     return { key, tag, info, f, revealed };
@@ -1366,10 +1369,22 @@ function moveOf(ctx, tag, name) {
   const known = o?.f?.moves.find((mv) => mv.name === name);
   if (known) return known;
   const raw = o?.info.meta?.moves.find((mv) => mv.name === name);
-  return raw ? metaMove(raw) : null;
+  return raw ? metaMove(raw) : apiMove(name);
 }
 
-const needsTarget = (ctx, e) => !NO_TARGET.has(e.move) && !moveOf(ctx, e.by, e.move)?.spread;
+const UNTARGETED = new Set(['user', 'users-field', 'user-and-allies', 'all-allies', 'opponents-field', 'entire-field', 'all-pokemon']);
+
+// A move outside the usage stats, from PokéAPI (null until it has loaded).
+function apiMove(name) {
+  const l = ready(lookup('move', name));
+  if (!l) return null;
+  return { name, type: l.type, cls: l.cls, power: l.power, priority: l.priority ?? 0, spread: SPREAD_TARGETS.includes(l.target), target: l.target, pct: 0 };
+}
+
+const needsTarget = (ctx, e) => {
+  const mv = moveOf(ctx, e.by, e.move);
+  return !NO_TARGET.has(e.move) && !mv?.spread && !UNTARGETED.has(mv?.target);
+};
 
 function battlePage() {
   const b = state.data.battle;
@@ -1598,6 +1613,40 @@ function logLine(ctx, e, i) {
   </li>`;
 }
 
+// Every move the species can learn (PokéAPI), falling back to its usage-stat moves while that loads.
+function learnableMoves(o) {
+  const learn = getLearnset({ species: o.info.meta?.name ?? o.key });
+  return learn.length ? learn : (o.info.meta?.moves ?? []).map((mv) => mv.name);
+}
+
+function moveAdder(o, shown) {
+  const opts = learnableMoves(o).filter((n) => !shown.includes(n));
+  return `
+    <form class="mv-add" data-bt-add-form="${esc(o.tag)}">
+      <input data-key="bt-add" list="bt-learn" value="${esc(state.btAddText ?? '')}" placeholder="Type a move…" autocomplete="off" spellcheck="false">
+      <datalist id="bt-learn">${opts.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <button class="mv" type="submit">Log</button>
+    </form>`;
+}
+
+function addTypedMove(form) {
+  const tag = form.dataset.btAddForm;
+  const typed = form.querySelector('input').value.trim();
+  const o = battleCtx().opps.find((x) => x.tag === tag);
+  if (!typed || !o) return;
+  const move = learnableMoves(o).find((n) => toId(n) === toId(typed)) ?? typed;
+  state.btAdding = null;
+  state.btAddText = '';
+  logMove(state.data.battle, tag, move);
+  markEdited();
+}
+
+// HP % for a click/hover at clientX on an HP bar, snapped to 5.
+function hpAt(bar, clientX) {
+  const r = bar.getBoundingClientRect();
+  return Math.max(0, Math.min(100, Math.round(((clientX - r.left) / r.width) * 20) * 5));
+}
+
 function stepPlay(ctx) {
   const b = ctx.b;
   const F = battleField(ctx);
@@ -1631,10 +1680,10 @@ function stepPlay(ctx) {
           <img src="${(you ? monSprite(x.p) : x.info.sprite) ?? ''}" alt="">
           <div><b>${esc(name)}</b><small>Speed ${spe ?? '?'}</small></div>
         </div>
-        <div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}" data-bt-hp="${esc(x.tag)}" title="Click where its HP bar is now (far left = fainted)"><i style="width:${hp}%"></i><span>${hp}%</span></div>
+        <div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}" data-bt-hp="${esc(x.tag)}" data-at="Click to set HP" title="Click where its HP bar is now (far left = fainted)"><i style="width:${hp}%"></i><em></em><span>${hp}%</span></div>
         <div class="fd-moves">
           ${moves.map((mv) => `<button class="mv ${!you && x.revealed.includes(mv) ? 'seen' : ''}" data-bt-by="${esc(x.tag)}" data-bt-move="${esc(mv)}" title="Log: ${esc(name)} used ${esc(mv)}">${esc(mv)}</button>`).join('')}
-          ${you ? '' : `<button class="mv more" data-bt-by="${esc(x.tag)}" data-bt-move="" title="A move not listed">+</button>`}
+          ${you ? '' : state.btAdding === x.tag ? moveAdder(x, moves) : `<button class="mv more" data-bt-add-open="${esc(x.tag)}" title="Type a move that isn't listed">+ Move</button>`}
         </div>
         ${aim ? `<button class="fd-target" data-bt-target="${esc(x.tag)}">Hit by ${esc(aiming.move)}</button>` : ''}
         <div class="fd-acts"><button class="small" ${act('out', side, key)} title="Switched out: goes to the back">Switch</button><button class="small fd-faint" ${act('faint', side, key)}>Fainted</button></div>
@@ -1724,7 +1773,7 @@ function stepPlay(ctx) {
         <div>
           <h4>What happened</h4>
           ${aiming ? `<p class="aim-hint">Who did ${esc(tagName(ctx, aiming.by))}'s ${esc(aiming.move)} hit? Press “Hit by” on it or click its HP bar. <button class="link" data-bt-target="">Skip</button></p>` : ''}
-          <ol class="turn-log">${now.map(([e, i]) => logLine(ctx, e, i)).join('') || '<li class="muted">Nothing logged yet: tap a move on the field.</li>'}</ol>
+          <ol class="turn-log">${now.map(([e, i]) => logLine(ctx, e, i)).join('') || '<li class="muted">Nothing logged yet: tap the moves in order, and after each hit click the HP bar of whoever took it.</li>'}</ol>
           ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
           ${earlier}
         </div>
@@ -1875,13 +1924,15 @@ function battleClick(t, e) {
     b.field.them = [];
   } else if (d.btHp) {
     if (!e?.detail) return true;
-    const r = t.getBoundingClientRect();
-    const v = Math.max(0, Math.min(100, Math.round(((e.clientX - r.left) / r.width) * 20) * 5));
-    setHp(b, d.btHp, v);
-  } else if (d.btMove !== undefined) {
-    const move = d.btMove || prompt('Which move did it use?')?.trim();
-    if (!move) return true;
-    logMove(b, d.btBy, move);
+    setHp(b, d.btHp, hpAt(t, e.clientX));
+  } else if (d.btAddOpen !== undefined) {
+    state.btAdding = state.btAdding === d.btAddOpen ? null : d.btAddOpen;
+    state.btAddText = '';
+    requestRender();
+    setTimeout(() => document.querySelector('[data-key="bt-add"]')?.focus(), 30);
+    return true;
+  } else if (d.btMove) {
+    logMove(b, d.btBy, d.btMove);
   } else if (d.btTarget !== undefined) {
     const last = b.log.at(-1);
     if (last) last.target = d.btTarget || null;
@@ -2467,6 +2518,12 @@ document.addEventListener('input', (e) => {
     state.weather = el.value;
     return requestRender();
   }
+  if (el.dataset.key === 'bt-add') {
+    state.btAddText = el.value;
+    const picked = !e.inputType || e.inputType === 'insertReplacementText';
+    if (picked && [...(el.list?.options ?? [])].some((opt) => opt.value === el.value)) addTypedMove(el.form);
+    return;
+  }
   if (el.dataset.key === 'quiz-input') {
     state.quiz.typed = el.value;
     return;
@@ -2481,11 +2538,23 @@ document.addEventListener('input', (e) => {
   else renderSync();
 });
 
+document.addEventListener('mousemove', (e) => {
+  const bar = e.target.closest?.('[data-bt-hp]');
+  if (!bar) return;
+  const v = hpAt(bar, e.clientX);
+  bar.style.setProperty('--at', `${v}%`);
+  bar.dataset.at = v ? `Set to ${v}%` : 'Fainted';
+});
+
 document.addEventListener('change', (e) => {
   if (e.target.dataset.path || e.target.dataset.rootPath) requestRender();
 });
 
 document.addEventListener('submit', (e) => {
+  if (e.target.matches('[data-bt-add-form]')) {
+    e.preventDefault();
+    return addTypedMove(e.target);
+  }
   const form = e.target.closest('[data-add-form]');
   if (!form) return;
   e.preventDefault();
@@ -2496,7 +2565,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -2668,6 +2737,10 @@ function quizKey(e) {
 
 document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.key === 'opp-add') return oppKey(e);
+  if (e.target.dataset?.key === 'bt-add' && e.key === 'Escape') {
+    state.btAdding = null;
+    return requestRender();
+  }
   if (state.page === 'learn') return quizKey(e);
   if (e.key === 'Escape' && state.picker !== null) {
     closePicker();

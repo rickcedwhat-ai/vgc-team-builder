@@ -330,6 +330,15 @@ button.link { border: 0; background: none; padding: 0 2px; color: var(--accent);
 .hp.low i { background: linear-gradient(90deg, #d9534f, #ff6b6b); }
 .hp span { position: relative; display: block; text-align: center; font-size: 10.5px; font-weight: 700; line-height: 16px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.7); pointer-events: none; }
 .hp:hover { border-color: var(--accent); }
+.hp em { position: absolute; top: 0; bottom: 0; left: var(--at, 0); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 4px rgba(0,0,0,.8); display: none; pointer-events: none; }
+.hp:hover em { display: block; }
+.hp::after { content: attr(data-at); position: absolute; inset: 0; display: none; text-align: center; font-size: 10.5px; font-weight: 700; line-height: 16px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); pointer-events: none; }
+.hp:hover::after { display: block; }
+.hp:hover span { visibility: hidden; }
+.fd-mon.aim .hp { border-color: var(--accent); animation: hp-pulse 1.2s ease-in-out infinite; }
+@keyframes hp-pulse { 50% { box-shadow: 0 0 0 3px rgba(242,193,78,.35); } }
+.mv-add { display: flex; gap: 4px; flex: 1 1 100%; }
+.mv-add input { flex: 1; min-width: 0; font-size: 12px; padding: 3px 7px; }
 .fd-moves { display: flex; flex-wrap: wrap; gap: 4px; }
 .mv { font-size: 11px; padding: 2px 7px; border-radius: 6px; }
 .mv.seen { border-color: rgba(255,107,107,.6); color: #ffb4b4; }

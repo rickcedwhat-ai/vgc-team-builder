@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:30:46.121Z",
-  "updatedBy": "ui",
+  "updatedAt": "2026-11-10T03:41:33.807Z",
+  "updatedBy": "agent",
   "settings": {
-    "vp": 20000,
+    "vp": 19000,
     "costs": {
       "recruit": 2500,
       "move": 250,
@@ -627,10 +627,10 @@
         "item": "Focus Band",
         "nature": "Adamant",
         "moves": [
-          "Earthquake",
-          "Substitute",
-          "X-Scissor",
-          "Power Whip"
+          "High Horsepower",
+          "Protect",
+          "Knock Off",
+          "Tailwind"
         ],
         "statPoints": {
           "hp": 0,
@@ -653,27 +653,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Poison Heal",
-        "item": "Focus Band",
-        "nature": "Adamant",
-        "moves": [
-          "High Horsepower",
-          "Protect",
-          "Knock Off",
-          "Tailwind"
-        ],
-        "statPoints": {
-          "hp": 0,
-          "atk": 32,
-          "def": 2,
-          "spa": 0,
-          "spd": 0,
-          "spe": 32
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nPoison Heal only works if Gliscor is poisoned: it needs a Toxic Orb (check the shop). Without one, Focus Band is fine for now."
     }
   ]

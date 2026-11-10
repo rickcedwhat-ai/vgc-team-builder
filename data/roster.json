@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:16:41.268Z",
+  "updatedAt": "2026-11-10T03:19:05.337Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 20000,
@@ -48,7 +48,7 @@
       "arcanine",
       "sylveon"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in."
   },
   "pokemon": [
     {

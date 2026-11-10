@@ -98,6 +98,10 @@ const state = {
   meta: null,
   oppQuery: '',
   oppIndex: 0,
+  oppBrowse: false,
+  oppType: '',
+  weather: 'auto',
+  quiz: { pool: 60, mode: 'choice', current: null, options: [], answer: null, recent: [], right: 0, total: 0, streak: 0 },
 };
 
 const moveInfo = new Map();
@@ -467,10 +471,11 @@ function oppInfo(name) {
     const stab = new Set([...m.types, ...(mega?.types ?? [])]);
     const attacks = m.moves
       .filter((mv, i) => mv.cat !== 'Status' && (i < 4 || mv.pct >= (stab.has(mv.type) ? 10 : 20)))
-      .map((mv) => ({ name: mv.name, pct: mv.pct, type: ate && mv.type === 'Normal' ? ate : mv.type }))
-      .filter((a, i, all) => all.findIndex((b) => b.type === a.type) === i);
+      .map((mv) => ({ name: mv.name, pct: mv.pct, cls: mv.cat.toLowerCase(), type: ate && mv.type === 'Normal' ? ate : mv.type }))
+      .filter((a, i, all) => all.findIndex((b) => moveKey(b) === moveKey(a)) === i);
+    const setter = WEATHER_ABILITIES[mega?.ability] ?? WEATHER_ABILITIES[ability] ?? null;
     return {
-      name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability,
+      name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability, setter,
       defTypes: mega?.types ?? m.types, defAbility: mega?.ability ?? ability, attacks,
     };
   }
@@ -478,38 +483,78 @@ function oppInfo(name) {
   const info = ready(raw);
   if (!info) return { name, pending: raw === 'pending' };
   return {
-    name, types: info.types, sprite: sprite(info.id), defTypes: info.types, defAbility: null,
-    attacks: info.types.map((t) => ({ name: `${t} attacks`, type: t })),
+    name, types: info.types, sprite: sprite(info.id), defTypes: info.types, defAbility: null, setter: null,
+    attacks: info.types.map((t) => ({ name: `${t} attacks`, type: t, cls: null })),
   };
 }
 
 const opponents = () => state.data.opponent.map(oppInfo);
 
-function bestThreat(o, p) {
+const WEATHER_ABILITIES = { Drought: 'sun', Drizzle: 'rain', 'Sand Stream': 'sand', 'Snow Warning': 'snow', 'Orichalcum Pulse': 'sun' };
+const WEATHER = {
+  sun: { label: 'Sun', icon: '☀️', ball: 'Fire', boost: { Fire: 1.5, Water: 0.5 } },
+  rain: { label: 'Rain', icon: '🌧️', ball: 'Water', boost: { Water: 1.5, Fire: 0.5 } },
+  sand: { label: 'Sand', icon: '🏜️', ball: 'Rock', boost: {}, guard: { type: 'Rock', cls: 'special' } },
+  snow: { label: 'Snow', icon: '❄️', ball: 'Ice', boost: {}, guard: { type: 'Ice', cls: 'physical' } },
+};
+const moveKey = (a) => (a.name === 'Weather Ball' ? a.name : a.type);
+
+function autoWeather(lineup, opps) {
+  const theirs = opps.find((o) => o.setter)?.setter;
+  const ours = lineup.map((p) => WEATHER_ABILITIES[activeAbility(p)]).find(Boolean);
+  return { theirs, ours, kind: theirs ?? ours ?? null };
+}
+
+function weatherFor(lineup, opps) {
+  return state.weather === 'auto' ? autoWeather(lineup, opps).kind : state.weather === 'none' ? null : state.weather;
+}
+
+// Effective multiplier: type chart × weather power change × sand/snow defense boost.
+function hitMult(move, defTypes, ability, kind) {
+  const w = WEATHER[kind];
+  const type = move.name === 'Weather Ball' && w ? w.ball : move.type;
+  let m = effectiveness(type, defTypes, ability);
+  if (w) m *= w.boost[type] ?? 1;
+  if (w?.guard && move.cls === w.guard.cls && defTypes.includes(w.guard.type)) m /= 1.5;
+  return Math.round(m * 100) / 100;
+}
+
+function bestThreat(o, p, kind) {
   let best = null;
   for (const a of o.attacks) {
-    const m = effectiveness(a.type, defTypesOf(p), activeAbility(p));
+    const m = hitMult(a, defTypesOf(p), activeAbility(p), kind);
     if (!best || m > best.m) best = { m, a };
   }
   return best;
 }
 
-function attackTypes(p) {
+function attackMoves(p) {
   return buildFor(p).moves
-    .map((m) => (m ? ready(lookup('move', m)) : null))
-    .filter((i) => i && i.cls !== 'status')
-    .map((i) => effectiveMoveType(p, i));
+    .map((name) => {
+      const i = name ? ready(lookup('move', name)) : null;
+      return i && i.cls !== 'status' ? { name, cls: i.cls, type: effectiveMoveType(p, i) } : null;
+    })
+    .filter(Boolean);
 }
 
-const bestHit = (atkTypes, defTypes, ability) => (atkTypes.length ? Math.max(...atkTypes.map((t) => effectiveness(t, defTypes, ability))) : null);
+function bestHitOn(p, o, kind) {
+  const moves = attackMoves(p);
+  if (!moves.length) return null;
+  return moves.reduce((best, mv) => {
+    const m = hitMult(mv, o.defTypes, o.defAbility, kind);
+    return !best || m > best.m ? { m, mv } : best;
+  }, null);
+}
+
 const defTypesOf = (p) => formFor(p).types.filter(Boolean);
 
 function planFit(plan, opps) {
   const lineup = plan.slots.map(byId).filter(Boolean);
-  const hitters = opps.map((o) => lineup.filter((p) => bestHit(attackTypes(p), o.defTypes, o.defAbility) >= 2).length);
+  const kind = weatherFor(lineup, opps);
+  const hitters = opps.map((o) => lineup.filter((p) => bestHitOn(p, o, kind)?.m >= 2).length);
   const covered = hitters.filter(Boolean).length;
   const weak = opps.reduce((sum, o) => sum + lineup.reduce((s, p) => {
-    const m = bestThreat(o, p)?.m ?? 1;
+    const m = bestThreat(o, p, kind)?.m ?? 1;
     return s + (m >= 4 ? 2 : m >= 2 ? 1 : 0);
   }, 0), 0);
   const depth = hitters.reduce((a, b) => a + b, 0);
@@ -722,6 +767,7 @@ function header() {
       <nav class="nav">
         <button class="${state.page === 'pokemon' ? 'on' : ''}" data-page="pokemon">Pokémon</button>
         <button class="${state.page === 'team' ? 'on' : ''}" data-page="team">Team overview</button>
+        <button class="${state.page === 'learn' ? 'on' : ''}" data-page="learn">Learn</button>
       </nav>
       <div class="vp">
         <label>VP <input class="num" inputmode="numeric" autocomplete="off" data-root-path="settings.vp" data-type="number" value="${vp}"></label>
@@ -1061,12 +1107,35 @@ function analysisMembers() {
   return state.scope === 'all' ? allPokemon() : teamIds().map(byId);
 }
 
-const multLabel = (m) => (m === null ? '—' : m === 0 ? '0' : m === 0.25 ? '¼' : m === 0.5 ? '½' : `${m}×`);
+const FRACTIONS = { 0: '0', 0.25: '¼', 0.5: '½', 0.75: '¾' };
+const multLabel = (m) => (m === null || m === undefined ? '—' : FRACTIONS[m] ?? `${+m.toFixed(2)}×`);
 
 const metaMonth = () => {
   const [y, m] = (state.meta?.month ?? '').split('-').map(Number);
   return y ? new Date(y, m - 1).toLocaleString('en', { month: 'short', year: 'numeric' }) : '';
 };
+
+const metaMoveRow = (mv) => `<li style="--c:${TYPE_COLORS[mv.type]}" title="${esc(mv.type)} · ${esc(mv.cat)}${mv.power ? ` · ${mv.power} BP` : ''}">
+    ${typeIcon(mv.type)}<span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b></li>`;
+
+const monImg = (s, cls = '') => `<img class="${cls}" src="${sdSprite(s.sprite)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='https://play.pokemonshowdown.com/sprites/gen5/${s.sprite}.png'">`;
+
+function browsePicker() {
+  const taken = new Set(state.data.opponent.map((n) => toId(metaFor(n)?.name ?? n)));
+  const all = state.meta.species.filter((s) => !taken.has(toId(s.name)));
+  const list = state.oppType ? all.filter((s) => s.types.includes(state.oppType)) : all.slice(0, 48);
+  return `
+    <div class="browse">
+      <div class="browse-types">
+        <button class="${state.oppType ? '' : 'on'}" data-opp-type="">Top 48</button>
+        ${TYPES.map((t) => `<button class="${state.oppType === t ? 'on' : ''}" data-opp-type="${t}" title="${t}">${typeIcon(t)}</button>`).join('')}
+      </div>
+      <div class="browse-grid">
+        ${list.map((s) => `<button class="bmon" data-opp-add="${esc(s.name)}" title="${esc(s.name)} · ${s.types.join('/')} · on ${s.usage}% of teams">${monImg(s)}<span>${esc(s.name)}</span></button>`).join('')}
+      </div>
+      <p class="hint">${state.oppType ? `${list.length} ${state.oppType} Pokémon, most used first.` : 'The 48 most used. Pick a type to see every Pokémon of that type.'} Click one to add it.</p>
+    </div>`;
+}
 
 function oppChip(o, i) {
   const remove = `<button class="opp-x" data-opp-remove="${i}" title="Remove">×</button>`;
@@ -1077,8 +1146,6 @@ function oppChip(o, i) {
   const megas = m?.megas.filter((x) => x.pct >= 10) ?? [];
   const megaLine = megas.map((x) => `<div class="opp-mega" title="${esc(x.name)}: ${x.types.join('/')}, ${esc(x.ability)}">
       Mega ${x.pct}% · ${esc(x.ability)} ${x.types.join() === m.types.join() ? '' : x.types.map((t) => typeIcon(t)).join('')}</div>`).join('');
-  const moveRow = (mv) => `<li style="--c:${TYPE_COLORS[mv.type]}" title="${esc(mv.type)} · ${esc(mv.cat)}${mv.power ? ` · ${mv.power} BP` : ''}">
-      ${typeIcon(mv.type)}<span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b></li>`;
   const top4 = m?.moves.slice(0, 4) ?? [];
   const extra = m ? o.attacks.filter((a) => !top4.some((t) => t.name === a.name || (t.cat !== 'Status' && t.type === a.type))) : [];
   const ability = m?.abilities[0];
@@ -1089,9 +1156,10 @@ function oppChip(o, i) {
       <img src="${o.sprite}" alt="" onerror="this.onerror=null;this.src='${m ? `https://play.pokemonshowdown.com/sprites/gen5/${m.sprite}.png` : ''}'">
       <span class="opp-name">${esc(o.name)}</span>
       <span class="opp-types">${o.types.map((t) => typeIcon(t)).join('')}</span>
+      ${o.setter ? `<div class="opp-weather">${WEATHER[o.setter].icon} Sets ${WEATHER[o.setter].label.toLowerCase()}</div>` : ''}
       ${megaLine}
       ${m ? `
-        <ul class="opp-moves">${top4.map(moveRow).join('')}</ul>
+        <ul class="opp-moves">${top4.map(metaMoveRow).join('')}</ul>
         ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `${typeIcon(a.type)} ${esc(a.name)} ${Math.round(a.pct)}%`).join(', ')}</div>` : ''}
         <div class="opp-extra">${ability ? `${esc(ability.name)} ${Math.round(ability.pct)}%` : ''}${item ? ` · ${esc(item.name)} ${Math.round(item.pct)}%` : ''}</div>`
         : '<small class="muted">No usage data: types only</small>'}
@@ -1120,11 +1188,15 @@ function opponentCard() {
         ${opps.length ? '<button class="small" data-action="clear-opponent">Clear</button>' : ''}
       </div>
       ${full ? '' : `
-        <div class="opp-add">
-          <input data-key="opp-add" value="${esc(state.oppQuery)}" autocomplete="off" spellcheck="false"
-            placeholder="${opps.length ? 'Next one…' : 'Type a Pokémon and press Enter, then the next one'}">
-          ${suggest}
-        </div>`}
+        <div class="opp-add-row">
+          <div class="opp-add">
+            <input data-key="opp-add" value="${esc(state.oppQuery)}" autocomplete="off" spellcheck="false"
+              placeholder="${opps.length ? 'Next one…' : 'Type a Pokémon and press Enter, then the next one'}">
+            ${suggest}
+          </div>
+          ${state.meta ? `<button class="small ${state.oppBrowse ? 'on' : ''}" data-action="toggle-browse">${state.oppBrowse ? 'Hide pictures' : 'Pick by picture'}</button>` : ''}
+        </div>
+        ${state.oppBrowse && state.meta ? browsePicker() : ''}`}
       ${opps.length ? `<div class="opp-row">${opps.map(oppChip).join('')}</div>` : ''}
       ${state.meta && opps.length ? `<p class="hint">Moves, abilities and items: % of players running them, from <a href="${esc(state.meta.url)}" target="_blank" rel="noopener">Smogon usage stats</a> (Champions VGC, ${metaMonth()}, ${state.meta.cutoff}+ rating, ${(state.meta.battles / 1e6).toFixed(1)}M battles). Held items stay hidden in-game, so these are odds.</p>` : ''}
     </section>`;
@@ -1135,31 +1207,179 @@ function matchupCard() {
   const opps = opponents().filter((o) => o.attacks);
   if (!plan || !opps.length) return '';
   const lineup = plan.slots.map(byId).filter(Boolean);
-  const cls = (m, good) => (m === null || m === 1 ? 'mu-n' : (m > 1) === good ? 'mu-g' : 'mu-b');
+  const auto = autoWeather(lineup, opps);
+  const kind = weatherFor(lineup, opps);
+  const w = WEATHER[kind];
+  const cls = (m, good) => (m === null || m === undefined || m === 1 ? 'mu-n' : (m > 1) === good ? 'mu-g' : 'mu-b');
+  const wMark = (move, defTypes, ability, m) => (w && hitMult(move, defTypes, ability, null) !== m ? `<i class="mu-w" title="Changed by ${w.label.toLowerCase()}">${w.icon}</i>` : '');
   const rows = opps.map((o) => `
     <tr>
       <th><div class="mu-opp"><img src="${o.sprite}" alt=""><span>${esc(o.name)}${o.mega ? '<small>as Mega</small>' : ''}</span></div></th>
       ${lineup.map((p) => {
-        const you = bestHit(attackTypes(p), o.defTypes, o.defAbility);
-        const them = bestThreat(o, p);
-        const tm = them?.m ?? null;
+        const you = bestHitOn(p, o, kind);
+        const them = bestThreat(o, p, kind);
+        const tm = them?.m;
         return `<td>
-          <span class="mu-you ${cls(you, true)}" title="${esc(p.species)}'s best move vs ${esc(o.name)}">${multLabel(you)}</span><span class="mu-them ${cls(tm, false)}" title="${esc(o.name)}'s best common attack vs ${esc(p.species)}: ${esc(them?.a.name ?? '—')}">${multLabel(tm)}</span>
-          ${tm > 1 ? `<small class="mu-move">${esc(them.a.name)}</small>` : ''}
+          <span class="mu-you ${cls(you?.m, true)}" title="${esc(p.species)}'s best move vs ${esc(o.name)}: ${esc(you?.mv.name ?? '—')}">${multLabel(you?.m)}${you ? wMark(you.mv, o.defTypes, o.defAbility, you.m) : ''}</span><span class="mu-them ${cls(tm, false)}" title="${esc(o.name)}'s best common attack vs ${esc(p.species)}: ${esc(them?.a.name ?? '—')}">${multLabel(tm)}${them ? wMark(them.a, defTypesOf(p), activeAbility(p), tm) : ''}</span>
+          ${tm >= 1.5 ? `<small class="mu-move">${esc(them.a.name)}</small>` : ''}
         </td>`;
       }).join('')}
     </tr>`).join('');
+  const choice = (val, label) => `<button class="${state.weather === val ? 'on' : ''}" data-weather="${val}">${label}</button>`;
+  const autoLabel = auto.kind ? `${WEATHER[auto.kind].icon} ${WEATHER[auto.kind].label}` : 'none';
+  const clash = auto.theirs && auto.ours && auto.theirs !== auto.ours
+    ? `<p class="hint mu-clash">They set ${WEATHER[auto.theirs].label.toLowerCase()} and your lineup sets ${WEATHER[auto.ours].label.toLowerCase()}. Only one weather is up at a time: when both setters lead, the slower one's goes up last and stays; later, whoever switches in last wins. Pick the weather you expect.</p>` : '';
   return `
     <section class="card mu-card">
-      <h3>${esc(plan.title || 'Lineup')} vs their team</h3>
+      <div class="mu-head">
+        <h3>${esc(plan.title || 'Lineup')} vs their team</h3>
+        <div class="seg weather-seg">
+          ${choice('auto', `Auto (${autoLabel})`)}${choice('none', 'No weather')}
+          ${Object.entries(WEATHER).map(([k, v]) => choice(k, `${v.icon} ${v.label}`)).join('')}
+        </div>
+      </div>
+      ${clash}
       <div class="table-scroll">
         <table class="mu">
           <thead><tr><th></th>${lineup.map((p) => `<th><img src="${sprite(formFor(p).spriteId)}" alt="" title="${esc(p.species)}"><span>${esc(p.nickname || p.species)}</span></th>`).join('')}</tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
-      <p class="hint"><span class="mu-you mu-g">2×</span> your best move against them · <span class="mu-them mu-b">2×</span> their best common attack against you (named when it's super-effective). Their attacks come from the usage stats: top-4 moves plus any attack at least 1 in 5 run (1 in 10 for same-type). A Mega that more than half of players use counts with its Mega typing and ability.</p>
+      <p class="hint"><span class="mu-you mu-g">2×</span> your best move against them · <span class="mu-them mu-b">2×</span> their best common attack against you (named when it's super-effective). Their attacks come from the usage stats: top-4 moves plus any attack at least 1 in 5 run (1 in 10 for same-type). A Mega that more than half of players use counts with its Mega typing and ability. Weather (icon next to a number) is included: sun and rain make Fire/Water 1.5× or ½, sand makes Rock types take ⅔ from special moves, snow makes Ice types take ⅔ from physical moves, and Weather Ball takes the weather's type.</p>
     </section>`;
+}
+
+const QUIZ_KEY = 'learn:stats';
+const quizStats = () => {
+  try {
+    return JSON.parse(localStorage.getItem(QUIZ_KEY)) ?? {};
+  } catch {
+    return {};
+  }
+};
+const quizPool = () => (state.meta ? state.meta.species.slice(0, state.quiz.pool || undefined) : []);
+const baseId = (name) => toId(name.split('-')[0]);
+const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
+
+function quizWeight(s, stats) {
+  const st = stats[toId(s.name)];
+  if (!st) return 3;
+  if (st.streak >= 3) return 0.25;
+  return 1 + 2 * (st.seen - st.right) / st.seen + (st.streak ? 0 : 1.5);
+}
+
+function nextQuestion() {
+  const q = state.quiz;
+  const pool = quizPool();
+  if (!pool.length) return;
+  const stats = quizStats();
+  const candidates = pool.filter((s) => !q.recent.includes(s.name));
+  const weights = candidates.map((s) => quizWeight(s, stats));
+  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+  const pick = candidates.find((_, i) => (r -= weights[i]) <= 0) ?? candidates[0];
+  const similar = shuffle(pool.filter((s) => s !== pick && s.types.some((t) => pick.types.includes(t))));
+  const others = shuffle(pool.filter((s) => s !== pick && !similar.includes(s)));
+  q.current = pick;
+  q.options = shuffle([pick, ...[...similar.slice(0, 2), ...others].slice(0, 3)]);
+  q.answer = null;
+  q.typed = '';
+  q.recent = [...q.recent, pick.name].slice(-Math.min(8, Math.floor(pool.length / 3)));
+}
+
+function answerQuiz(guess) {
+  const q = state.quiz;
+  if (!q.current || q.answer) return;
+  const name = q.current.name;
+  const g = toId(guess);
+  const exact = g === toId(name);
+  const close = !exact && g.length >= 4 && (lev(g, toId(name)) <= 2 || g === baseId(name));
+  const correct = exact || close;
+  q.answer = { guess, correct, close };
+  q.total++;
+  if (correct) {
+    q.right++;
+    q.streak++;
+  } else {
+    q.streak = 0;
+  }
+  const stats = quizStats();
+  const st = (stats[toId(name)] ??= { seen: 0, right: 0, streak: 0 });
+  st.seen++;
+  if (correct) {
+    st.right++;
+    st.streak++;
+  } else {
+    st.streak = 0;
+  }
+  localStorage.setItem(QUIZ_KEY, JSON.stringify(stats));
+}
+
+function learnPage() {
+  if (!state.meta) return '<div class="empty">Loading usage stats…</div>';
+  const q = state.quiz;
+  if (!q.current) nextQuestion();
+  const s = q.current;
+  const stats = quizStats();
+  const pool = quizPool();
+  const learned = pool.filter((p) => stats[toId(p.name)]?.streak >= 3).length;
+  const trouble = pool
+    .map((p) => ({ p, st: stats[toId(p.name)] }))
+    .filter((x) => x.st && x.st.seen > x.st.right)
+    .sort((a, b) => (b.st.seen - b.st.right) / b.st.seen - (a.st.seen - a.st.right) / a.st.seen || b.st.seen - a.st.seen)
+    .slice(0, 12);
+  const a = q.answer;
+  const seg = (key, val, label) => `<button class="${q[key] === val ? 'on' : ''}" data-quiz-${key}="${val}">${label}</button>`;
+  const reveal = a ? `
+    <div class="quiz-result ${a.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${a.correct ? (a.close ? `Close enough: it's <b>${esc(s.name)}</b>` : 'Correct!') : `It's <b>${esc(s.name)}</b>${a.guess ? ` (you said ${esc(a.guess)})` : ''}`}</div>
+      <div class="quiz-facts">
+        <span class="opp-types">${s.types.map((t) => typeChip(t)).join('')}</span>
+        <span class="muted">On ${s.usage}% of teams · #${state.meta.species.indexOf(s) + 1} most used</span>
+        ${s.megas.filter((m) => m.pct >= 10).map((m) => `<span class="opp-mega">Mega ${m.pct}% · ${esc(m.ability)}</span>`).join('')}
+        ${WEATHER_ABILITIES[s.abilities[0]?.name] ? `<span class="opp-weather">${WEATHER[WEATHER_ABILITIES[s.abilities[0].name]].icon} Sets ${WEATHER[WEATHER_ABILITIES[s.abilities[0].name]].label.toLowerCase()}</span>` : ''}
+      </div>
+      <ul class="opp-moves quiz-moves">${s.moves.slice(0, 4).map(metaMoveRow).join('')}</ul>
+      <div class="opp-extra">${s.abilities[0] ? `${esc(s.abilities[0].name)} ${Math.round(s.abilities[0].pct)}%` : ''}${s.items[0] ? ` · ${esc(s.items[0].name)} ${Math.round(s.items[0].pct)}%` : ''}</div>
+      <button class="primary" data-quiz-next>Next <kbd>Enter</kbd></button>
+    </div>` : '';
+  const ask = q.mode === 'choice'
+    ? `<div class="quiz-options">${q.options.map((o, i) => {
+        const state_ = !a ? '' : o === s ? 'right' : toId(o.name) === toId(a.guess) ? 'wrong' : 'dim';
+        return `<button class="quiz-opt ${state_}" data-quiz-answer="${esc(o.name)}" ${a ? 'disabled' : ''}><kbd>${i + 1}</kbd> ${esc(o.name)}</button>`;
+      }).join('')}</div>`
+    : `<div class="quiz-type">
+        <input data-key="quiz-input" value="${esc(a ? a.guess : q.typed ?? '')}" placeholder="Type its name and press Enter" autocomplete="off" spellcheck="false" ${a ? 'disabled' : ''}>
+        ${a ? '' : '<button class="small" data-quiz-answer="">Show me</button>'}
+      </div>`;
+  return `
+    <div class="page-head learn-head">
+      <h2>Learn the meta</h2>
+      <p class="muted">Name the Pokémon from its picture. Drawn from the most used Pokémon in Champions VGC; ones you miss come back more often.</p>
+    </div>
+    <div class="quiz-bar">
+      <div class="seg">${seg('pool', 30, 'Top 30')}${seg('pool', 60, 'Top 60')}${seg('pool', 120, 'Top 120')}${seg('pool', 0, `All ${state.meta.species.length}`)}</div>
+      <div class="seg">${seg('mode', 'choice', 'Pick from 4')}${seg('mode', 'type', 'Type the name')}</div>
+      <div class="quiz-score">
+        <span><b>${q.right}</b>/${q.total} this session</span>
+        <span>Streak <b>${q.streak}</b></span>
+        <span>Learned <b>${learned}</b>/${pool.length} <small class="muted">(3 right in a row)</small></span>
+      </div>
+    </div>
+    <section class="card quiz-card">
+      <div class="quiz-stage" style="--c1:${TYPE_COLORS[s.types[0]]};--c2:${TYPE_COLORS[s.types[1] ?? s.types[0]]}">
+        ${monImg(s, 'quiz-img')}
+      </div>
+      <div class="quiz-side">
+        ${ask}
+        ${reveal}
+      </div>
+    </section>
+    ${trouble.length ? `
+      <section class="card">
+        <h3>Keep missing</h3>
+        <div class="browse-grid">${trouble.map(({ p, st }) => `<div class="bmon static" title="${esc(p.name)}">${monImg(p)}<span>${esc(p.name)}</span><small>${st.right}/${st.seen}</small></div>`).join('')}</div>
+        <p class="hint"><button class="small" data-action="reset-quiz">Reset progress</button></p>
+      </section>` : ''}`;
 }
 
 function teamPage() {
@@ -1395,12 +1615,12 @@ function inventoryCard() {
 
 function readHash() {
   const [page, id] = location.hash.replace(/^#\/?/, '').split('/');
-  state.page = page === 'team' ? 'team' : 'pokemon';
+  state.page = page === 'team' || page === 'learn' ? page : 'pokemon';
   if (page === 'pokemon' && id && byId(id)) state.selectedId = id;
 }
 
 function syncHash() {
-  const hash = state.page === 'team' ? '#team' : `#pokemon/${state.selectedId ?? ''}`;
+  const hash = state.page === 'pokemon' ? `#pokemon/${state.selectedId ?? ''}` : `#${state.page}`;
   if (location.hash !== hash) history.replaceState(null, '', hash);
 }
 
@@ -1428,7 +1648,7 @@ function render() {
     ${header()}
     <div class="layout">
       <aside class="sidebar">${sidebar()}</aside>
-      <main class="page-${state.page}">${state.page === 'team' ? teamPage() : detail()}</main>
+      <main class="page-${state.page}">${state.page === 'team' ? teamPage() : state.page === 'learn' ? learnPage() : detail()}</main>
     </div>
     <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
@@ -1438,6 +1658,7 @@ function render() {
     const el = document.querySelector(`[data-scroll-key="${k}"]`);
     if (el) el.scrollTop = top;
   }
+  if (state.page === 'learn' && !key) document.querySelector('[data-key="quiz-input"]:not([disabled])')?.focus({ preventScroll: true });
   if (key) {
     const el = document.querySelector(key);
     if (el) {
@@ -1535,6 +1756,10 @@ document.addEventListener('input', (e) => {
     state.pickerFilter = el.value;
     return requestRender();
   }
+  if (el.dataset.key === 'quiz-input') {
+    state.quiz.typed = el.value;
+    return;
+  }
   if (el.dataset.key === 'opp-add') {
     state.oppQuery = el.value;
     state.oppIndex = 0;
@@ -1560,7 +1785,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-weather], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -1603,6 +1828,23 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.action === 'clear-opponent') {
     state.data.opponent = [];
     markEdited();
+  } else if (t.dataset.weather) {
+    state.weather = t.dataset.weather;
+  } else if (t.dataset.oppType !== undefined) {
+    state.oppType = t.dataset.oppType;
+  } else if (t.dataset.action === 'toggle-browse') {
+    state.oppBrowse = !state.oppBrowse;
+  } else if (t.dataset.quizPool !== undefined) {
+    Object.assign(state.quiz, { pool: Number(t.dataset.quizPool), current: null, recent: [] });
+  } else if (t.dataset.quizMode) {
+    state.quiz.mode = t.dataset.quizMode;
+  } else if (t.dataset.quizAnswer !== undefined) {
+    answerQuiz(t.dataset.quizAnswer);
+  } else if (t.dataset.quizNext !== undefined) {
+    nextQuestion();
+  } else if (t.dataset.action === 'reset-quiz') {
+    if (!confirm('Reset your Learn progress?')) return;
+    localStorage.removeItem(QUIZ_KEY);
   } else if (t.dataset.oppAdd) {
     addOpponent(t.dataset.oppAdd);
   } else if (t.dataset.oppRemove !== undefined) {
@@ -1698,8 +1940,28 @@ function oppKey(e) {
   requestRender();
 }
 
+function quizKey(e) {
+  const q = state.quiz;
+  const typing = e.target.matches?.('input, textarea, select');
+  if (e.target.dataset?.key === 'quiz-input' && e.key === 'Enter' && !q.answer) {
+    e.preventDefault();
+    answerQuiz(e.target.value.trim());
+  } else if (typing) {
+    return;
+  } else if (e.key === 'Enter' && q.answer) {
+    e.preventDefault();
+    nextQuestion();
+  } else if (q.mode === 'choice' && !q.answer && /^[1-4]$/.test(e.key) && q.options[Number(e.key) - 1]) {
+    answerQuiz(q.options[Number(e.key) - 1].name);
+  } else {
+    return;
+  }
+  requestRender();
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.key === 'opp-add') return oppKey(e);
+  if (state.page === 'learn') return quizKey(e);
   if (e.key === 'Escape' && state.picker !== null) {
     closePicker();
     requestRender();

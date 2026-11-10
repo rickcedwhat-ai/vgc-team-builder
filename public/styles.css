@@ -201,6 +201,59 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
 .mu-g { color: var(--pos); background: rgba(76,195,138,.12); }
 .mu-b { color: var(--neg); background: rgba(255,107,107,.12); }
 .mu-n { color: var(--muted); }
+.mu-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.mu-head h3 { margin: 0; }
+.weather-seg button { white-space: nowrap; }
+.mu-w { font-style: normal; font-size: 10px; margin-left: 2px; }
+.mu-clash { margin: 0 0 8px; color: var(--accent); }
+.opp-weather { font-size: 11px; font-weight: 600; color: #ffd27a; }
+
+.opp-add-row { display: flex; gap: 8px; align-items: flex-start; }
+.opp-add-row .opp-add { flex: 1; }
+.opp-add-row > button { white-space: nowrap; padding: 7px 12px; }
+.browse { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 8px; background: #141821; }
+.browse-types { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.browse-types button { padding: 3px 6px; border-radius: 7px; font-size: 12px; display: inline-flex; align-items: center; }
+.browse-types button .ticon { width: 18px; height: 18px; }
+.browse-types button.on { background: #2a3142; }
+.browse-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 6px; max-height: 360px; overflow-y: auto; }
+.bmon {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border-radius: 8px;
+  background: #1a1f2b; border: 1px solid transparent; color: var(--text); cursor: pointer; font: inherit;
+}
+.bmon:hover { border-color: var(--accent); background: #222a3a; }
+.bmon.static { cursor: default; }
+.bmon.static:hover { border-color: transparent; background: #1a1f2b; }
+.bmon img { width: 60px; height: 60px; object-fit: contain; }
+.bmon span { font-size: 11px; text-align: center; line-height: 1.2; }
+.bmon small { font-size: 10px; color: var(--neg); }
+
+.learn-head { display: block; }
+.quiz-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.quiz-score { display: flex; gap: 14px; font-size: 13px; margin-left: auto; }
+.quiz-card { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 18px; align-items: start; }
+.quiz-stage {
+  aspect-ratio: 1; border-radius: 14px; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 60%, #2a3142, #141821 70%);
+}
+.quiz-img { width: 85%; height: 85%; object-fit: contain; filter: drop-shadow(0 8px 14px rgba(0,0,0,.5)); }
+.quiz-side { display: flex; flex-direction: column; gap: 12px; }
+.quiz-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quiz-opt { padding: 12px; font-size: 15px; text-align: left; display: flex; gap: 8px; align-items: center; }
+.quiz-opt:disabled { cursor: default; }
+.quiz-opt.right { border-color: var(--pos); background: rgba(76,195,138,.15); color: var(--pos); }
+.quiz-opt.wrong { border-color: var(--neg); background: rgba(255,107,107,.15); color: var(--neg); }
+.quiz-opt.dim { opacity: .45; }
+kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); background: #141821; color: var(--muted); }
+.quiz-type { display: flex; gap: 8px; }
+.quiz-type input { flex: 1; font-size: 15px; padding: 10px; }
+.quiz-result { border-radius: 10px; padding: 12px; border: 1px solid; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.quiz-result.ok { border-color: rgba(76,195,138,.5); background: rgba(76,195,138,.06); }
+.quiz-result.bad { border-color: rgba(255,107,107,.5); background: rgba(255,107,107,.06); }
+.quiz-verdict { font-size: 17px; }
+.quiz-facts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px; }
+.quiz-moves { max-width: 320px; }
+@media (max-width: 760px) { .quiz-card { grid-template-columns: 1fr; } }
 .mu-move { display: block; font-size: 10.5px; color: #ffb4b4; margin-top: 2px; }
 .mu-opp small { display: block; font-size: 10px; font-weight: 400; color: var(--accent); }
 

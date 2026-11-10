@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:41:33.807Z",
+  "updatedAt": "2026-11-10T03:42:43.792Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 19000,
@@ -49,7 +49,7 @@
       "sylveon",
       "gliscor"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in.\n\n2026-11-09: recruiting Gliscor as the 5th member. Scizor is still in the current Roster Ranch lineup (no more coupons spent today) and is the next recruit to consider; check the shop for Scizorite. Decoy for team preview is now just one slot (Aggron or Drampa) once Gliscor is in."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in.\n\n2026-11-09: recruiting Gliscor as the 5th member. Scizor is still in the current Roster Ranch lineup (no more coupons spent today) and is the next recruit to consider; check the shop for Scizorite. Decoy for team preview is now just one slot (Aggron or Drampa) once Gliscor is in.\n\nItem plan (2026-11-09): Whimsicott Focus Sash (keeps Sp. Atk investment instead of HP), Sylveon Leftovers (or a shop Fairy booster / Throat Spray), Gliscor Toxic Orb if sold, Tyranitar Lum Berry until Tyranitarite, Arcanine Sitrus Berry, decoy Aggron Quick Claw. Mega Tyranitar (2000 VP) deferred until the 6th recruit is chosen."
   },
   "pokemon": [
     {
@@ -202,7 +202,7 @@
       },
       "target": {
         "ability": "Prankster",
-        "item": "Leftovers",
+        "item": "Focus Sash",
         "nature": "Timid",
         "moves": [
           "Moonblast",
@@ -211,11 +211,11 @@
           "Encore"
         ],
         "statPoints": {
-          "hp": 32,
+          "hp": 2,
           "atk": 0,
           "def": 0,
-          "spa": 0,
-          "spd": 2,
+          "spa": 32,
+          "spd": 0,
           "spe": 32
         },
         "buyMegaStone": false,
@@ -355,7 +355,7 @@
       },
       "target": {
         "ability": "Pixilate",
-        "item": "Quick Claw",
+        "item": "Leftovers",
         "nature": "Modest",
         "moves": [
           "Hyper Voice",
@@ -446,7 +446,27 @@
         ],
         "statPoints": true
       },
-      "target": null,
+      "target": {
+        "ability": "Sturdy",
+        "item": "Quick Claw",
+        "nature": "Adamant",
+        "moves": [
+          "Stone Edge",
+          "Iron Head",
+          "Metal Burst",
+          "Stealth Rock"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
       "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses.\n\nBenched 2026-11-09: overlaps with Tyranitar (both Rock, slow, 4x weak to Fighting). User kept Tyranitar + Arcanine. Mega Aggron (Aggronite owned) remains a fallback."
     },
     {

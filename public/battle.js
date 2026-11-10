@@ -159,6 +159,16 @@ const hitsToKO = (pct, def) => {
 };
 export const speedOf = (mon, tailwind = false) => mon.stats.spe * (mon.item === 'Choice Scarf' ? 1.5 : 1) * (tailwind ? 2 : 1);
 
+// The attacker's most damaging usable move against this defender: { move, pct } or null.
+export function bestMove(att, def, ctx = {}) {
+  let best = null;
+  for (const m of usable(att, ctx)) {
+    const pct = damage(att, def, m, ctx);
+    if (!best || pct > best.pct) best = { move: m.name, pct };
+  }
+  return best;
+}
+
 // One-on-one: can `us` KO `them` before being KO'd, if they reply with their best move?
 // ctx: { weather, tailwind } (tailwind = ours is up). Speed ties count against us.
 export function duel(us, them, ctx = {}) {

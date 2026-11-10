@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T20:41:52.687Z",
+  "updatedAt": "2026-11-10T21:37:41.722Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 16050,
@@ -644,5 +644,15 @@
     "Drampa",
     "Tauros",
     "Scovillain"
-  ]
+  ],
+  "battle": {
+    "step": "preview",
+    "leads": [],
+    "seen": [],
+    "fainted": [],
+    "tailwind": false,
+    "result": null,
+    "note": ""
+  },
+  "battles": []
 }

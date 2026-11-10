@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { damage, duel, duelWeather, effectiveness, evaluatePlan, hitMult, rankPlans, calcStats } from '../public/battle.js';
+import { bestMove, damage, duel, duelWeather, effectiveness, evaluatePlan, hitMult, rankPlans, calcStats } from '../public/battle.js';
 import { ours, theirs, roster, plan } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -53,6 +53,11 @@ test('duel: Arcanine loses to Mega Gengar without Tailwind (the Nov 10 loss), wi
 
 test('duel: Extreme Speed is never picked against a Ghost', () => {
   assert.notEqual(duel(ours('arcanine'), theirs('Gengar'), { tailwind: true }).ourMove, 'Extreme Speed');
+});
+
+test('bestMove: Arcanine picks Flare Blitz on Steelix, never Extreme Speed on Gengar', () => {
+  assert.equal(bestMove(ours('arcanine'), theirs('Steelix')).move, 'Flare Blitz');
+  assert.notEqual(bestMove(ours('arcanine'), theirs('Gengar')).move, 'Extreme Speed');
 });
 
 test('duel: Focus Sash survives one hit', () => {

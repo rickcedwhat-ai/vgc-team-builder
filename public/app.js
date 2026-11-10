@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, rankPlans,
+  effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, duel, duelWeather, speedOf,
 } from './battle.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
@@ -141,6 +141,8 @@ function normalize() {
   }
   if (!(d.team.activePlan in d.team.plans)) d.team.activePlan = null;
   d.opponent ??= [];
+  d.battle = { ...newBattle(), ...(d.battle ?? {}) };
+  d.battles ??= [];
   d.inventory ??= {};
   d.inventory.items ??= [];
   d.inventory.megaStones ??= [];
@@ -728,6 +730,7 @@ function header() {
       <nav class="nav">
         <button class="${state.page === 'pokemon' ? 'on' : ''}" data-page="pokemon">Pokémon</button>
         <button class="${state.page === 'team' ? 'on' : ''}" data-page="team">Team overview</button>
+        <button class="${state.page === 'battle' ? 'on' : ''}" data-page="battle">Battle</button>
         <button class="${state.page === 'learn' ? 'on' : ''}" data-page="learn">Learn</button>
       </nav>
       <div class="vp">
@@ -1295,6 +1298,340 @@ function matchupCard() {
     </section>`;
 }
 
+// ---------- battle page ----------
+
+function newBattle() {
+  return { step: 'preview', leads: [], seen: [], fainted: [], tailwind: false, result: null, note: '' };
+}
+
+const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
+const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
+
+function battleCtx() {
+  const plan = activePlan();
+  const lineup = plan ? plan.slots.map(byId).filter(Boolean) : [];
+  const opps = state.data.opponent.map((key) => {
+    const info = oppInfo(key);
+    return { key, info, f: info.meta ? theirFighter(info) : null };
+  });
+  const infos = opps.map((o) => o.info).filter((o) => o.attacks);
+  const fixed = state.weather !== 'auto';
+  const weather = fixed ? weatherFor(lineup, infos) : autoWeather(lineup, infos).theirs ?? null;
+  return { plan, lineup, opps, mine: lineup.map((p) => ({ p, f: ourFighter(p) })), wctx: { fixed, weather } };
+}
+
+const duelCtx = (ctx, our, their, tailwind = false) => ({ weather: duelWeather(our, their, ctx.wctx), tailwind });
+const monSprite = (p) => sprite(formFor(p).spriteId);
+
+function battlePage() {
+  const b = state.data.battle;
+  const ctx = battleCtx();
+  const step = BATTLE_STEPS.some(([k]) => k === b.step) ? b.step : 'preview';
+  const idx = BATTLE_STEPS.findIndex(([k]) => k === step);
+  const body = { preview: stepPreview, pick: stepPick, leads: stepLeads, play: stepPlay, done: stepDone }[step];
+  return `
+    <div class="page-head">
+      <div><h2>Battle</h2><p class="muted">Their team, your four, their leads, then the battle itself.</p></div>
+      ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
+    </div>
+    <ol class="steps">${BATTLE_STEPS.map(([k, label], i) => `<li><button class="${k === step ? 'on' : i < idx ? 'done' : ''}" data-battle-step="${k}"><b>${i + 1}</b>${label}</button></li>`).join('')}</ol>
+    ${body(ctx)}`;
+}
+
+const stepNav = (back, next, label, disabled = false) => `
+  <div class="step-nav">
+    ${back ? `<button data-battle-step="${back}">← Back</button>` : '<span></span>'}
+    ${next ? `<button class="primary" data-battle-step="${next}" ${disabled ? 'disabled' : ''}>${label} →</button>` : ''}
+  </div>`;
+
+function stepPreview(ctx) {
+  return `${opponentCard()}${speedCard()}${stepNav(null, 'pick', 'Pick your four', !ctx.opps.length)}${battleHistory()}`;
+}
+
+function stepPick(ctx) {
+  const plans = state.data.team.plans;
+  const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
+  const fits = plans.map((p) => (infos.length ? planFit(p, infos) : null));
+  const ranked = rankPlans(fits);
+  const order = [...ranked, ...plans.map((_, i) => i).filter((i) => !ranked.includes(i))];
+  const sel = state.data.team.activePlan;
+  const rows = order.map((i, r) => {
+    const plan = plans[i];
+    const mons = plan.slots.map((id, k) => {
+      const p = byId(id);
+      return p ? `<img class="${k < 2 ? 'lead' : ''}" src="${monSprite(p)}" alt="" title="${k < 2 ? 'Lead' : 'Back'}: ${esc(p.species)}">` : '';
+    }).join('');
+    return `
+      <div class="pick-row ${i === sel ? 'on' : ''}" data-battle-plan="${i}">
+        <span class="pick-rank">${r + 1}</span>
+        <div class="pick-title"><b>${esc(plan.title || 'Untitled')}</b>${plan.when ? `<small>${esc(plan.when)}</small>` : ''}</div>
+        <div class="pick-mons">${mons}</div>
+        <div class="pick-fit">${fits[i] ? fitBlock(fits[i], i === ranked[0]) : ''}</div>
+      </div>`;
+  }).join('');
+  const plan = activePlan();
+  const fit = plan ? fits[sel] : null;
+  return `
+    <section class="card">
+      <h3>Pick your four <span class="muted">best fit first · click one to use it · first two lead</span></h3>
+      <div class="pick-list">${rows || '<p class="muted">No game plans yet: add some on Team overview.</p>'}</div>
+      ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
+    </section>
+    ${plan ? `
+      <section class="card">
+        <h3>Why ${esc(plan.title || 'this lineup')}</h3>
+        ${fit ? fitWhy(fit) : ''}
+        ${plan.turn1 ? `<p class="plan-turn1"><b>Turn 1</b>${esc(plan.turn1)}</p>` : ''}
+      </section>
+      ${matchupCard()}` : ''}
+    ${stepNav('preview', 'leads', 'Their leads', !plan)}`;
+}
+
+function stepLeads(ctx) {
+  const leads = state.data.battle.leads.filter((k) => state.data.opponent.includes(k));
+  const picks = ctx.opps.map((o) => `
+    <button class="lead-pick ${leads.includes(o.key) ? 'on' : ''}" data-battle-lead="${esc(o.key)}">
+      <img src="${o.info.sprite ?? ''}" alt=""><span>${esc(o.info.name)}</span>
+      <small>${o.info.lead != null ? `leads ${o.info.lead}% of games` : ''}</small>
+    </button>`).join('');
+  return `
+    <section class="card">
+      <h3>Who did they lead with? <span class="muted">pick two</span></h3>
+      <div class="lead-picks">${picks}</div>
+    </section>
+    ${leads.length === 2 && ctx.plan ? turnOne(ctx, leads) : ''}
+    ${stepNav('pick', 'play', 'Start the battle', leads.length !== 2)}`;
+}
+
+function turnOneAdvice(ctx, ours, theirs) {
+  const out = [];
+  const fakeOut = theirs.filter((o) => o.f.moves.some((m) => m.name === 'Fake Out' && m.pct >= 30));
+  const fastOnes = ctx.opps.filter((o) => o.f && ctx.mine.filter((m) => speedOf(o.f) > speedOf(m.f)).length >= 2);
+  const spread = [];
+  for (const m of ours) {
+    if (m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length) {
+      out.push(fakeOut.length
+        ? `<b>${esc(m.f.name)}: Protect.</b> ${nameList(fakeOut.map((o) => esc(o.f.name)))} can Fake Out it. Set Tailwind next turn, once Fake Out stops working.`
+        : `<b>${esc(m.f.name)}: Tailwind.</b> ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
+      continue;
+    }
+    const top = theirs.map((o) => ({ o, h: bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h).sort((a, b) => b.h.pct - a.h.pct)[0];
+    if (top) {
+      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.h.pct >= 100 ? ', likely KO' : ''}).`);
+      if (m.f.moves.find((mv) => mv.name === top.h.move)?.spread) spread.push(top.h.move);
+    }
+    const kos = theirs.map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h && x.h.pct >= 100 && !m.f.endure);
+    const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
+    const before = kos.filter((x) => speedOf(x.o.f) >= speedOf(m.f));
+    const after = kos.filter((x) => speedOf(x.o.f) < speedOf(m.f));
+    if (before.length) out.push(`${esc(m.f.name)} can be knocked out before it moves (${list(before)}): consider Protect or switching.`);
+    else if (after.length) out.push(`${esc(m.f.name)} moves first but can then be knocked out (${list(after)}).`);
+  }
+  if (!fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
+  const wide = theirs.filter((o) => o.info.meta.moves.some((mv) => mv.name === 'Wide Guard' && mv.pct >= 30));
+  if (wide.length && spread.length) out.push(`${nameList(wide.map((o) => esc(o.f.name)))} may use Wide Guard, which blocks ${nameList([...new Set(spread)].map(esc))}.`);
+  const redirect = theirs.filter((o) => o.info.meta.moves.some((mv) => ['Rage Powder', 'Follow Me'].includes(mv.name) && mv.pct >= 30));
+  if (redirect.length) out.push(`${nameList(redirect.map((o) => esc(o.f.name)))} may pull single-target attacks onto itself (Rage Powder / Follow Me). Moves that hit both still work.`);
+  return out;
+}
+
+function turnOne(ctx, leads) {
+  const ours = ctx.mine.slice(0, 2);
+  const theirs = ctx.opps.filter((o) => leads.includes(o.key) && o.f);
+  if (!theirs.length) return '';
+  const order = [
+    ...ours.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f), you: true })),
+    ...theirs.map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f) })),
+  ].sort((a, b) => b.spe - a.spe);
+  const cell = (h) => `<td class="${h?.pct >= 100 ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
+  const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
+  const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m.f, o.f)))).join('')}</tr>`).join('');
+  const support = theirs.map((o) => {
+    const list = o.info.meta.moves.filter((mv) => SUPPORT_MOVES.includes(mv.name) && mv.pct >= 25);
+    return list.length ? `<li><b>${esc(o.f.name)}:</b> ${list.map((mv) => `${esc(mv.name)} ${Math.round(mv.pct)}%`).join(', ')}</li>` : '';
+  }).join('');
+  return `
+    <section class="card turn1-card">
+      <h3>Turn 1: ${ours.map((m) => esc(m.f.name)).join(' + ')} vs ${theirs.map((o) => esc(o.f.name)).join(' + ')}</h3>
+      <div class="t1-grid">
+        <div>
+          <ul class="t1-advice">${turnOneAdvice(ctx, ours, theirs).map((s) => `<li>${s}</li>`).join('')}</ul>
+          ${ctx.plan.turn1 ? `<p class="plan-turn1"><b>Plan</b>${esc(ctx.plan.turn1)}</p>` : ''}
+          ${support ? `<h4>Their support moves</h4><ul class="t1-support">${support}</ul>` : ''}
+        </div>
+        <div>
+          <h4>Moves first</h4>
+          <ol class="sp-ladder">${order.map((r) => `<li class="${r.you ? 'you' : 'them'}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}</li>`).join('')}</ol>
+        </div>
+      </div>
+      <div class="t1-tables">
+        <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${theirs.map((o) => `<th>${esc(o.f.name)}</th>`).join('')}</tr></thead><tbody>${yourHits}</tbody></table></div>
+        <div><h4>Their best hit</h4><table class="t1-table"><thead><tr><th></th>${ours.map((m) => `<th>${esc(m.f.name)}</th>`).join('')}</tr></thead><tbody>${theirHits}</tbody></table></div>
+      </div>
+      <p class="hint">Damage is an average roll against their usual set, as % of the target's HP (moves that hit both are already reduced). Their Speed is the usual value; no Tailwind yet.</p>
+    </section>`;
+}
+
+function stepPlay(ctx) {
+  const b = state.data.battle;
+  const fainted = new Set(b.fainted);
+  const leads = b.leads.filter((k) => state.data.opponent.includes(k));
+  const seen = new Set([...leads, ...b.seen.filter((k) => state.data.opponent.includes(k))]);
+  const alive = ctx.mine.filter((m) => !fainted.has(`you:${m.p.id}`));
+  const theirLeft = ctx.opps
+    .filter((o) => !fainted.has(`them:${o.key}`) && (seen.has(o.key) || seen.size < 4))
+    .sort((a, c) => seen.has(c.key) - seen.has(a.key));
+  const ourCards = ctx.mine.map((m, i) => {
+    const out = fainted.has(`you:${m.p.id}`);
+    return `<button class="bt-mon ${out ? 'out' : ''}" data-battle-faint="you:${esc(m.p.id)}" title="Click to mark ${out ? 'it back' : 'it fainted'}">
+      <img src="${monSprite(m.p)}" alt=""><span>${esc(m.f.name)}</span><small>${out ? 'Fainted' : i < 2 ? 'Lead' : 'Back'}</small></button>`;
+  }).join('');
+  const theirCards = ctx.opps.map((o) => {
+    const out = fainted.has(`them:${o.key}`);
+    const status = out ? 'Fainted' : leads.includes(o.key) ? 'Lead' : seen.has(o.key) ? 'Came in' : seen.size >= 4 ? 'Not brought' : 'Not seen yet';
+    return `<button class="bt-mon ${out ? 'out' : ''} ${seen.has(o.key) ? '' : 'unseen'}" data-battle-them="${esc(o.key)}" title="Click: not seen → came in → fainted">
+      <img src="${o.info.sprite ?? ''}" alt=""><span>${esc(o.info.name)}</span><small>${status}</small></button>`;
+  }).join('');
+  const rows = theirLeft.filter((o) => o.f).map((o) => {
+    const duels = alive.map((m) => ({ m, d: duel(m.f, o.f, duelCtx(ctx, m.f, o.f, b.tailwind)) }));
+    const wins = duels.filter((x) => x.d.win).sort((a, c) => a.d.taken - c.d.taken);
+    const before = alive.filter((m) => speedOf(o.f) > speedOf(m.f, b.tailwind)).map((m) => m.f.name);
+    let text;
+    if (wins.length) {
+      text = `${duelText(wins[0].m.f.name, wins[0].d)}.${wins.length > 1 ? ` Also ${nameList(wins.slice(1).map((x) => x.m.f.name))}.` : ''}`;
+    } else {
+      const most = alive.map((m) => ({ m, h: bestMove(m.f, o.f, duelCtx(ctx, m.f, o.f)) })).filter((x) => x.h).sort((a, c) => c.h.pct - a.h.pct)[0];
+      text = `Nobody you have left beats it one-on-one.${most ? ` Most damage: ${most.m.f.name}'s ${most.h.move} (${roughPct(most.h.pct)}). Hit it with both.` : ''}`;
+    }
+    const cls = wins.length ? (wins[0].d.taken <= 50 ? 'pt-strong' : 'pt-answered') : 'pt-open';
+    return `<li class="${cls}"><img src="${o.info.sprite}" alt=""><div><b>${esc(o.info.name)}</b>${seen.has(o.key) ? '' : ' <small class="muted">may still come in</small>'}
+      <p>${esc(text)}${before.length ? ` <span class="muted">It moves before your ${esc(nameList(before))}.</span>` : ''}</p></div></li>`;
+  }).join('');
+  const ladder = [
+    ...alive.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f, b.tailwind), you: true })),
+    ...theirLeft.filter((o) => o.f).map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f), unseen: !seen.has(o.key) })),
+  ].sort((a, c) => c.spe - a.spe);
+  return `
+    <section class="card">
+      <div class="bt-head">
+        <h3>On the field</h3>
+        <button class="small ${b.tailwind ? 'on' : ''}" data-action="battle-tailwind">${b.tailwind ? 'Your Tailwind is up' : 'Your Tailwind is down'}</button>
+      </div>
+      <div class="bt-side"><span class="sp-label">You</span>${ourCards}</div>
+      <div class="bt-side"><span class="sp-label">Them</span>${theirCards}</div>
+      <p class="hint">Click a Pokémon to mark it fainted. For theirs, click once when one comes in from the back, again when it faints. Advice below updates as you go.</p>
+    </section>
+    <div class="bt-cols">
+      <section class="card"><h3>Who handles what <span class="muted">${theirLeft.length} of theirs left</span></h3><ul class="bt-answers">${rows || '<li class="muted">Nothing left on their side.</li>'}</ul></section>
+      <section class="card"><h3>Speed now${b.tailwind ? ' <span class="muted">with your Tailwind</span>' : ''}</h3>
+        <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.unseen ? 'unseen' : ''}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}</li>`).join('')}</ol>
+      </section>
+    </div>
+    <div class="step-nav">
+      <button data-battle-step="leads">← Back</button>
+      <span class="step-end"><button data-battle-result="loss">We lost</button><button class="primary" data-battle-result="win">We won</button></span>
+    </div>`;
+}
+
+function battleSummary(ctx) {
+  const b = state.data.battle;
+  const fainted = new Set(b.fainted);
+  const lost = ctx.mine.filter((m) => fainted.has(`you:${m.p.id}`)).map((m) => m.f.name);
+  const left = ctx.mine.length - lost.length;
+  const backs = [...new Set(b.seen)].filter((k) => state.data.opponent.includes(k) && !b.leads.includes(k));
+  return { lost, left, backs, score: b.result === 'win' && ctx.mine.length ? `${left}-0` : null };
+}
+
+function stepDone(ctx) {
+  const b = state.data.battle;
+  const s = battleSummary(ctx);
+  return `
+    <section class="card result-card ${b.result ?? ''}">
+      <h3>${b.result === 'win' ? `Win${s.score ? ` ${s.score}` : ''}` : b.result === 'loss' ? 'Loss' : 'Result'}</h3>
+      <p>${ctx.plan ? `${esc(ctx.plan.title)}: ` : ''}${ctx.mine.map((m) => esc(m.f.name)).join(', ')} vs ${state.data.opponent.map(esc).join(', ')}.</p>
+      <p class="muted">They led ${nameList(b.leads.map(esc)) || 'with ?'}${s.backs.length ? ` and brought ${nameList(s.backs.map(esc))}` : ''}. ${s.lost.length ? `You lost ${nameList(s.lost.map(esc))}.` : 'Nothing of yours fainted.'}</p>
+      <textarea rows="3" data-root-path="battle.note" placeholder="What happened? What would you do differently? (optional)">${esc(b.note)}</textarea>
+      <div class="step-nav">
+        <button data-battle-step="play">← Back</button>
+        <button class="primary" data-action="save-battle">Save to the battle log and start the next battle</button>
+      </div>
+    </section>
+    ${battleHistory()}`;
+}
+
+function battleHistory() {
+  const list = state.data.battles.slice(-8).reverse();
+  if (!list.length) return '';
+  return `
+    <section class="card">
+      <h3>Recent battles</h3>
+      <ul class="bt-history">${list.map((x) => `
+        <li class="${x.result}">
+          <b>${x.result === 'win' ? 'Win' : 'Loss'}${x.score ? ` ${x.score}` : ''}</b>
+          <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
+          ${x.note ? `<p>${esc(x.note)}</p>` : ''}
+        </li>`).join('')}</ul>
+    </section>`;
+}
+
+function saveBattle() {
+  const ctx = battleCtx();
+  const b = state.data.battle;
+  const s = battleSummary(ctx);
+  state.data.battles.push({
+    date: new Date().toISOString().slice(0, 10),
+    result: b.result,
+    score: s.score,
+    plan: ctx.plan?.title ?? null,
+    lineup: ctx.plan ? [...ctx.plan.slots] : [],
+    opponent: [...state.data.opponent],
+    leads: [...b.leads],
+    brought: [...new Set([...b.leads, ...b.seen])],
+    fainted: [...b.fainted],
+    note: b.note.trim(),
+  });
+  state.data.battle = newBattle();
+  state.data.opponent = [];
+  state.weather = 'auto';
+  markEdited();
+  toast('Saved to the battle log');
+}
+
+const toggle = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+function battleClick(t) {
+  const b = state.data.battle;
+  const d = t.dataset;
+  if (d.battleStep) b.step = d.battleStep;
+  else if (d.battlePlan !== undefined) {
+    state.data.team.activePlan = Number(d.battlePlan);
+    state.scope = 'lineup';
+  } else if (d.battleLead !== undefined) {
+    b.leads = b.leads.includes(d.battleLead) ? b.leads.filter((k) => k !== d.battleLead) : [...b.leads, d.battleLead].slice(-2);
+  } else if (d.battleFaint) b.fainted = toggle(b.fainted, d.battleFaint);
+  else if (d.battleThem !== undefined) {
+    const k = d.battleThem;
+    const key = `them:${k}`;
+    if (b.fainted.includes(key)) {
+      b.fainted = b.fainted.filter((x) => x !== key);
+      if (!b.leads.includes(k)) b.seen = b.seen.filter((x) => x !== k);
+    } else if (b.leads.includes(k) || b.seen.includes(k)) b.fainted = [...b.fainted, key];
+    else b.seen = [...b.seen, k];
+  } else if (d.battleResult) {
+    b.result = d.battleResult;
+    b.step = 'done';
+  } else if (d.action === 'battle-tailwind') b.tailwind = !b.tailwind;
+  else if (d.action === 'save-battle') return saveBattle();
+  else if (d.action === 'reset-battle') {
+    if (!confirm('Start a new battle? This clears their team and this battle’s progress (finished battles stay in the log).')) return;
+    state.data.battle = newBattle();
+    state.data.opponent = [];
+    state.weather = 'auto';
+  } else return false;
+  markEdited();
+  return true;
+}
+
 const QUIZ_KEY = 'learn:stats';
 const quizStats = () => {
   try {
@@ -1468,10 +1805,8 @@ function teamPage() {
         <p class="muted">${state.mode === 'target' ? 'Showing planned builds where they exist' : 'Showing in-game builds'} · <a data-action="toggle-mode">${state.mode === 'target' ? 'show in-game builds' : 'show planned builds'}</a></p>
       </div>
     </div>
-    ${opponentCard()}
-    ${speedCard()}
     ${gamePlans()}
-    ${matchupCard()}
+    ${state.data.opponent.length ? `<p class="hint">Fit icons are against the opponent on the <a data-page="battle">Battle page</a> (${state.data.opponent.map(esc).join(', ')}).</p>` : ''}
     <div class="page-head sub"><h3>Your team</h3></div>
     ${teamSheet()}
     <div class="page-head sub">
@@ -1635,7 +1970,7 @@ function gamePlans() {
             ${active ? '<span class="plan-badge on">In use</span>' : '<span class="plan-badge">Use</span>'}
           </div>
           ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
-          ${fit ? fitBlock(fit, i === best, active) : ''}
+          ${fit ? fitBlock(fit, i === best) : ''}
         </header>
         <div class="plan-lineup">
           <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
@@ -1656,10 +1991,12 @@ function gamePlans() {
       </div>
     </div>
     <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>
-    ${fits.some(Boolean) && !editing ? `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads. Ties go to the higher plan in the list.</p>` : ''}`;
+    ${fits.some(Boolean) && !editing ? fitLegend() : ''}`;
 }
 
-function fitBlock(fit, best, active) {
+const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads. Ties go to the higher plan in the list.</p>`;
+
+function fitBlock(fit, best) {
   const names = (status) => fit.rows.filter((r) => r.status === status).map((r) => esc(r.o.name));
   const open = names('open');
   const tw = names('tailwind');
@@ -1670,10 +2007,12 @@ function fitBlock(fit, best, active) {
       ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
       ${best ? '<span class="fit-best">Best fit</span>' : ''}
     </div>
-    <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>
-    ${best || active ? `<ul class="plan-why">${fit.rows.map((r) => `<li class="pt-${r.status}">${esc(fitRowText(r))}</li>`).join('')}</ul>` : ''}
-    ${fit.leads.length ? `<p class="plan-leads">${esc(fitLeadText(fit))}</p>` : ''}`;
+    <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>`;
 }
+
+const fitWhy = (fit) => `
+  <ul class="plan-why">${fit.rows.map((r) => `<li class="pt-${r.status}">${esc(fitRowText(r))}</li>`).join('')}</ul>
+  ${fit.leads.length ? `<p class="plan-leads">${esc(fitLeadText(fit))}</p>` : ''}`;
 
 function inventoryCard() {
   const inv = state.data.inventory;
@@ -1699,7 +2038,7 @@ function inventoryCard() {
 
 function readHash() {
   const [page, id] = location.hash.replace(/^#\/?/, '').split('/');
-  state.page = page === 'team' || page === 'learn' ? page : 'pokemon';
+  state.page = ['team', 'battle', 'learn'].includes(page) ? page : 'pokemon';
   if (page === 'pokemon' && id && byId(id)) state.selectedId = id;
 }
 
@@ -1732,7 +2071,7 @@ function render() {
     ${header()}
     <div class="layout">
       <aside class="sidebar">${sidebar()}</aside>
-      <main class="page-${state.page}">${state.page === 'team' ? teamPage() : state.page === 'learn' ? learnPage() : detail()}</main>
+      <main class="page-${state.page}">${state.page === 'team' ? teamPage() : state.page === 'battle' ? battlePage() : state.page === 'learn' ? learnPage() : detail()}</main>
     </div>
     <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
@@ -1873,12 +2212,14 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-battle-faint], [data-battle-them], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
 
-  if (t.dataset.pickMove !== undefined) {
+  if (battleClick(t) !== false) {
+    // handled by the battle page
+  } else if (t.dataset.pickMove !== undefined) {
     const i = Number(t.dataset.pickMove);
     if (state.picker === i) closePicker();
     else {

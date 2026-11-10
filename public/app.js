@@ -99,7 +99,7 @@ const state = {
   oppQuery: '',
   oppIndex: 0,
   oppBrowse: false,
-  oppType: '',
+  oppTypes: [],
   weather: 'auto',
   quiz: { pool: 60, mode: 'choice', current: null, options: [], answer: null, recent: [], right: 0, total: 0, streak: 0 },
 };
@@ -473,7 +473,12 @@ function oppInfo(name) {
       .filter((mv, i) => mv.cat !== 'Status' && (i < 4 || mv.pct >= (stab.has(mv.type) ? 10 : 20)))
       .map((mv) => ({ name: mv.name, pct: mv.pct, cls: mv.cat.toLowerCase(), type: ate && mv.type === 'Normal' ? ate : mv.type }))
       .filter((a, i, all) => all.findIndex((b) => moveKey(b) === moveKey(a)) === i);
-    const setter = WEATHER_ABILITIES[mega?.ability] ?? WEATHER_ABILITIES[ability] ?? null;
+    const megaSetter = m.megas.find((x) => x.pct >= 30 && WEATHER_ABILITIES[x.ability]);
+    const moveSetter = m.moves.find((mv) => WEATHER_MOVES[mv.name] && mv.pct >= 20);
+    const setter = megaSetter ? { kind: WEATHER_ABILITIES[megaSetter.ability], by: `Mega's ${megaSetter.ability}`, pct: megaSetter.pct, sure: true }
+      : WEATHER_ABILITIES[ability] ? { kind: WEATHER_ABILITIES[ability], by: ability, pct: m.abilities[0].pct, sure: true }
+      : moveSetter ? { kind: WEATHER_MOVES[moveSetter.name], by: moveSetter.name, pct: moveSetter.pct, sure: false }
+      : null;
     return {
       name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability, setter,
       defTypes: mega?.types ?? m.types, defAbility: mega?.ability ?? ability, attacks,
@@ -497,12 +502,18 @@ const WEATHER = {
   sand: { label: 'Sand', icon: '🏜️', ball: 'Rock', boost: {}, guard: { type: 'Rock', cls: 'special' } },
   snow: { label: 'Snow', icon: '❄️', ball: 'Ice', boost: {}, guard: { type: 'Ice', cls: 'physical' } },
 };
+const WEATHER_MOVES = { 'Sunny Day': 'sun', 'Rain Dance': 'rain', Sandstorm: 'sand', Snowscape: 'snow', 'Chilly Reception': 'snow' };
 const moveKey = (a) => (a.name === 'Weather Ball' ? a.name : a.type);
 
+// Their weather comes from abilities first (always on), then weather moves; ours from lineup abilities.
 function autoWeather(lineup, opps) {
-  const theirs = opps.find((o) => o.setter)?.setter;
-  const ours = lineup.map((p) => WEATHER_ABILITIES[activeAbility(p)]).find(Boolean);
-  return { theirs, ours, kind: theirs ?? ours ?? null };
+  const best = opps.filter((o) => o.setter?.sure).sort((a, b) => b.setter.pct - a.setter.pct)[0];
+  const maybe = opps.filter((o) => o.setter && !o.setter.sure).sort((a, b) => b.setter.pct - a.setter.pct)[0] ?? null;
+  const theirs = best?.setter.kind;
+  const ourMon = lineup.find((p) => WEATHER_ABILITIES[activeAbility(p)]);
+  const ours = ourMon ? WEATHER_ABILITIES[activeAbility(ourMon)] : undefined;
+  const source = best ? `${best.name}'s ${best.setter.by}` : ourMon ? `your ${ourMon.species}'s ${activeAbility(ourMon)}` : '';
+  return { theirs, ours, maybe, kind: theirs ?? ours ?? null, source };
 }
 
 function weatherFor(lineup, opps) {
@@ -1123,17 +1134,19 @@ const monImg = (s, cls = '') => `<img class="${cls}" src="${sdSprite(s.sprite)}"
 function browsePicker() {
   const taken = new Set(state.data.opponent.map((n) => toId(metaFor(n)?.name ?? n)));
   const all = state.meta.species.filter((s) => !taken.has(toId(s.name)));
-  const list = state.oppType ? all.filter((s) => s.types.includes(state.oppType)) : all.slice(0, 48);
+  const types = state.oppTypes;
+  const list = types.length ? all.filter((s) => types.every((t) => s.types.includes(t))) : all.slice(0, 48);
+  const label = types.join(' + ');
   return `
     <div class="browse">
       <div class="browse-types">
-        <button class="${state.oppType ? '' : 'on'}" data-opp-type="">Top 48</button>
-        ${TYPES.map((t) => `<button class="${state.oppType === t ? 'on' : ''}" data-opp-type="${t}" title="${t}">${typeIcon(t)}</button>`).join('')}
+        <button class="${types.length ? '' : 'on'}" data-opp-type="">Top 48</button>
+        ${TYPES.map((t) => `<button class="${types.includes(t) ? 'on' : ''}" data-opp-type="${t}" title="${t}">${typeIcon(t)}</button>`).join('')}
       </div>
       <div class="browse-grid">
         ${list.map((s) => `<button class="bmon" data-opp-add="${esc(s.name)}" title="${esc(s.name)} · ${s.types.join('/')} · on ${s.usage}% of teams">${monImg(s)}<span>${esc(s.name)}</span></button>`).join('')}
       </div>
-      <p class="hint">${state.oppType ? `${list.length} ${state.oppType} Pokémon, most used first.` : 'The 48 most used. Pick a type to see every Pokémon of that type.'} Click one to add it.</p>
+      <p class="hint">${types.length ? `${list.length} ${label} Pokémon, most used first.${types.length === 1 ? ' Pick a second type to narrow it down.' : ''}` : 'The 48 most used. Pick one or two types to see every Pokémon with them.'} Click one to add it.</p>
     </div>`;
 }
 
@@ -1156,7 +1169,7 @@ function oppChip(o, i) {
       <img src="${o.sprite}" alt="" onerror="this.onerror=null;this.src='${m ? `https://play.pokemonshowdown.com/sprites/gen5/${m.sprite}.png` : ''}'">
       <span class="opp-name">${esc(o.name)}</span>
       <span class="opp-types">${o.types.map((t) => typeIcon(t)).join('')}</span>
-      ${o.setter ? `<div class="opp-weather">${WEATHER[o.setter].icon} Sets ${WEATHER[o.setter].label.toLowerCase()}</div>` : ''}
+      ${o.setter ? `<div class="opp-weather" title="${esc(o.setter.by)}, ${Math.round(o.setter.pct)}% of players">${WEATHER[o.setter.kind].icon} ${o.setter.sure ? 'Sets' : 'May set'} ${WEATHER[o.setter.kind].label.toLowerCase()}${o.setter.sure ? '' : ` (${esc(o.setter.by)} ${Math.round(o.setter.pct)}%)`}</div>` : ''}
       ${megaLine}
       ${m ? `
         <ul class="opp-moves">${top4.map(metaMoveRow).join('')}</ul>
@@ -1225,20 +1238,26 @@ function matchupCard() {
         </td>`;
       }).join('')}
     </tr>`).join('');
-  const choice = (val, label) => `<button class="${state.weather === val ? 'on' : ''}" data-weather="${val}">${label}</button>`;
-  const autoLabel = auto.kind ? `${WEATHER[auto.kind].icon} ${WEATHER[auto.kind].label}` : 'none';
-  const clash = auto.theirs && auto.ours && auto.theirs !== auto.ours
-    ? `<p class="hint mu-clash">They set ${WEATHER[auto.theirs].label.toLowerCase()} and your lineup sets ${WEATHER[auto.ours].label.toLowerCase()}. Only one weather is up at a time: when both setters lead, the slower one's goes up last and stays; later, whoever switches in last wins. Pick the weather you expect.</p>` : '';
+  const wLabel = (k) => (k ? `${WEATHER[k].icon} ${WEATHER[k].label}` : 'No weather');
+  const option = (val, label) => `<option value="${val}" ${state.weather === val ? 'selected' : ''}>${label}</option>`;
+  const clash = state.weather === 'auto' && auto.theirs && auto.ours && auto.theirs !== auto.ours
+    ? `<p class="hint mu-clash">Your lineup sets ${WEATHER[auto.ours].label.toLowerCase()} too. Only one weather is up at a time: when both setters lead, the slower one's goes up last and stays; later, whoever switches in last wins. Switch the weather above to see the grid under ${WEATHER[auto.ours].label.toLowerCase()}.</p>` : '';
+  const maybe = auto.maybe && auto.maybe.setter.kind !== kind
+    ? `<p class="hint mu-clash">${esc(auto.maybe.name)} may set ${WEATHER[auto.maybe.setter.kind].label.toLowerCase()} with ${esc(auto.maybe.setter.by)} (${Math.round(auto.maybe.setter.pct)}% run it). Pick ${wLabel(auto.maybe.setter.kind)} above to see that case.</p>` : '';
   return `
     <section class="card mu-card">
       <div class="mu-head">
         <h3>${esc(plan.title || 'Lineup')} vs their team</h3>
-        <div class="seg weather-seg">
-          ${choice('auto', `Auto (${autoLabel})`)}${choice('none', 'No weather')}
-          ${Object.entries(WEATHER).map(([k, v]) => choice(k, `${v.icon} ${v.label}`)).join('')}
+        <div class="weather-pick">
+          <span>${wLabel(kind)}</span>
+          <small class="muted">${state.weather === 'auto' ? (auto.source ? `from ${esc(auto.source)}` : 'nobody sets weather') : 'set by you'}</small>
+          <select data-key="weather" title="Weather used for this grid">
+            ${option('auto', `Auto (${wLabel(auto.kind)})`)}${option('none', 'No weather')}
+            ${Object.keys(WEATHER).map((k) => option(k, wLabel(k))).join('')}
+          </select>
         </div>
       </div>
-      ${clash}
+      ${clash}${maybe}
       <div class="table-scroll">
         <table class="mu">
           <thead><tr><th></th>${lineup.map((p) => `<th><img src="${sprite(formFor(p).spriteId)}" alt="" title="${esc(p.species)}"><span>${esc(p.nickname || p.species)}</span></th>`).join('')}</tr></thead>
@@ -1756,6 +1775,10 @@ document.addEventListener('input', (e) => {
     state.pickerFilter = el.value;
     return requestRender();
   }
+  if (el.dataset.key === 'weather') {
+    state.weather = el.value;
+    return requestRender();
+  }
   if (el.dataset.key === 'quiz-input') {
     state.quiz.typed = el.value;
     return;
@@ -1785,7 +1808,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-weather], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -1828,10 +1851,10 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.action === 'clear-opponent') {
     state.data.opponent = [];
     markEdited();
-  } else if (t.dataset.weather) {
-    state.weather = t.dataset.weather;
   } else if (t.dataset.oppType !== undefined) {
-    state.oppType = t.dataset.oppType;
+    const type = t.dataset.oppType;
+    const types = state.oppTypes;
+    state.oppTypes = !type ? [] : types.includes(type) ? types.filter((x) => x !== type) : [...types, type].slice(-2);
   } else if (t.dataset.action === 'toggle-browse') {
     state.oppBrowse = !state.oppBrowse;
   } else if (t.dataset.quizPool !== undefined) {

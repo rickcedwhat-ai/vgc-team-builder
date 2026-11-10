@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T19:43:23.780Z",
-  "updatedBy": "agent",
+  "updatedAt": "2026-11-10T19:54:22.261Z",
+  "updatedBy": "ui",
   "settings": {
     "vp": 16050,
     "costs": {
@@ -106,7 +106,7 @@
           "tyranitar",
           "whimsicott"
         ],
-        "turn1": "Gliscor High Horsepower on Torkoal: super-effective, and Gliscor outspeeds it and is immune to its Earth Power. Hyper Cutter also blocks Intimidate and Parting Shot’s Attack drop. Arcanine resists Fire; Flare Blitz Tinkaton or Protect if Fake Out is coming. Switch Tyranitar in mid-battle to replace sun with sand. Bring Whimsicott in after their Fake Outs are spent (Fake Out only works on a Pokémon’s first turn out)."
+        "turn1": "Gliscor Protect: it’s their likely Fake Out target, and Protect also blocks Eruption. Fake Out on Arcanine costs little, since its Intimidate already went off when it came in. Next turn Fake Out no longer works, so Gliscor High Horsepower on Torkoal (super-effective; Gliscor is faster and immune to its Earth Power). Skip Tailwind against slow sun teams. Switch Tyranitar in mid-battle to replace sun with sand; bring Whimsicott in once their Fake Outs are spent."
       }
     ],
     "activePlan": 4
@@ -638,8 +638,6 @@
     }
   ],
   "opponent": [
-    "Incineroar",
-    "Torkoal",
-    "Tinkaton"
+    "Absol"
   ]
 }

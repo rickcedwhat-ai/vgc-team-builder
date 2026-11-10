@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:24:10.518Z",
+  "updatedAt": "2026-11-10T03:25:00.673Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 20000,
@@ -623,6 +623,37 @@
       ],
       "mega": null,
       "current": {
+        "ability": "Hyper Cutter",
+        "item": "",
+        "nature": "Hardy",
+        "moves": [
+          "",
+          "",
+          "",
+          ""
+        ],
+        "statPoints": {
+          "hp": 0,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": {
         "ability": "Poison Heal",
         "item": "",
         "nature": "Jolly",
@@ -639,22 +670,11 @@
           "spa": 0,
           "spd": 0,
           "spe": 32
-        }
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
       },
-      "confirmed": {
-        "ability": false,
-        "item": false,
-        "nature": false,
-        "moves": [
-          false,
-          false,
-          false,
-          false
-        ],
-        "statPoints": false
-      },
-      "target": null,
-      "notes": "Candidate from Roster Ranch lineup (2026-11-09). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. High Horsepower is single-target so it never hits the partner (Earthquake would). Backup Tailwind. Poison Heal wants a Toxic Orb; check the shop. Weak to Ice (4x) and Water. Build below is my proposal, not what it comes with."
+      "notes": "Candidate from Roster Ranch lineup (2026-11-09). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. High Horsepower is single-target so it never hits the partner (Earthquake would). Backup Tailwind. Poison Heal wants a Toxic Orb; check the shop. Weak to Ice (4x) and Water. In-game build is a blank placeholder for the user to fill in from the summary screen; Planned changes holds the proposed build."
     }
   ]
 }

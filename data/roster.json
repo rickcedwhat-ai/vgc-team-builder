@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T05:03:40.377Z",
-  "updatedBy": "ui",
+  "updatedAt": "2026-11-10T19:43:23.780Z",
+  "updatedBy": "agent",
   "settings": {
     "vp": 16050,
     "costs": {
@@ -51,7 +51,7 @@
       "gliscor",
       "aggron"
     ],
-    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.\n\nBattle log:\n- Nov 9, Win (opponent timed out): vs Steelix + Charizard lead. Used the Steel/Electric/Fire plan. Steelix KO’d early, only Arcanine fainted. Tyranitar Rock Slide was the finisher on Charizard.\n- Nov 9, Win (barely, Tyranitar at 5 HP): two Water types led. Used the Water/Ice plan. Palafin (switches out and returns in Hero form) swept most of the team.\n- Nov 9, Win (dominant, Arcanine survived): Raichu + Scizor led. Used the Fighting/Ground plan, switched Sylveon to Arcanine on turn 1 (Intimidate on Scizor, then Flare Blitz).\n- Nov 9, Win (Sylveon + Arcanine left): Froslass + Corviknight led, then Garchomp and Arcanine. Default plan. Corviknight Body Press KO’d Tyranitar (4× Fighting); Arcanine Flare Blitz handled Corviknight. Fire resists Fairy, so Extreme Speed / Shadow Ball vs opposing Arcanine.",
+    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor. Decoy for team preview: Aggron (Quick Claw). Benched: Drampa. Scovillain trial ends Nov 15.\n\nOpen: 6th member (2 Teammate Tickets; Scizor in current lineup, Gyarados worth hunting). Mega Tyranitar (2,000 VP) after that.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon and Arcanine. Held items are hidden at ranked team preview.\n\nBattle log:\n- Nov 9, Win (opponent timed out): vs Steelix + Charizard lead. Used the Steel/Electric/Fire plan. Steelix KO’d early, only Arcanine fainted. Tyranitar Rock Slide was the finisher on Charizard.\n- Nov 9, Win (barely, Tyranitar at 5 HP): two Water types led. Used the Water/Ice plan. Palafin (switches out and returns in Hero form) swept most of the team.\n- Nov 9, Win (dominant, Arcanine survived): Raichu + Scizor led. Used the Fighting/Ground plan, switched Sylveon to Arcanine on turn 1 (Intimidate on Scizor, then Flare Blitz).\n- Nov 9, Win (Sylveon + Arcanine left): Froslass + Corviknight led, then Garchomp and Arcanine. Default plan. Corviknight Body Press KO’d Tyranitar (4× Fighting); Arcanine Flare Blitz handled Corviknight. Fire resists Fairy, so Extreme Speed / Shadow Ball vs opposing Arcanine.\n- Nov 10, Win (they forfeited): Incineroar + Torkoal (sun) led, Tinkaton in back. Used the Steel/Electric/Fire plan. Turn 1 Fake Out + sun Eruption KO’d Whimsicott through Focus Sash; Parting Shot + Torkoal later KO’d Gliscor. Tyranitar coming in replaced sun with sand; Arcanine + Tyranitar finished. Rock Slide is resisted by Tinkaton (Steel): use Flare Blitz or High Horsepower on it.",
     "plans": [
       {
         "title": "Default",
@@ -96,9 +96,20 @@
           "arcanine"
         ],
         "turn1": "Whimsicott Tailwind (Grass resists Water). Sylveon Hyper Voice. Bring Tyranitar and Arcanine in once Tailwind is up."
+      },
+      {
+        "title": "Sun or Fake Out leads",
+        "when": "Torkoal, Incineroar, Tinkaton, Rillaboom: keep Whimsicott in back",
+        "slots": [
+          "gliscor",
+          "arcanine",
+          "tyranitar",
+          "whimsicott"
+        ],
+        "turn1": "Gliscor High Horsepower on Torkoal: super-effective, and Gliscor outspeeds it and is immune to its Earth Power. Hyper Cutter also blocks Intimidate and Parting Shot’s Attack drop. Arcanine resists Fire; Flare Blitz Tinkaton or Protect if Fake Out is coming. Switch Tyranitar in mid-battle to replace sun with sand. Bring Whimsicott in after their Fake Outs are spent (Fake Out only works on a Pokémon’s first turn out)."
       }
     ],
-    "activePlan": 0
+    "activePlan": 4
   },
   "pokemon": [
     {
@@ -627,11 +638,8 @@
     }
   ],
   "opponent": [
-    "Garchomp",
-    "Arcanine",
-    "Sylveon",
-    "Tyranitar",
-    "Pikachu",
-    "Sceptile"
+    "Incineroar",
+    "Torkoal",
+    "Tinkaton"
   ]
 }

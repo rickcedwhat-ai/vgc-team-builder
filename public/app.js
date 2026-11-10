@@ -91,6 +91,9 @@ const state = {
   lastError: null,
   pointerDown: false,
   pendingRender: false,
+  picker: null,
+  pickerFilter: '',
+  pickerSort: 'name',
 };
 
 const moveInfo = new Map();
@@ -283,10 +286,28 @@ function cacheSet(key, value) {
   } catch {}
 }
 
-async function fetchJson(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
-  return r.json();
+const FETCH_LIMIT = 8;
+let inFlight = 0;
+const fetchQueue = [];
+
+function fetchJson(url) {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      inFlight++;
+      fetch(url)
+        .then((r) => {
+          if (!r.ok) throw new Error(`${r.status} ${url}`);
+          return r.json();
+        })
+        .then(resolve, reject)
+        .finally(() => {
+          inFlight--;
+          fetchQueue.shift()?.();
+        });
+    };
+    if (inFlight < FETCH_LIMIT) run();
+    else fetchQueue.push(run);
+  });
 }
 
 function englishEffect(d) {
@@ -598,7 +619,6 @@ function detail() {
   const planMode = state.mode === 'target';
   const b = buildFor(p);
   const prefix = planMode ? 'target' : 'current';
-  const learnset = getLearnset(p);
 
   const tabs = `
     <div class="tabs">
@@ -628,9 +648,8 @@ function detail() {
         </section>
       </div>
       <section class="card">
-        <h3>Moves</h3>
+        <h3>Moves <span class="muted">click a move to see what else ${esc(p.species)} can learn</span></h3>
         <div class="moves">${b.moves.map((m, i) => moveField(p, m, i, prefix, planMode)).join('')}</div>
-        <datalist id="learnset">${learnset.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
       </section>
       ${planMode ? planCard(p) : ''}`;
   }
@@ -731,17 +750,79 @@ function moveField(p, m, i, prefix, planMode) {
         <span class="ms"><b>${info.pp ?? '—'}</b><small>PP</small></span>
       </div>`
     : '';
+  const open = state.picker === i;
   return `
-    <div class="move ${changed ? 'changed' : ''} ${type ? '' : 'untyped'}" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
-      <div class="move-icon">${type ? typeIcon(type, 'ticon-lg') : '<span class="q">?</span>'}</div>
-      <div class="move-main">
-        <input class="move-name" title="Click to change this move (type to search)" list="learnset" data-path="${prefix}.moves.${i}" value="${esc(m)}" placeholder="Move ${i + 1}">
-        <div class="move-effect" title="${esc(effect)}">${esc(effect)}</div>
+    <div class="move ${changed ? 'changed' : ''} ${type ? '' : 'untyped'} ${open ? 'open' : ''}" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
+      <div class="move-head" data-pick-move="${i}" role="button" tabindex="0" aria-expanded="${open}" title="${open ? 'Close the move list' : 'Show moves you can pick for this slot'}">
+        <div class="move-icon">${type ? typeIcon(type, 'ticon-lg') : '<span class="q">?</span>'}</div>
+        <div class="move-main">
+          <div class="move-name">${m ? esc(m) : `<span class="muted">Move ${i + 1} · empty</span>`}</div>
+          <div class="move-effect" title="${esc(effect)}">${esc(effect)}</div>
+        </div>
+        <div class="move-right">
+          ${stats}
+          <div class="move-tags">${moveTags(p, info, type, changed).join('')}${planMode ? '' : guessBadge(`moves.${i}`, p.confirmed.moves[i])}</div>
+        </div>
+        <span class="chev">${open ? '▴' : '▾'}</span>
       </div>
-      <div class="move-right">
-        ${stats}
-        <div class="move-tags">${moveTags(p, info, type, changed).join('')}${planMode ? '' : guessBadge(`moves.${i}`, p.confirmed.moves[i])}</div>
+      ${open ? movePicker(p, m, i, planMode) : ''}
+    </div>`;
+}
+
+function movePicker(p, current, slot, planMode) {
+  const build = buildFor(p);
+  const learnset = getLearnset(p);
+  const q = state.pickerFilter.trim().toLowerCase();
+  const rows = learnset.map((name) => {
+    const info = ready(lookup('move', name));
+    return { name, info, type: info ? effectiveMoveType(p, info) : null };
+  }).filter(({ name, info, type }) =>
+    !q || name.toLowerCase().includes(q) || type?.toLowerCase() === q || info?.cls === q);
+
+  const sorters = {
+    name: (a, b) => a.name.localeCompare(b.name),
+    type: (a, b) => (a.type ?? '~').localeCompare(b.type ?? '~') || a.name.localeCompare(b.name),
+    power: (a, b) => (b.info?.power ?? -1) - (a.info?.power ?? -1) || a.name.localeCompare(b.name),
+  };
+  rows.sort(sorters[state.pickerSort]);
+
+  const moveCost = Number(state.data.settings.costs.move) || 0;
+  const list = rows.map(({ name, info, type }) => {
+    const isCurrent = norm(name) === norm(current);
+    const elsewhere = !isCurrent && build.moves.some((x) => norm(x) === norm(name));
+    const isNew = planMode && !p.current.moves.some((x) => norm(x) === norm(name));
+    const tags = [];
+    if (info && info.cls !== 'status' && formFor(p).types.includes(type)) tags.push('<span class="mtag stab">STAB</span>');
+    if (info?.target === 'all-opponents') tags.push('<span class="mtag spread">Spread</span>');
+    if (info?.target === 'all-other-pokemon') tags.push('<span class="mtag ally">Hits ally</span>');
+    if (info?.priority) tags.push(`<span class="mtag prio">${info.priority > 0 ? '+' : ''}${info.priority}</span>`);
+    if (isCurrent) tags.push('<span class="mtag cur">This slot</span>');
+    else if (elsewhere) tags.push('<span class="mtag known">Known</span>');
+    else if (isNew && moveCost) tags.push(`<span class="mtag cost">${moveCost} VP</span>`);
+    return `
+      <button class="lm ${isCurrent ? 'cur' : ''}" ${isCurrent || elsewhere ? 'disabled' : ''} data-choose-move="${esc(name)}" title="${esc(info?.effect ?? '')}" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
+        <span class="lm-icon">${type ? typeIcon(type) : '<span class="q">…</span>'}</span>
+        <span class="lm-name">${esc(name)}</span>
+        <span class="lm-tags">${tags.join('')}</span>
+        <span class="lm-cat">${info ? categoryIcon(info.cls) : ''}</span>
+        <span class="lm-num">${info?.power ?? '—'}</span>
+        <span class="lm-num">${info?.accuracy ?? '—'}</span>
+      </button>`;
+  }).join('');
+
+  const sortBtn = (k, label) => `<button class="${state.pickerSort === k ? 'on' : ''}" data-picker-sort="${k}">${label}</button>`;
+  return `
+    <div class="picker">
+      <div class="picker-bar">
+        <input data-key="picker-filter" value="${esc(state.pickerFilter)}" placeholder="Filter: name, type, physical…" autocomplete="off">
+        <div class="seg">${sortBtn('name', 'A–Z')}${sortBtn('type', 'Type')}${sortBtn('power', 'Power')}</div>
+        ${current ? '<button data-choose-move="">Clear slot</button>' : ''}
       </div>
+      <div class="lm-head"><span></span><span>Move</span><span></span><span>Cat</span><span>Pow</span><span>Acc</span></div>
+      <div class="lm-list" data-scroll-key="picker">
+        ${list || `<div class="muted lm-empty">${learnset.length ? 'No moves match that filter.' : 'Loading learnable moves…'}</div>`}
+      </div>
+      <div class="picker-foot muted">${rows.length} of ${learnset.length} moves. The list comes from PokéAPI and covers every game, so a few may not be in Champions.</div>
     </div>`;
 }
 
@@ -993,6 +1074,7 @@ function render() {
   const addValue = document.querySelector('[data-key="add-species"]')?.value ?? '';
   const prevMain = document.querySelector('main');
   const scrollMain = prevMain?.classList.contains(`page-${state.page}`) ? prevMain.scrollTop : 0;
+  const innerScroll = [...document.querySelectorAll('[data-scroll-key]')].map((el) => [el.dataset.scrollKey, el.scrollTop]);
 
   syncHash();
   document.getElementById('app').innerHTML = `
@@ -1005,6 +1087,10 @@ function render() {
 
   document.querySelector('[data-key="add-species"]').value = addValue;
   document.querySelector('main').scrollTop = scrollMain;
+  for (const [k, top] of innerScroll) {
+    const el = document.querySelector(`[data-scroll-key="${k}"]`);
+    if (el) el.scrollTop = top;
+  }
   if (key) {
     const el = document.querySelector(key);
     if (el) {
@@ -1049,16 +1135,24 @@ function applyField(el) {
   } else if (path && p) {
     if (path === 'types.1' && !value) p.types = [p.types[0]];
     else setPath(p, path, value);
-    const ck = CONFIRM_KEY(path);
-    if (ck) {
-      if (ck.startsWith('moves.')) p.confirmed.moves[Number(ck.split('.')[1])] = true;
-      else p.confirmed[ck] = true;
-    }
+    confirmPath(p, path);
   } else {
     return false;
   }
   markEdited();
   return true;
+}
+
+function confirmPath(p, path) {
+  const ck = CONFIRM_KEY(path);
+  if (!ck) return;
+  if (ck.startsWith('moves.')) p.confirmed.moves[Number(ck.split('.')[1])] = true;
+  else p.confirmed[ck] = true;
+}
+
+function closePicker() {
+  state.picker = null;
+  state.pickerFilter = '';
 }
 
 document.addEventListener('pointerdown', () => (state.pointerDown = true), true);
@@ -1074,6 +1168,10 @@ document.addEventListener('pointerup', () => {
 
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.dataset.key === 'picker-filter') {
+    state.pickerFilter = el.value;
+    return requestRender();
+  }
   if (!applyField(el)) return;
   if (el.dataset.type === 'number' || el.type === 'checkbox' || el.tagName === 'SELECT') requestRender();
   else renderSync();
@@ -1094,11 +1192,27 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort]');
   if (!t) return;
   const p = selected();
+  if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
 
-  if (t.dataset.confirm) {
+  if (t.dataset.pickMove !== undefined) {
+    const i = Number(t.dataset.pickMove);
+    if (state.picker === i) closePicker();
+    else {
+      state.picker = i;
+      state.pickerFilter = '';
+    }
+  } else if (t.dataset.chooseMove !== undefined) {
+    const path = `${state.mode === 'target' ? 'target' : 'current'}.moves.${state.picker}`;
+    setPath(p, path, t.dataset.chooseMove);
+    confirmPath(p, path);
+    closePicker();
+    markEdited();
+  } else if (t.dataset.pickerSort) {
+    state.pickerSort = t.dataset.pickerSort;
+  } else if (t.dataset.confirm) {
     const k = t.dataset.confirm;
     if (k.startsWith('moves.')) {
       const i = Number(k.split('.')[1]);
@@ -1161,8 +1275,19 @@ window.addEventListener('focusout', () => setTimeout(() => {
   if (!document.activeElement?.matches?.('input, textarea, select')) poll();
 }, 50));
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.picker !== null) {
+    closePicker();
+    requestRender();
+  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.pickMove !== undefined) {
+    e.preventDefault();
+    e.target.click();
+  }
+});
+
 window.addEventListener('hashchange', () => {
   readHash();
+  closePicker();
   render();
 });
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T02:42:00.000Z",
-  "updatedBy": "agent",
+  "updatedAt": "2026-11-10T03:03:43.883Z",
+  "updatedBy": "ui",
   "settings": {
     "vp": 20000,
     "costs": {
@@ -15,14 +15,32 @@
     "costsSource": "Move 250 and stat point 5 confirmed in-game (2026-11-09), matching ChampDex, so its nature/ability/recruit/Mega Stone prices are likely right too. Shop items: berries 400, type-boost items 700, premium items 1,000."
   },
   "inventory": {
-    "items": ["Choice Scarf", "Leftovers", "Focus Sash", "Focus Band", "Quick Claw", "King's Rock", "Bright Powder", "White Herb", "Lum Berry", "Sitrus Berry"],
+    "items": [
+      "Choice Scarf",
+      "Leftovers",
+      "Focus Sash",
+      "Focus Band",
+      "Quick Claw",
+      "King's Rock",
+      "Bright Powder",
+      "White Herb",
+      "Lum Berry",
+      "Sitrus Berry"
+    ],
     "megaStones": [],
     "trainingTickets": 0,
     "teammateTickets": 0,
     "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones / tickets unknown. Mega Evolution tutorial (Train > Battle Tutorials > Mega Evolution) gives 8 free stones: Aggronite, Garchompite, Gyaradosite, Heracronite, Abomasite, Beedrillite, Manectite, Steelixite."
   },
   "team": {
-    "members": ["whimsicott", "tyranitar", "arcanine", "sylveon", "aggron", "drampa"],
+    "members": [
+      "whimsicott",
+      "tyranitar",
+      "arcanine",
+      "sylveon",
+      "aggron",
+      "drampa"
+    ],
     "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet; Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
   },
   "pokemon": [
@@ -32,36 +50,88 @@
       "dexId": 248,
       "nickname": "",
       "status": "owned",
-      "types": ["Rock", "Dark"],
-      "baseStats": { "hp": 100, "atk": 134, "def": 110, "spa": 95, "spd": 100, "spe": 61 },
-      "abilities": ["Sand Stream", "Unnerve"],
+      "types": [
+        "Rock",
+        "Dark"
+      ],
+      "baseStats": {
+        "hp": 100,
+        "atk": 134,
+        "def": 110,
+        "spa": 95,
+        "spd": 100,
+        "spe": 61
+      },
+      "abilities": [
+        "Sand Stream",
+        "Unnerve"
+      ],
       "mega": {
         "name": "Mega Tyranitar",
         "spriteId": 10049,
-        "types": ["Rock", "Dark"],
+        "types": [
+          "Rock",
+          "Dark"
+        ],
         "ability": "Sand Stream",
-        "baseStats": { "hp": 100, "atk": 164, "def": 150, "spa": 95, "spd": 120, "spe": 71 }
+        "baseStats": {
+          "hp": 100,
+          "atk": 164,
+          "def": 150,
+          "spa": 95,
+          "spd": 120,
+          "spe": 71
+        }
       },
       "current": {
         "ability": "Sand Stream",
         "item": "Lum Berry",
         "nature": "Jolly",
-        "moves": ["Stone Edge", "Knock Off", "Fire Punch", "Dragon Dance"],
-        "statPoints": { "hp": 2, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 32 }
+        "moves": [
+          "Stone Edge",
+          "Knock Off",
+          "Fire Punch",
+          "Dragon Dance"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": {
         "ability": "Sand Stream",
         "item": "Lum Berry",
         "nature": "Jolly",
-        "moves": ["Rock Slide", "Knock Off", "Protect", "Dragon Dance"],
-        "statPoints": { "hp": 2, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 32 },
+        "moves": [
+          "Rock Slide",
+          "Knock Off",
+          "Protect",
+          "Dragon Dance"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
         "buyMegaStone": false,
         "useTrainingTicket": false
       },
@@ -73,30 +143,73 @@
       "dexId": 547,
       "nickname": "",
       "status": "owned",
-      "types": ["Grass", "Fairy"],
-      "baseStats": { "hp": 60, "atk": 67, "def": 85, "spa": 77, "spd": 75, "spe": 116 },
-      "abilities": ["Prankster", "Infiltrator", "Chlorophyll"],
+      "types": [
+        "Grass",
+        "Fairy"
+      ],
+      "baseStats": {
+        "hp": 60,
+        "atk": 67,
+        "def": 85,
+        "spa": 77,
+        "spd": 75,
+        "spe": 116
+      },
+      "abilities": [
+        "Prankster",
+        "Infiltrator",
+        "Chlorophyll"
+      ],
       "mega": null,
       "current": {
         "ability": "Prankster",
         "item": "Leftovers",
         "nature": "Timid",
-        "moves": ["Moonblast", "Giga Drain", "Leech Seed", "Memento"],
-        "statPoints": { "hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32 }
+        "moves": [
+          "Moonblast",
+          "Giga Drain",
+          "Leech Seed",
+          "Memento"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 32
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": {
         "ability": "Prankster",
         "item": "Leftovers",
         "nature": "Timid",
-        "moves": ["Moonblast", "Tailwind", "Protect", "Encore"],
-        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 2, "spe": 32 },
+        "moves": [
+          "Moonblast",
+          "Tailwind",
+          "Protect",
+          "Encore"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 2,
+          "spe": 32
+        },
         "buyMegaStone": false,
         "useTrainingTicket": false
       },
@@ -108,22 +221,52 @@
       "dexId": 59,
       "nickname": "",
       "status": "owned",
-      "types": ["Fire"],
-      "baseStats": { "hp": 90, "atk": 110, "def": 80, "spa": 100, "spd": 80, "spe": 95 },
-      "abilities": ["Intimidate", "Flash Fire", "Justified"],
+      "types": [
+        "Fire"
+      ],
+      "baseStats": {
+        "hp": 90,
+        "atk": 110,
+        "def": 80,
+        "spa": 100,
+        "spd": 80,
+        "spe": 95
+      },
+      "abilities": [
+        "Intimidate",
+        "Flash Fire",
+        "Justified"
+      ],
       "mega": null,
       "current": {
         "ability": "Intimidate",
         "item": "Sitrus Berry",
         "nature": "Adamant",
-        "moves": ["Flare Blitz", "Play Rough", "Extreme Speed", "Bulldoze"],
-        "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
+        "moves": [
+          "Flare Blitz",
+          "Play Rough",
+          "Extreme Speed",
+          "Bulldoze"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": null,
@@ -135,22 +278,51 @@
       "dexId": 700,
       "nickname": "",
       "status": "owned",
-      "types": ["Fairy"],
-      "baseStats": { "hp": 95, "atk": 65, "def": 65, "spa": 110, "spd": 130, "spe": 60 },
-      "abilities": ["Cute Charm", "Pixilate"],
+      "types": [
+        "Fairy"
+      ],
+      "baseStats": {
+        "hp": 95,
+        "atk": 65,
+        "def": 65,
+        "spa": 110,
+        "spd": 130,
+        "spe": 60
+      },
+      "abilities": [
+        "Cute Charm",
+        "Pixilate"
+      ],
       "mega": null,
       "current": {
         "ability": "Pixilate",
         "item": "Quick Claw",
         "nature": "Modest",
-        "moves": ["Hyper Voice", "Shadow Ball", "Yawn", "Quick Attack"],
-        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
+        "moves": [
+          "Hyper Voice",
+          "Shadow Ball",
+          "Yawn",
+          "Quick Attack"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 2
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": null,
@@ -162,28 +334,68 @@
       "dexId": 306,
       "nickname": "",
       "status": "owned",
-      "types": ["Steel", "Rock"],
-      "baseStats": { "hp": 70, "atk": 110, "def": 180, "spa": 60, "spd": 60, "spe": 50 },
-      "abilities": ["Sturdy", "Rock Head", "Heavy Metal"],
+      "types": [
+        "Steel",
+        "Rock"
+      ],
+      "baseStats": {
+        "hp": 70,
+        "atk": 110,
+        "def": 180,
+        "spa": 60,
+        "spd": 60,
+        "spe": 50
+      },
+      "abilities": [
+        "Sturdy",
+        "Rock Head",
+        "Heavy Metal"
+      ],
       "mega": {
         "name": "Mega Aggron",
         "spriteId": 10053,
-        "types": ["Steel"],
+        "types": [
+          "Steel"
+        ],
         "ability": "Filter",
-        "baseStats": { "hp": 70, "atk": 140, "def": 230, "spa": 60, "spd": 80, "spe": 50 }
+        "baseStats": {
+          "hp": 70,
+          "atk": 140,
+          "def": 230,
+          "spa": 60,
+          "spd": 80,
+          "spe": 50
+        }
       },
       "current": {
         "ability": "Sturdy",
         "item": "Focus Sash",
         "nature": "Adamant",
-        "moves": ["Stone Edge", "Iron Head", "Metal Burst", "Stealth Rock"],
-        "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
+        "moves": [
+          "Stone Edge",
+          "Iron Head",
+          "Metal Burst",
+          "Stealth Rock"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": null,
@@ -195,28 +407,69 @@
       "dexId": 780,
       "nickname": "",
       "status": "owned",
-      "types": ["Normal", "Dragon"],
-      "baseStats": { "hp": 78, "atk": 60, "def": 85, "spa": 135, "spd": 91, "spe": 36 },
-      "abilities": ["Berserk", "Sap Sipper", "Cloud Nine"],
+      "types": [
+        "Normal",
+        "Dragon"
+      ],
+      "baseStats": {
+        "hp": 78,
+        "atk": 60,
+        "def": 85,
+        "spa": 135,
+        "spd": 91,
+        "spe": 36
+      },
+      "abilities": [
+        "Berserk",
+        "Sap Sipper",
+        "Cloud Nine"
+      ],
       "mega": {
         "name": "Mega Drampa",
         "spriteId": null,
-        "types": ["Normal", "Dragon"],
+        "types": [
+          "Normal",
+          "Dragon"
+        ],
         "ability": "Berserk",
-        "baseStats": { "hp": 78, "atk": 85, "def": 110, "spa": 160, "spd": 116, "spe": 36 }
+        "baseStats": {
+          "hp": 78,
+          "atk": 85,
+          "def": 110,
+          "spa": 160,
+          "spd": 116,
+          "spe": 36
+        }
       },
       "current": {
         "ability": "Berserk",
         "item": "White Herb",
         "nature": "Modest",
-        "moves": ["Draco Meteor", "Hyper Voice", "Flamethrower", "Thunderbolt"],
-        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
+        "moves": [
+          "Draco Meteor",
+          "Hyper Voice",
+          "Flamethrower",
+          "Thunderbolt"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 2
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": null,
@@ -228,29 +481,70 @@
       "dexId": 952,
       "nickname": "",
       "status": "trial",
-      "types": ["Grass", "Fire"],
-      "baseStats": { "hp": 65, "atk": 108, "def": 65, "spa": 108, "spd": 65, "spe": 75 },
-      "abilities": ["Chlorophyll", "Insomnia", "Moody"],
+      "types": [
+        "Grass",
+        "Fire"
+      ],
+      "baseStats": {
+        "hp": 65,
+        "atk": 108,
+        "def": 65,
+        "spa": 108,
+        "spd": 65,
+        "spe": 75
+      },
+      "abilities": [
+        "Chlorophyll",
+        "Insomnia",
+        "Moody"
+      ],
       "trialEndsOn": "2026-11-15",
       "mega": {
         "name": "Mega Scovillain",
         "spriteId": null,
-        "types": ["Grass", "Fire"],
+        "types": [
+          "Grass",
+          "Fire"
+        ],
         "ability": "Spicy Spray",
-        "baseStats": { "hp": 65, "atk": 138, "def": 85, "spa": 138, "spd": 85, "spe": 75 }
+        "baseStats": {
+          "hp": 65,
+          "atk": 138,
+          "def": 85,
+          "spa": 138,
+          "spd": 85,
+          "spe": 75
+        }
       },
       "current": {
         "ability": "Insomnia",
         "item": "",
         "nature": "Mild",
-        "moves": ["Flamethrower", "Giga Drain", "Spicy Extract", "Overheat"],
-        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
+        "moves": [
+          "Flamethrower",
+          "Giga Drain",
+          "Spicy Extract",
+          "Overheat"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 2
+        }
       },
       "confirmed": {
         "ability": true,
         "item": true,
         "nature": true,
-        "moves": [true, true, true, true],
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
         "statPoints": true
       },
       "target": null,

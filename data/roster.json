@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:11:50.272Z",
+  "updatedAt": "2026-11-10T03:16:41.268Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 20000,
@@ -46,11 +46,9 @@
       "whimsicott",
       "tyranitar",
       "arcanine",
-      "sylveon",
-      "aggron",
-      "drampa"
+      "sylveon"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet (planned for all six, 250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits."
   },
   "pokemon": [
     {
@@ -447,28 +445,8 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Sturdy",
-        "item": "Focus Sash",
-        "nature": "Adamant",
-        "moves": [
-          "Stone Edge",
-          "Iron Head",
-          "Metal Burst",
-          "Protect"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 32,
-          "def": 0,
-          "spa": 0,
-          "spd": 0,
-          "spe": 2
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
-      "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses."
+      "target": null,
+      "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses.\n\nBenched 2026-11-09: overlaps with Tyranitar (both Rock, slow, 4x weak to Fighting). User kept Tyranitar + Arcanine. Mega Aggron (Aggronite owned) remains a fallback."
     },
     {
       "id": "drampa",
@@ -541,28 +519,8 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Berserk",
-        "item": "White Herb",
-        "nature": "Modest",
-        "moves": [
-          "Draco Meteor",
-          "Hyper Voice",
-          "Flamethrower",
-          "Protect"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 0,
-          "def": 0,
-          "spa": 32,
-          "spd": 0,
-          "spe": 2
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
-      "notes": "Female. Slow, bulky special attacker. Good under Trick Room. No Protect."
+      "target": null,
+      "notes": "Female. Slow, bulky special attacker. Good under Trick Room. No Protect.\n\nBenched 2026-11-09: user is not focusing on Drampa for now."
     },
     {
       "id": "scovillain",

@@ -81,6 +81,7 @@ const state = {
   data: null,
   mtime: null,
   selectedId: null,
+  page: 'pokemon',
   mode: 'current',
   showMega: false,
   scope: 'team',
@@ -414,6 +415,7 @@ async function addPokemon(name, status) {
 
   state.data.pokemon.push(p);
   state.selectedId = p.id;
+  state.page = 'pokemon';
   state.mode = 'current';
   markEdited();
   render();
@@ -505,9 +507,8 @@ function categoryIcon(cls) {
 }
 
 function guessBadge(key, confirmed) {
-  return confirmed
-    ? `<button class="badge ok" data-confirm="${key}" title="Confirmed. Click to mark as a guess again.">✓</button>`
-    : `<button class="badge guess" data-confirm="${key}" title="Agent's guess. Click to confirm it's correct.">guess</button>`;
+  if (confirmed) return '';
+  return `<button class="badge guess" data-confirm="${key}" title="This is the agent's guess, not confirmed from your game. Click if it's correct (editing the field also confirms it).">guess · confirm?</button>`;
 }
 
 function syncText() {
@@ -533,8 +534,12 @@ function header() {
     <header class="topbar">
       <div class="brand">
         <h1>VGC Team Builder</h1>
-        <span class="muted">Pokémon Champions · Lv. 50 · 66 stat points</span>
+        <span class="muted">Pokémon Champions</span>
       </div>
+      <nav class="nav">
+        <button class="${state.page === 'pokemon' ? 'on' : ''}" data-page="pokemon">Pokémon</button>
+        <button class="${state.page === 'team' ? 'on' : ''}" data-page="team">Team overview</button>
+      </nav>
       <div class="vp">
         <label>VP <input type="number" min="0" step="50" data-root-path="settings.vp" data-type="number" value="${vp}"></label>
         <span>Planned <b>${total.toLocaleString()}</b></span>
@@ -551,17 +556,16 @@ function sidebar() {
     const g = guessCount(p);
     const cost = planCost(p).total;
     return `
-      <li class="mon-row ${p.id === state.selectedId ? 'active' : ''}" data-select="${p.id}">
+      <li class="mon-row ${state.page === 'pokemon' && p.id === state.selectedId ? 'active' : ''}" data-select="${p.id}">
         <button class="star ${inTeam(p) ? 'on' : ''}" data-team-toggle="${p.id}" title="${inTeam(p) ? 'Remove from team' : 'Add to team'}">★</button>
         ${p.dexId ? `<img src="${sprite(p.dexId)}" alt="" loading="lazy">` : '<span class="noimg">?</span>'}
         <div class="mon-row-main">
           <div class="mon-row-name">${esc(p.nickname || p.species)}</div>
-          <div class="mon-row-meta">${p.types.map((t) => typeChip(t)).join('')}</div>
-        </div>
-        <div class="mon-row-tags">
+          <div class="mon-row-meta">${p.types.map((t) => typeIcon(t)).join('')}
           ${p.status !== 'owned' ? `<span class="tag status-${p.status}">${STATUS_LABEL[p.status]}${p.status === 'trial' && p.trialEndsOn ? ` ${trialDaysLeft(p)}` : ''}</span>` : ''}
           ${g ? `<span class="tag guesses" title="${g} guessed field(s)">${g}?</span>` : ''}
-          ${cost ? `<span class="tag plan" title="Planned VP">${cost.toLocaleString()}</span>` : ''}
+          ${cost ? `<span class="tag plan" title="Planned VP">${cost.toLocaleString()} VP</span>` : ''}
+          </div>
         </div>
       </li>`;
   };
@@ -731,7 +735,7 @@ function moveField(p, m, i, prefix, planMode) {
     <div class="move ${changed ? 'changed' : ''} ${type ? '' : 'untyped'}" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
       <div class="move-icon">${type ? typeIcon(type, 'ticon-lg') : '<span class="q">?</span>'}</div>
       <div class="move-main">
-        <input class="move-name" list="learnset" data-path="${prefix}.moves.${i}" value="${esc(m)}" placeholder="Move ${i + 1}">
+        <input class="move-name" title="Click to change this move (type to search)" list="learnset" data-path="${prefix}.moves.${i}" value="${esc(m)}" placeholder="Move ${i + 1}">
         <div class="move-effect" title="${esc(effect)}">${esc(effect)}</div>
       </div>
       <div class="move-right">
@@ -812,7 +816,7 @@ function analysisMembers() {
   return state.scope === 'team' ? teamIds().map(byId) : allPokemon();
 }
 
-function analysis() {
+function teamPage() {
   const members = analysisMembers();
   const costs = state.data.settings.costs;
   const spendLines = allPokemon().map((p) => ({ p, c: planCost(p) })).filter((x) => x.c.total);
@@ -846,11 +850,46 @@ function analysis() {
   }).join('');
 
   return `
-    <div class="scope tabs small">
-      <button class="${state.scope === 'team' ? 'on' : ''}" data-scope="team">Team</button>
-      <button class="${state.scope === 'all' ? 'on' : ''}" data-scope="all">Whole roster</button>
-      <span class="muted">${state.mode === 'target' ? 'using planned builds where they exist' : 'using in-game builds'}</span>
+    <div class="page-head">
+      <div>
+        <h2>Team overview</h2>
+        <p class="muted">${state.mode === 'target' ? 'Showing planned builds where they exist' : 'Showing in-game builds'} · <a data-action="toggle-mode">${state.mode === 'target' ? 'show in-game builds' : 'show planned builds'}</a></p>
+      </div>
     </div>
+    ${teamSheet()}
+    <div class="page-head sub">
+      <h3>Analysis</h3>
+      <div class="tabs small">
+        <button class="${state.scope === 'team' ? 'on' : ''}" data-scope="team">Team</button>
+        <button class="${state.scope === 'all' ? 'on' : ''}" data-scope="all">Whole roster</button>
+      </div>
+    </div>
+    <div class="team-grid">
+    <section class="card">
+      <h3>Defensive matchups</h3>
+      <div class="table-scroll">
+        <table class="matchups">
+          <thead><tr><th></th>${members.map((p) => `<th title="${esc(p.species)}">${p.dexId ? `<img src="${sprite(formFor(p).spriteId)}" alt="${esc(p.species)}">` : esc(p.species.slice(0, 3))}</th>`).join('')}<th title="Weak">W</th><th title="Resist / immune">R</th></tr></thead>
+          <tbody>${defRows}</tbody>
+        </table>
+      </div>
+      <p class="hint">Red outline: 3+ members weak. Includes abilities like Flash Fire / Sap Sipper.</p>
+    </section>
+
+    <section class="card">
+      <h3>Speed tiers</h3>
+      <table class="speed">
+        <thead><tr><th></th><th>Spe</th><th>+1</th><th>Tailwind</th></tr></thead>
+        <tbody>${speed.map(({ p, spe }) => `<tr><th><a data-select="${p.id}">${esc(p.nickname || p.species)}</a></th><td>${spe}</td><td>${Math.floor(spe * 1.5)}</td><td>${spe * 2}</td></tr>`).join('')}</tbody>
+      </table>
+      <p class="hint">Under Trick Room, the bottom of this list moves first.</p>
+    </section>
+
+    <section class="card">
+      <h3>Offensive coverage ${pendingMoves ? '<span class="muted">(loading move data…)</span>' : ''}</h3>
+      <div class="coverage">${coverage}</div>
+      <p class="hint">Colored = at least one damaging move hits that type super-effectively.</p>
+    </section>
 
     <section class="card">
       <h3>VP plan</h3>
@@ -868,36 +907,41 @@ function analysis() {
 
     ${inventoryCard()}
 
-    <section class="card">
-      <h3>Speed tiers</h3>
-      <table class="speed">
-        <thead><tr><th></th><th>Spe</th><th>+1</th><th>Tailwind</th></tr></thead>
-        <tbody>${speed.map(({ p, spe }) => `<tr><th><a data-select="${p.id}">${esc(p.nickname || p.species)}</a></th><td>${spe}</td><td>${Math.floor(spe * 1.5)}</td><td>${spe * 2}</td></tr>`).join('')}</tbody>
-      </table>
-      <p class="hint">Under Trick Room, the bottom of this list moves first.</p>
-    </section>
-
-    <section class="card">
-      <h3>Defensive matchups</h3>
-      <div class="table-scroll">
-        <table class="matchups">
-          <thead><tr><th></th>${members.map((p) => `<th title="${esc(p.species)}">${p.dexId ? `<img src="${sprite(formFor(p).spriteId)}" alt="${esc(p.species)}">` : esc(p.species.slice(0, 3))}</th>`).join('')}<th title="Weak">W</th><th title="Resist / immune">R</th></tr></thead>
-          <tbody>${defRows}</tbody>
-        </table>
-      </div>
-      <p class="hint">Red rows: 3+ members weak. Includes abilities like Flash Fire / Sap Sipper.</p>
-    </section>
-
-    <section class="card">
-      <h3>Offensive coverage ${pendingMoves ? '<span class="muted">(loading move data…)</span>' : ''}</h3>
-      <div class="coverage">${coverage}</div>
-      <p class="hint">Green = at least one damaging move hits that type super-effectively.</p>
-    </section>
-
-    <section class="card">
+    <section class="card span-2">
       <h3>Team notes</h3>
-      <textarea rows="5" data-root-path="team.notes" placeholder="Game plan, leads, threats…">${esc(state.data.team.notes)}</textarea>
-    </section>`;
+      <textarea rows="6" data-root-path="team.notes" placeholder="Game plan, leads, threats…">${esc(state.data.team.notes)}</textarea>
+    </section>
+    </div>`;
+}
+
+function teamSheet() {
+  const members = teamIds().map(byId);
+  if (!members.length) return '<div class="card muted">Star Pokémon in the sidebar to build a team.</div>';
+  return `<div class="sheet">${members.map((p) => {
+    const b = buildFor(p);
+    const form = formFor(p);
+    const st = statsFor(p);
+    const itemInfo = b.item ? ready(lookup('item', b.item)) : null;
+    const moves = b.moves.map((m) => {
+      const info = m ? ready(lookup('move', m)) : null;
+      const t = info ? effectiveMoveType(p, info) : null;
+      return `<li style="--c:${t ? TYPE_COLORS[t] : '#4a5263'}">${t ? typeIcon(t) : '<span class="ticon"></span>'}<span>${esc(m || '—')}</span></li>`;
+    }).join('');
+    return `
+      <article class="sheet-card" data-select="${p.id}" title="Open ${esc(p.species)}" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
+        <div class="sheet-top">
+          ${form.spriteId ? `<img class="sheet-sprite" src="${sprite(form.spriteId)}" alt="">` : '<div class="sheet-sprite noimg">?</div>'}
+          <div class="sheet-id">
+            <div class="sheet-name">${esc(p.nickname || p.species)}</div>
+            <div class="sheet-types">${form.types.map((t) => typeChip(t)).join('')}</div>
+            <div class="sheet-meta">${esc(form.abilityOverride ?? b.ability)}</div>
+            <div class="sheet-meta">${itemInfo?.sprite ? `<img src="${esc(itemInfo.sprite)}" alt="">` : ''}${esc(b.item || 'No item')}</div>
+          </div>
+        </div>
+        <ul class="sheet-moves">${moves}</ul>
+        <div class="sheet-stats">${STATS.map((s) => `<span><small>${STAT_LABEL[s]}</small><b>${st[s]}</b></span>`).join('')}</div>
+      </article>`;
+  }).join('')}</div>`;
 }
 
 function inventoryCard() {
@@ -922,6 +966,17 @@ function inventoryCard() {
     </section>`;
 }
 
+function readHash() {
+  const [page, id] = location.hash.replace(/^#\/?/, '').split('/');
+  state.page = page === 'team' ? 'team' : 'pokemon';
+  if (page === 'pokemon' && id && byId(id)) state.selectedId = id;
+}
+
+function syncHash() {
+  const hash = state.page === 'team' ? '#team' : `#pokemon/${state.selectedId ?? ''}`;
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+}
+
 function focusKey(el) {
   if (!el?.dataset) return null;
   if (el.dataset.path) return `[data-path="${el.dataset.path}"]`;
@@ -936,21 +991,20 @@ function render() {
   const key = focusKey(active);
   const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
   const addValue = document.querySelector('[data-key="add-species"]')?.value ?? '';
-  const scrollMain = document.querySelector('main')?.scrollTop ?? 0;
-  const scrollAnalysis = document.querySelector('.analysis')?.scrollTop ?? 0;
+  const prevMain = document.querySelector('main');
+  const scrollMain = prevMain?.classList.contains(`page-${state.page}`) ? prevMain.scrollTop : 0;
 
+  syncHash();
   document.getElementById('app').innerHTML = `
     ${header()}
     <div class="layout">
       <aside class="sidebar">${sidebar()}</aside>
-      <main>${detail()}</main>
-      <section class="analysis">${analysis()}</section>
+      <main class="page-${state.page}">${state.page === 'team' ? teamPage() : detail()}</main>
     </div>
     <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
   document.querySelector('[data-key="add-species"]').value = addValue;
   document.querySelector('main').scrollTop = scrollMain;
-  document.querySelector('.analysis').scrollTop = scrollAnalysis;
   if (key) {
     const el = document.querySelector(key);
     if (el) {
@@ -1040,7 +1094,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-mode], [data-scope], [data-action]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action]');
   if (!t) return;
   const p = selected();
 
@@ -1063,6 +1117,11 @@ document.addEventListener('click', (e) => {
     markEdited();
   } else if (t.dataset.select) {
     state.selectedId = t.dataset.select;
+    state.page = 'pokemon';
+  } else if (t.dataset.page) {
+    state.page = t.dataset.page;
+  } else if (t.dataset.action === 'toggle-mode') {
+    state.mode = state.mode === 'target' ? 'current' : 'target';
   } else if (t.dataset.mode) {
     state.mode = t.dataset.mode;
   } else if (t.dataset.scope) {
@@ -1102,7 +1161,13 @@ window.addEventListener('focusout', () => setTimeout(() => {
   if (!document.activeElement?.matches?.('input, textarea, select')) poll();
 }, 50));
 
+window.addEventListener('hashchange', () => {
+  readHash();
+  render();
+});
+
 await load();
+readHash();
 render();
 setInterval(poll, 1500);
 setInterval(renderSync, 15000);

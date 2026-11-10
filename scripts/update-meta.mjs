@@ -35,8 +35,9 @@ async function latest() {
 const { month, format } = args.month ? { month: args.month, format: args.format ?? 'gen9championsvgc2026regmc' } : await latest();
 console.log(`Fetching ${month} ${format} (${cutoff}+)…`);
 
-const [chaos, moves, dex, items, abilities] = await Promise.all([
+const [chaos, leadsText, moves, dex, items, abilities] = await Promise.all([
   getJson(`${STATS}/${month}/chaos/${format}-${cutoff}.json`),
+  getText(`${STATS}/${month}/leads/${format}-${cutoff}.txt`),
   getJson(`${SD}/moves.json`),
   getJson(`${SD}/pokedex.json`),
   getExports(`${SD}/items.js`),
@@ -53,6 +54,29 @@ const top = (counts, total, n, name) => Object.entries(counts)
   .sort((a, b) => b[1] - a[1])
   .slice(0, n)
   .map(([k, v]) => ({ name: name(k), pct: pct(v, total) }));
+
+// Smogon logs one lead per team per game, so twice the ratio is the chance of leading (avg ≈ 2 of 6).
+const leads = {};
+for (const m of leadsText.matchAll(/^\|\s*\d+\s*\|\s*(.+?)\s*\|\s*[\d.]+%\s*\|\s*(\d+)/gm)) leads[m[1]] = Number(m[2]);
+
+const NATURE_SPE = { Timid: 1.1, Jolly: 1.1, Hasty: 1.1, Naive: 1.1, Brave: 0.9, Relaxed: 0.9, Quiet: 0.9, Sassy: 0.9 };
+const speedOf = (d, spread) => {
+  const [nature, sp] = spread.split(':');
+  return Math.floor((d.baseStats.spe + Number(sp.split('/')[5]) + 20) * (NATURE_SPE[nature] ?? 1));
+};
+// Weighted 10th / 50th / 90th percentile Speed at level 50 across every spread players run.
+function speedRange(list) {
+  const pts = [];
+  for (const { d, entry } of list) for (const [s, w] of Object.entries(entry.Spreads)) pts.push([speedOf(d, s), w]);
+  pts.sort((a, b) => a[0] - b[0]);
+  const total = pts.reduce((s, p) => s + p[1], 0);
+  const at = (q) => {
+    let acc = 0;
+    for (const [v, w] of pts) if ((acc += w) >= q * total) return v;
+    return pts.at(-1)?.[0] ?? null;
+  };
+  return total ? { slow: at(0.1), typical: at(0.5), fast: at(0.9) } : null;
+}
 
 const groups = new Map();
 for (const [name, entry] of Object.entries(chaos.data)) {
@@ -81,12 +105,16 @@ for (const { base, entries } of groups.values()) {
     if (!e.isMega) add(abilityCounts, e.entry.Abilities);
   }
   const baseWeight = entries.filter((e) => !e.isMega).reduce((s, e) => s + weight(e), 0);
+  const raw = entries.reduce((s, e) => s + e.entry['Raw count'], 0);
+  const led = entries.reduce((s, e) => s + (leads[e.name] ?? 0), 0);
   species.push({
     name: base,
     types: d.types,
     num: d.num,
     sprite: spriteId(d),
     usage: Math.round(entries.reduce((s, e) => s + e.entry.usage, 0) * 1000) / 10,
+    lead: raw ? Math.min(100, Math.round((200 * led) / raw)) : null,
+    speed: speedRange(entries.filter((e) => !e.isMega)),
     moves: top(moveCounts, total, 8, (k) => moves[k]?.name).map((m) => {
       const mv = moves[toId(m.name)];
       return { ...m, type: mv.type, cat: mv.category, power: mv.basePower || null };
@@ -98,6 +126,7 @@ for (const { base, entries } of groups.values()) {
       types: e.d.types,
       ability: Object.values(e.d.abilities)[0],
       pct: pct(weight(e), total),
+      speed: speedRange([e]),
     })).sort((a, b) => b.pct - a.pct),
   });
 }

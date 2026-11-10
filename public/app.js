@@ -479,9 +479,11 @@ function oppInfo(name) {
       : WEATHER_ABILITIES[ability] ? { kind: WEATHER_ABILITIES[ability], by: ability, pct: m.abilities[0].pct, sure: true }
       : moveSetter ? { kind: WEATHER_MOVES[moveSetter.name], by: moveSetter.name, pct: moveSetter.pct, sure: false }
       : null;
+    const support = SPEED_MOVES.map((name) => m.moves.find((mv) => mv.name === name && mv.pct >= 20)).filter(Boolean);
     return {
       name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability, setter,
       defTypes: mega?.types ?? m.types, defAbility: mega?.ability ?? ability, attacks,
+      lead: m.lead ?? null, speed: mega?.speed ?? m.speed ?? null, support,
     };
   }
   const raw = lookupMon(name);
@@ -494,6 +496,8 @@ function oppInfo(name) {
 }
 
 const opponents = () => state.data.opponent.map(oppInfo);
+
+const SPEED_MOVES = ['Fake Out', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb'];
 
 const WEATHER_ABILITIES = { Drought: 'sun', Drizzle: 'rain', 'Sand Stream': 'sand', 'Snow Warning': 'snow', 'Orichalcum Pulse': 'sun' };
 const WEATHER = {
@@ -1171,6 +1175,7 @@ function oppChip(o, i) {
       <span class="opp-types">${o.types.map((t) => typeIcon(t)).join('')}</span>
       ${o.setter ? `<div class="opp-weather" title="${esc(o.setter.by)}, ${Math.round(o.setter.pct)}% of players">${WEATHER[o.setter.kind].icon} ${o.setter.sure ? 'Sets' : 'May set'} ${WEATHER[o.setter.kind].label.toLowerCase()}${o.setter.sure ? '' : ` (${esc(o.setter.by)} ${Math.round(o.setter.pct)}%)`}</div>` : ''}
       ${megaLine}
+      ${o.speed || o.lead != null ? `<div class="opp-pace">${o.lead != null ? `<span title="How often it's one of the two leads when on a team (average is about 33%)">Leads ${o.lead}%</span>` : ''}${o.speed ? `<span title="Speed at level 50: half of players are at or above ${o.speed.typical}; range ${o.speed.slow}–${o.speed.fast}${o.mega ? ' (as Mega)' : ''}">Spe ~${o.speed.typical}</span>` : ''}</div>` : ''}
       ${m ? `
         <ul class="opp-moves">${top4.map(metaMoveRow).join('')}</ul>
         ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `${typeIcon(a.type)} ${esc(a.name)} ${Math.round(a.pct)}%`).join(', ')}</div>` : ''}
@@ -1212,6 +1217,82 @@ function opponentCard() {
         ${state.oppBrowse && state.meta ? browsePicker() : ''}`}
       ${opps.length ? `<div class="opp-row">${opps.map(oppChip).join('')}</div>` : ''}
       ${state.meta && opps.length ? `<p class="hint">Moves, abilities and items: % of players running them, from <a href="${esc(state.meta.url)}" target="_blank" rel="noopener">Smogon usage stats</a> (Champions VGC, ${metaMonth()}, ${state.meta.cutoff}+ rating, ${(state.meta.battles / 1e6).toFixed(1)}M battles). Held items stay hidden in-game, so these are odds.</p>` : ''}
+    </section>`;
+}
+
+const speedTip = (o) => (o.speed ? `${o.speed.slow}–${o.speed.fast} across 80% of players${o.mega ? ', as Mega' : ''}` : '');
+const nameList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
+
+function speedCard() {
+  const opps = opponents().filter((o) => o.types);
+  if (opps.length < 2 || !state.meta) return '';
+  const plan = activePlan();
+  const mine = (plan ? plan.slots : teamIds()).map(byId).filter(Boolean)
+    .map((p) => ({ p, name: p.nickname || p.species, spe: statsFor(p).spe }));
+  const ourLeads = plan ? mine.slice(0, 2) : [];
+  const ranked = [...opps].sort((a, b) => (b.lead ?? -1) - (a.lead ?? -1));
+  const leads = ranked.slice(0, 2);
+  const back = ranked.slice(2);
+  const spe = (o) => o.speed?.typical ?? null;
+  const uses = (move) => opps.map((o) => ({ o, mv: o.support?.find((s) => s.name === move) })).filter((x) => x.mv);
+  const ourTailwind = mine.find((m) => buildFor(m.p).moves.includes('Tailwind'));
+
+  const notes = [];
+  const known = leads.filter((o) => spe(o));
+  if (known.length) {
+    const desc = nameList(known.map((o) => `${esc(o.name)} (~${spe(o)})`));
+    if (ourLeads.length) {
+      const threats = known.map((o) => ({
+        o, beats: ourLeads.filter((m) => spe(o) > m.spe), ties: ourLeads.filter((m) => spe(o) === m.spe),
+      })).filter((t) => t.beats.length || t.ties.length);
+      if (!threats.length) {
+        notes.push(`Their likely leads, ${desc}, are slower than both of your leads. You move first without Tailwind, so turn 1 can go to attacking or Protect.`);
+      } else {
+        const lines = threats.map((t) => [
+          t.beats.length ? `${esc(t.o.name)} outspeeds your ${nameList(t.beats.map((m) => esc(m.name)))}` : '',
+          t.ties.length ? `${esc(t.o.name)} ties your ${nameList(t.ties.map((m) => esc(m.name)))} (coin flip who goes first)` : '',
+        ].filter(Boolean).join('; '));
+        const tw = ourTailwind ? ` Tailwind doubles your Speed for 4 turns (${nameList(ourLeads.map((m) => `${esc(m.name)} ${m.spe * 2}`))}).` : '';
+        notes.push(`Their likely leads: ${desc}. ${lines.join('; ')}.${tw}`);
+      }
+    } else {
+      notes.push(`Their likely leads: ${desc}.`);
+    }
+  }
+  const mid = [...mine].sort((a, b) => a.spe - b.spe)[Math.floor((mine.length - 1) / 2)]?.spe;
+  const rated = opps.filter((o) => spe(o));
+  if (mid && rated.length >= 3) {
+    const faster = rated.filter((o) => spe(o) > mid).length;
+    const pace = faster * 3 >= rated.length * 2 ? 'Fast team' : faster * 3 <= rated.length ? 'Slow team' : 'Mixed speed';
+    notes.push(`<b>${pace}:</b> ${faster} of ${rated.length} usually outspeed most of your ${plan ? 'lineup' : 'team'} (Speed ${mid}).${pace === 'Slow team' ? ' Tailwind is rarely worth a turn here.' : pace === 'Fast team' && ourTailwind ? ` ${esc(ourTailwind.name)}'s Tailwind flips that.` : ''}`);
+  }
+  const usageNote = (move, text) => {
+    const list = uses(move);
+    if (list.length) notes.push(`<b>${move}:</b> ${nameList(list.map(({ o, mv }) => `${esc(o.name)} (${Math.round(mv.pct)}%)`))}. ${text}`);
+  };
+  usageNote('Fake Out', 'Only works on its first turn out. Protect whichever of yours they want to stop (usually your Tailwind setter), or keep Whimsicott in the back.');
+  usageNote('Trick Room', 'If it goes up, the slowest Pokémon move first for 5 turns. Hit the setter hard or stall it out with Protect.');
+  usageNote('Tailwind', 'They can double their Speed too. If both sides have it up, the normal Speed order is back.');
+
+  const ladder = [
+    ...opps.filter((o) => spe(o)).map((o) => ({ spe: spe(o), name: o.name, img: o.sprite, theirs: true, lead: leads.includes(o), tip: speedTip(o) })),
+    ...mine.map((m) => ({ spe: m.spe, name: m.name, img: sprite(formFor(m.p).spriteId), lead: ourLeads.includes(m), tip: 'Your current build' })),
+  ].sort((a, b) => b.spe - a.spe);
+  const monRow = (o) => `<span class="sp-mon" title="Leads ${o.lead ?? '?'}% of its games${o.speed ? ` · Spe ~${spe(o)}` : ''}"><img src="${o.sprite}" alt="">${esc(o.name)}<small>${o.lead != null ? `${o.lead}%` : '?'}</small></span>`;
+  return `
+    <section class="card speed-card">
+      <h3>Leads and speed</h3>
+      <div class="sp-cols">
+        <div>
+          <div class="sp-group"><span class="sp-label">Likely leads</span>${leads.map(monRow).join('')}</div>
+          ${back.length ? `<div class="sp-group"><span class="sp-label">Likely back</span>${back.map(monRow).join('')}</div>` : ''}
+          <ul class="sp-notes">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>
+        </div>
+        <ol class="sp-ladder">
+          ${ladder.map((r) => `<li class="${r.theirs ? 'them' : 'you'} ${r.lead ? 'lead' : ''}" title="${esc(r.tip)}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}${r.lead ? `<small>${r.theirs ? 'likely lead' : 'your lead'}</small>` : ''}</li>`).join('')}
+        </ol>
+      </div>
+      <p class="hint">Leads: how often each one starts when it's on a team (Smogon ${metaMonth()}, about 33% is average), so it's a guess, not a read. Their Speed is the middle value players run at level 50 (hover for the range; a Mega counts if most players use it). Yours comes from your current builds${plan ? `, with ${esc(plan.title || 'the picked lineup')}'s first two as your leads` : '; pick a lineup to compare leads'}.</p>
     </section>`;
 }
 
@@ -1442,6 +1523,7 @@ function teamPage() {
       </div>
     </div>
     ${opponentCard()}
+    ${speedCard()}
     ${gamePlans()}
     ${matchupCard()}
     <div class="page-head sub"><h3>Your team</h3></div>

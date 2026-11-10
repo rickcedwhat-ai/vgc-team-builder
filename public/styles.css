@@ -209,6 +209,26 @@ input[list]::-webkit-calendar-picker-indicator { display: none !important; }
 .mu-w { font-style: normal; font-size: 10px; margin-left: 2px; }
 .mu-clash { margin: 0 0 8px; color: var(--accent); }
 .opp-weather { font-size: 11px; font-weight: 600; color: #ffd27a; }
+.opp-pace { display: flex; gap: 6px; font-size: 10.5px; font-weight: 600; color: var(--accent-2); }
+
+.speed-card { margin-top: 12px; }
+.sp-cols { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 16px; align-items: start; }
+@media (max-width: 760px) { .sp-cols { grid-template-columns: 1fr; } }
+.sp-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.sp-label { width: 84px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sp-mon { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; padding: 2px 8px 2px 2px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); }
+.sp-mon img { width: 26px; height: 26px; object-fit: contain; }
+.sp-mon small { color: var(--muted); font-weight: 500; }
+.sp-notes { margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 12.5px; line-height: 1.45; color: #cfd5e1; }
+.sp-notes b { color: var(--accent); }
+.sp-ladder { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.sp-ladder li { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 1px 8px 1px 4px; border-radius: 6px; border-left: 3px solid transparent; }
+.sp-ladder li b { width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+.sp-ladder li img { width: 24px; height: 24px; object-fit: contain; }
+.sp-ladder li small { margin-left: auto; font-size: 10px; color: var(--muted); }
+.sp-ladder li.them { background: rgba(255,107,107,.06); border-left-color: rgba(255,107,107,.5); }
+.sp-ladder li.you { background: rgba(90,169,255,.08); border-left-color: rgba(90,169,255,.6); }
+.sp-ladder li.lead { font-weight: 700; }
 
 .opp-add-row { display: flex; gap: 8px; align-items: flex-start; }
 .opp-add-row .opp-add { flex: 1; }

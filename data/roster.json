@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-11-10T02:40:00.000Z",
+  "updatedBy": "agent",
+  "settings": {
+    "vp": 10000,
+    "costs": {
+      "recruit": 2500,
+      "move": 250,
+      "nature": 500,
+      "ability": 500,
+      "statPoint": 5,
+      "megaStone": 2000
+    },
+    "costsSource": "ChampDex VP guide (Serebii lists older/lower prices: 2/SP, 100/move, 200 nature, 400 ability). Edit if the in-game prices differ."
+  },
+  "team": {
+    "members": ["whimsicott", "tyranitar", "arcanine", "sylveon", "aggron", "drampa"],
+    "notes": "Lead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind. Looking for a permanent replacement for trial Scovillain (Ground / Water / Steel type)."
+  },
+  "pokemon": [
+    {
+      "id": "tyranitar",
+      "species": "Tyranitar",
+      "dexId": 248,
+      "nickname": "",
+      "status": "owned",
+      "types": ["Rock", "Dark"],
+      "baseStats": { "hp": 100, "atk": 134, "def": 110, "spa": 95, "spd": 100, "spe": 61 },
+      "abilities": ["Sand Stream", "Unnerve"],
+      "mega": {
+        "name": "Mega Tyranitar",
+        "spriteId": 10049,
+        "types": ["Rock", "Dark"],
+        "ability": "Sand Stream",
+        "baseStats": { "hp": 100, "atk": 164, "def": 150, "spa": 95, "spd": 120, "spe": 71 }
+      },
+      "current": {
+        "ability": "Sand Stream",
+        "item": "Lum Berry",
+        "nature": "Lonely",
+        "moves": ["Dragon Dance", "Rock Slide", "Knock Off", "Fire Punch"],
+        "statPoints": { "hp": 2, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 32 }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": false,
+        "nature": true,
+        "moves": [true, true, false, false],
+        "statPoints": false
+      },
+      "target": {
+        "ability": "Sand Stream",
+        "item": "Lum Berry",
+        "nature": "Adamant",
+        "moves": ["Dragon Dance", "Rock Slide", "Knock Off", "Protect"],
+        "statPoints": { "hp": 2, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 32 },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
+      "notes": "Handoff: Lonely (-Def) hurts bulk; plan swaps to Adamant. Protect replaces Fire Punch so it can sit safely while Whimsicott sets Tailwind."
+    },
+    {
+      "id": "whimsicott",
+      "species": "Whimsicott",
+      "dexId": 547,
+      "nickname": "",
+      "status": "owned",
+      "types": ["Grass", "Fairy"],
+      "baseStats": { "hp": 60, "atk": 67, "def": 85, "spa": 77, "spd": 75, "spe": 116 },
+      "abilities": ["Prankster", "Infiltrator", "Chlorophyll"],
+      "mega": null,
+      "current": {
+        "ability": "Prankster",
+        "item": "Focus Sash",
+        "nature": "Timid",
+        "moves": ["Moonblast", "Leech Seed", "Memento", "Encore"],
+        "statPoints": { "hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32 }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": false,
+        "nature": false,
+        "moves": [true, true, true, false],
+        "statPoints": false
+      },
+      "target": {
+        "ability": "Prankster",
+        "item": "Focus Sash",
+        "nature": "Timid",
+        "moves": ["Moonblast", "Tailwind", "Protect", "Encore"],
+        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 2, "spe": 32 },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
+      "notes": "Handoff: replace Leech Seed + Memento with Tailwind + Protect. Shift points from Sp. Atk into HP for a support build."
+    },
+    {
+      "id": "arcanine",
+      "species": "Arcanine",
+      "dexId": 59,
+      "nickname": "",
+      "status": "owned",
+      "types": ["Fire"],
+      "baseStats": { "hp": 90, "atk": 110, "def": 80, "spa": 100, "spd": 80, "spe": 95 },
+      "abilities": ["Intimidate", "Flash Fire", "Justified"],
+      "mega": null,
+      "current": {
+        "ability": "Intimidate",
+        "item": "Safety Goggles",
+        "nature": "Adamant",
+        "moves": ["Flare Blitz", "Extreme Speed", "Snarl", "Protect"],
+        "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": false,
+        "nature": false,
+        "moves": [false, false, false, false],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Intimidate physical support / offense."
+    },
+    {
+      "id": "sylveon",
+      "species": "Sylveon",
+      "dexId": 700,
+      "nickname": "",
+      "status": "owned",
+      "types": ["Fairy"],
+      "baseStats": { "hp": 95, "atk": 65, "def": 65, "spa": 110, "spd": 130, "spe": 60 },
+      "abilities": ["Cute Charm", "Pixilate"],
+      "mega": null,
+      "current": {
+        "ability": "Pixilate",
+        "item": "Throat Spray",
+        "nature": "Modest",
+        "moves": ["Hyper Voice", "Mystical Fire", "Quick Attack", "Protect"],
+        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 2, "spe": 0 }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [true, false, false, false],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Fairy spread damage via Pixilate Hyper Voice."
+    },
+    {
+      "id": "aggron",
+      "species": "Aggron",
+      "dexId": 306,
+      "nickname": "",
+      "status": "owned",
+      "types": ["Steel", "Rock"],
+      "baseStats": { "hp": 70, "atk": 110, "def": 180, "spa": 60, "spd": 60, "spe": 50 },
+      "abilities": ["Sturdy", "Rock Head", "Heavy Metal"],
+      "mega": {
+        "name": "Mega Aggron",
+        "spriteId": 10053,
+        "types": ["Steel"],
+        "ability": "Filter",
+        "baseStats": { "hp": 70, "atk": 140, "def": 230, "spa": 60, "spd": 80, "spe": 50 }
+      },
+      "current": {
+        "ability": "Sturdy",
+        "item": "Leftovers",
+        "nature": "Adamant",
+        "moves": ["Heavy Slam", "Rock Slide", "Body Press", "Protect"],
+        "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 2, "spe": 0 }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [false, false, false, false],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Bulky option. Mega Aggron (pure Steel, Filter) is a strong option if you buy the stone."
+    },
+    {
+      "id": "drampa",
+      "species": "Drampa",
+      "dexId": 780,
+      "nickname": "",
+      "status": "owned",
+      "types": ["Normal", "Dragon"],
+      "baseStats": { "hp": 78, "atk": 60, "def": 85, "spa": 135, "spd": 91, "spe": 36 },
+      "abilities": ["Berserk", "Sap Sipper", "Cloud Nine"],
+      "mega": null,
+      "current": {
+        "ability": "Berserk",
+        "item": "Sitrus Berry",
+        "nature": "Modest",
+        "moves": ["Draco Meteor", "Hyper Voice", "Flamethrower", "Protect"],
+        "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 2, "spe": 0 }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [false, false, false, false],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Slow, bulky special attacker. Good under Trick Room."
+    },
+    {
+      "id": "scovillain",
+      "species": "Scovillain",
+      "dexId": 952,
+      "nickname": "",
+      "status": "trial",
+      "types": ["Grass", "Fire"],
+      "baseStats": { "hp": 65, "atk": 108, "def": 65, "spa": 108, "spd": 65, "spe": 75 },
+      "abilities": ["Chlorophyll", "Insomnia", "Moody"],
+      "mega": null,
+      "current": {
+        "ability": "Chlorophyll",
+        "item": "",
+        "nature": "Modest",
+        "moves": ["Spicy Extract", "Flamethrower", "Energy Ball", "Protect"],
+        "statPoints": { "hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32 }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [false, false, false, false],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "7-day trial recruit: can't be trained. Needs a permanent replacement."
+    }
+  ]
+}

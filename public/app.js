@@ -1,0 +1,1004 @@
+const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
+const MAX_SP_TOTAL = 66;
+const MAX_SP_STAT = 32;
+
+const NATURES = {
+  Hardy: [], Docile: [], Serious: [], Bashful: [], Quirky: [],
+  Lonely: ['atk', 'def'], Brave: ['atk', 'spe'], Adamant: ['atk', 'spa'], Naughty: ['atk', 'spd'],
+  Bold: ['def', 'atk'], Relaxed: ['def', 'spe'], Impish: ['def', 'spa'], Lax: ['def', 'spd'],
+  Timid: ['spe', 'atk'], Hasty: ['spe', 'def'], Jolly: ['spe', 'spa'], Naive: ['spe', 'spd'],
+  Modest: ['spa', 'atk'], Mild: ['spa', 'def'], Quiet: ['spa', 'spe'], Rash: ['spa', 'spd'],
+  Calm: ['spd', 'atk'], Gentle: ['spd', 'def'], Sassy: ['spd', 'spe'], Careful: ['spd', 'spa'],
+};
+
+const TYPES = ['Normal', 'Fire', 'Water', 'Electric', 'Grass', 'Ice', 'Fighting', 'Poison', 'Ground', 'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy'];
+
+const CHART = {
+  Normal: { nve: ['Rock', 'Steel'], immune: ['Ghost'] },
+  Fire: { se: ['Grass', 'Ice', 'Bug', 'Steel'], nve: ['Fire', 'Water', 'Rock', 'Dragon'] },
+  Water: { se: ['Fire', 'Ground', 'Rock'], nve: ['Water', 'Grass', 'Dragon'] },
+  Electric: { se: ['Water', 'Flying'], nve: ['Electric', 'Grass', 'Dragon'], immune: ['Ground'] },
+  Grass: { se: ['Water', 'Ground', 'Rock'], nve: ['Fire', 'Grass', 'Poison', 'Flying', 'Bug', 'Dragon', 'Steel'] },
+  Ice: { se: ['Grass', 'Ground', 'Flying', 'Dragon'], nve: ['Fire', 'Water', 'Ice', 'Steel'] },
+  Fighting: { se: ['Normal', 'Ice', 'Rock', 'Dark', 'Steel'], nve: ['Poison', 'Flying', 'Psychic', 'Bug', 'Fairy'], immune: ['Ghost'] },
+  Poison: { se: ['Grass', 'Fairy'], nve: ['Poison', 'Ground', 'Rock', 'Ghost'], immune: ['Steel'] },
+  Ground: { se: ['Fire', 'Electric', 'Poison', 'Rock', 'Steel'], nve: ['Grass', 'Bug'], immune: ['Flying'] },
+  Flying: { se: ['Grass', 'Fighting', 'Bug'], nve: ['Electric', 'Rock', 'Steel'] },
+  Psychic: { se: ['Fighting', 'Poison'], nve: ['Psychic', 'Steel'], immune: ['Dark'] },
+  Bug: { se: ['Grass', 'Psychic', 'Dark'], nve: ['Fire', 'Fighting', 'Poison', 'Flying', 'Ghost', 'Steel', 'Fairy'] },
+  Rock: { se: ['Fire', 'Ice', 'Flying', 'Bug'], nve: ['Fighting', 'Ground', 'Steel'] },
+  Ghost: { se: ['Psychic', 'Ghost'], nve: ['Dark'], immune: ['Normal'] },
+  Dragon: { se: ['Dragon'], nve: ['Steel'], immune: ['Fairy'] },
+  Dark: { se: ['Psychic', 'Ghost'], nve: ['Fighting', 'Dark', 'Fairy'] },
+  Steel: { se: ['Ice', 'Rock', 'Fairy'], nve: ['Fire', 'Water', 'Electric', 'Steel'] },
+  Fairy: { se: ['Fighting', 'Dragon', 'Dark'], nve: ['Fire', 'Poison', 'Steel'] },
+};
+
+const TYPE_COLORS = {
+  Normal: '#9fa19f', Fire: '#e62829', Water: '#2980ef', Electric: '#fac000', Grass: '#3fa129', Ice: '#3dcef3',
+  Fighting: '#ff8000', Poison: '#9141cb', Ground: '#915121', Flying: '#81b9ef', Psychic: '#ef4179', Bug: '#91a119',
+  Rock: '#afa981', Ghost: '#704170', Dragon: '#5060e1', Dark: '#624d4e', Steel: '#60a1b8', Fairy: '#ef70ef',
+};
+
+const ABILITY_DEFENSE = {
+  Levitate: { Ground: 0 }, 'Earth Eater': { Ground: 0 },
+  'Flash Fire': { Fire: 0 }, 'Well-Baked Body': { Fire: 0 }, Heatproof: { Fire: 0.5 },
+  'Water Absorb': { Water: 0 }, 'Storm Drain': { Water: 0 }, 'Dry Skin': { Water: 0, Fire: 1.25 },
+  'Volt Absorb': { Electric: 0 }, 'Lightning Rod': { Electric: 0 }, 'Motor Drive': { Electric: 0 },
+  'Sap Sipper': { Grass: 0 }, 'Thick Fat': { Fire: 0.5, Ice: 0.5 }, 'Purifying Salt': { Ghost: 0.5 },
+  'Water Bubble': { Fire: 0.5 },
+};
+
+const ATE_ABILITIES = { Pixilate: 'Fairy', Aerilate: 'Flying', Refrigerate: 'Ice', Galvanize: 'Electric' };
+
+const ITEMS = [
+  'Focus Sash', 'Sitrus Berry', 'Lum Berry', 'Leftovers', 'Choice Scarf', 'Choice Specs', 'Choice Band', 'Life Orb',
+  'Assault Vest', 'Safety Goggles', 'Covert Cloak', 'Clear Amulet', 'Mental Herb', 'White Herb', 'Throat Spray',
+  'Rocky Helmet', 'Light Clay', 'Expert Belt', 'Weakness Policy', 'Eject Button', 'Eject Pack', 'Quick Claw',
+  'King\'s Rock', 'Shuca Berry', 'Chople Berry', 'Occa Berry', 'Passho Berry', 'Wacan Berry', 'Yache Berry',
+  'Coba Berry', 'Colbur Berry', 'Kasib Berry', 'Charcoal', 'Mystic Water', 'Miracle Seed', 'Black Glasses',
+  'Fairy Feather', 'Dragon Fang', 'Soft Sand', 'Hard Stone', 'Metal Coat', 'Silk Scarf', 'Sharp Beak',
+];
+
+const STATUS_LABEL = { owned: 'Owned', home: 'From HOME', trial: 'Trial', candidate: 'Candidate' };
+
+const MOVE_NAME_EXCEPTIONS = {
+  'u-turn': 'U-turn', 'will-o-wisp': 'Will-O-Wisp', 'double-edge': 'Double-Edge', 'freeze-dry': 'Freeze-Dry',
+  'x-scissor': 'X-Scissor', 'self-destruct': 'Self-Destruct', 'soft-boiled': 'Soft-Boiled', 'wake-up-slap': 'Wake-Up Slap',
+  'baby-doll-eyes': 'Baby-Doll Eyes', 'power-up-punch': 'Power-Up Punch', 'v-create': 'V-create', 'trick-or-treat': 'Trick-or-Treat',
+  'lock-on': 'Lock-On', 'mud-slap': 'Mud-Slap', 'topsy-turvy': 'Topsy-Turvy', 'multi-attack': 'Multi-Attack',
+  'kings-shield': "King's Shield", 'forests-curse': "Forest's Curse", 'lands-wrath': "Land's Wrath", 'natures-madness': "Nature's Madness",
+};
+
+const state = {
+  data: null,
+  mtime: null,
+  selectedId: null,
+  mode: 'current',
+  showMega: false,
+  scope: 'team',
+  saving: false,
+  editSeq: 0,
+  savedSeq: 0,
+  lastError: null,
+  pointerDown: false,
+  pendingRender: false,
+};
+
+const moveInfo = new Map();
+const learnsets = new Map();
+
+// ---------- utils ----------
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const slugify = (s) => String(s ?? '').toLowerCase().trim().replace(/[’'.:]/g, '').replace(/[\s_]+/g, '-');
+const norm = (s) => slugify(s);
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const titleFromSlug = (slug) => MOVE_NAME_EXCEPTIONS[slug] ?? slug.split('-').map(cap).join(' ');
+const sprite = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/home/${id}.png`;
+const blankSP = () => Object.fromEntries(STATS.map((s) => [s, 0]));
+const isDirty = () => state.editSeq !== state.savedSeq;
+
+function getPath(obj, path) {
+  return path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
+}
+
+function setPath(obj, path, value) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  const parent = keys.reduce((o, k) => o[k], obj);
+  parent[last] = value;
+}
+
+function timeAgo(iso) {
+  if (!iso) return 'never';
+  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 10) return 'just now';
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 4500);
+}
+
+// ---------- data access ----------
+
+const allPokemon = () => state.data.pokemon;
+const byId = (id) => allPokemon().find((p) => p.id === id);
+const selected = () => byId(state.selectedId);
+const teamIds = () => state.data.team.members.filter((id) => byId(id));
+const inTeam = (p) => state.data.team.members.includes(p.id);
+const displayName = (p) => (p.nickname ? `${p.nickname} (${p.species})` : p.species);
+
+function normalizeBuild(b) {
+  b.ability ??= '';
+  b.item ??= '';
+  b.nature ??= 'Hardy';
+  b.moves = [0, 1, 2, 3].map((i) => b.moves?.[i] ?? '');
+  b.statPoints = { ...blankSP(), ...(b.statPoints ?? {}) };
+  return b;
+}
+
+function normalize() {
+  const d = state.data;
+  d.settings ??= {};
+  d.settings.costs ??= { recruit: 2500, move: 250, nature: 500, ability: 500, statPoint: 5, megaStone: 2000 };
+  d.team ??= { members: [], notes: '' };
+  d.pokemon ??= [];
+  for (const p of d.pokemon) {
+    p.types ??= ['Normal'];
+    p.baseStats = { ...blankSP(), ...(p.baseStats ?? {}) };
+    p.abilities ??= [];
+    p.current = normalizeBuild(p.current ?? {});
+    if (p.target) {
+      normalizeBuild(p.target);
+      p.target.buyMegaStone ??= false;
+      p.target.useTrainingTicket ??= false;
+    }
+    p.confirmed ??= {};
+    p.confirmed.moves = [0, 1, 2, 3].map((i) => !!p.confirmed.moves?.[i]);
+    for (const k of ['ability', 'item', 'nature', 'statPoints']) p.confirmed[k] = !!p.confirmed[k];
+    p.notes ??= '';
+  }
+  if (!byId(state.selectedId)) state.selectedId = teamIds()[0] ?? d.pokemon[0]?.id ?? null;
+}
+
+function guessCount(p) {
+  const c = p.confirmed;
+  return ['ability', 'item', 'nature', 'statPoints'].filter((k) => !c[k]).length + c.moves.filter((m) => !m).length;
+}
+
+function buildFor(p, mode = state.mode) {
+  return mode === 'target' && p.target ? p.target : p.current;
+}
+
+function formFor(p) {
+  if (state.showMega && p.mega) {
+    return { types: p.mega.types, baseStats: p.mega.baseStats, abilityOverride: p.mega.ability, spriteId: p.mega.spriteId };
+  }
+  return { types: p.types, baseStats: p.baseStats, abilityOverride: null, spriteId: p.dexId };
+}
+
+function calcStats(base, sp, nature) {
+  const [up, down] = NATURES[nature] ?? [];
+  const out = {};
+  for (const s of STATS) {
+    const b = Number(base[s]) || 0;
+    const v = Number(sp[s]) || 0;
+    if (s === 'hp') out[s] = b + v + 75;
+    else out[s] = Math.floor((b + v + 20) * (s === up ? 1.1 : s === down ? 0.9 : 1));
+  }
+  return out;
+}
+
+function statsFor(p, mode = state.mode) {
+  const b = buildFor(p, mode);
+  return calcStats(formFor(p).baseStats, b.statPoints, b.nature);
+}
+
+function spTotal(sp) {
+  return STATS.reduce((sum, s) => sum + (Number(sp[s]) || 0), 0);
+}
+
+function planCost(p) {
+  const costs = state.data.settings.costs;
+  const lines = [];
+  if (p.status === 'candidate') lines.push({ label: 'Recruit', vp: costs.recruit });
+  if (p.target) {
+    const c = p.current;
+    const t = p.target;
+    const training = [];
+    const newMoves = t.moves.filter((m) => m && !c.moves.some((x) => norm(x) === norm(m))).length;
+    if (newMoves) training.push({ label: `${newMoves} new move${newMoves > 1 ? 's' : ''}`, vp: newMoves * costs.move });
+    if (norm(t.nature) !== norm(c.nature)) training.push({ label: `Nature → ${t.nature}`, vp: costs.nature });
+    if (norm(t.ability) !== norm(c.ability)) training.push({ label: `Ability → ${t.ability}`, vp: costs.ability });
+    const added = STATS.reduce((sum, s) => sum + Math.max(0, (t.statPoints[s] || 0) - (c.statPoints[s] || 0)), 0);
+    if (added) training.push({ label: `+${added} stat points`, vp: added * costs.statPoint });
+    if (t.useTrainingTicket && training.length) {
+      lines.push(...training.map((l) => ({ ...l, label: `${l.label} (Training Ticket)`, vp: 0 })));
+    } else {
+      lines.push(...training);
+    }
+    if (t.buyMegaStone) lines.push({ label: 'Mega Stone', vp: costs.megaStone });
+  }
+  return { lines, total: lines.reduce((s, l) => s + l.vp, 0) };
+}
+
+function effectiveness(atkType, defTypes, ability) {
+  let m = 1;
+  const row = CHART[atkType];
+  for (const t of defTypes) {
+    if (row.immune?.includes(t)) m *= 0;
+    else if (row.se?.includes(t)) m *= 2;
+    else if (row.nve?.includes(t)) m *= 0.5;
+  }
+  const mod = ABILITY_DEFENSE[ability]?.[atkType];
+  if (mod !== undefined) m = mod === 0 ? 0 : m * mod;
+  return m;
+}
+
+function activeAbility(p) {
+  return formFor(p).abilityOverride ?? buildFor(p).ability;
+}
+
+// ---------- PokéAPI lookups (cached in localStorage) ----------
+
+function cacheGet(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function cacheSet(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+async function fetchJson(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return r.json();
+}
+
+function getMoveInfo(name) {
+  const slug = slugify(name);
+  if (!slug) return null;
+  if (moveInfo.has(slug)) return moveInfo.get(slug);
+  const cached = cacheGet(`move:${slug}`);
+  if (cached) {
+    moveInfo.set(slug, cached);
+    return cached;
+  }
+  moveInfo.set(slug, 'pending');
+  fetchJson(`https://pokeapi.co/api/v2/move/${slug}`)
+    .then((d) => {
+      const info = { type: cap(d.type.name), cls: d.damage_class.name, power: d.power };
+      moveInfo.set(slug, info);
+      cacheSet(`move:${slug}`, info);
+    })
+    .catch(() => moveInfo.set(slug, null))
+    .finally(requestRender);
+  return 'pending';
+}
+
+function effectiveMoveType(p, info) {
+  const ate = ATE_ABILITIES[activeAbility(p)];
+  return ate && info.type === 'Normal' ? ate : info.type;
+}
+
+function getLearnset(p) {
+  const slug = slugify(p.species);
+  if (learnsets.has(slug)) return learnsets.get(slug);
+  const cached = cacheGet(`learnset:${slug}`);
+  if (cached) {
+    learnsets.set(slug, cached);
+    return cached;
+  }
+  learnsets.set(slug, []);
+  fetchJson(`https://pokeapi.co/api/v2/pokemon/${slug}`)
+    .then((d) => {
+      const moves = d.moves.map((m) => titleFromSlug(m.move.name)).sort();
+      learnsets.set(slug, moves);
+      cacheSet(`learnset:${slug}`, moves);
+      if (state.selectedId === p.id) requestRender();
+    })
+    .catch(() => {});
+  return [];
+}
+
+async function addPokemon(name, status) {
+  const slug = slugify(name);
+  if (!slug) return;
+  let id = slug;
+  for (let n = 2; byId(id); n++) id = `${slug}-${n}`;
+
+  const p = {
+    id,
+    species: name.trim().split(/\s+/).map(cap).join(' '),
+    dexId: null,
+    nickname: '',
+    status,
+    types: ['Normal'],
+    baseStats: blankSP(),
+    abilities: [],
+    mega: null,
+    current: normalizeBuild({}),
+    confirmed: { ability: false, item: false, nature: false, moves: [false, false, false, false], statPoints: false },
+    target: null,
+    notes: '',
+  };
+
+  try {
+    const d = await fetchJson(`https://pokeapi.co/api/v2/pokemon/${slug}`);
+    const statKey = { hp: 'hp', attack: 'atk', defense: 'def', 'special-attack': 'spa', 'special-defense': 'spd', speed: 'spe' };
+    p.dexId = d.id;
+    p.types = d.types.map((t) => cap(t.type.name));
+    for (const s of d.stats) p.baseStats[statKey[s.stat.name]] = s.base_stat;
+    p.abilities = d.abilities.map((a) => titleFromSlug(a.ability.name));
+    learnsets.set(slug, d.moves.map((m) => titleFromSlug(m.move.name)).sort());
+    cacheSet(`learnset:${slug}`, learnsets.get(slug));
+
+    const physical = p.baseStats.atk >= p.baseStats.spa;
+    p.current.ability = p.abilities[0] ?? '';
+    p.current.nature = physical ? 'Adamant' : 'Modest';
+    p.current.statPoints = { ...blankSP(), hp: 2, [physical ? 'atk' : 'spa']: 32, spe: 32 };
+
+    const mega = await fetchJson(`https://pokeapi.co/api/v2/pokemon/${slug}-mega`).catch(() => null);
+    if (mega) {
+      const megaStats = blankSP();
+      for (const s of mega.stats) megaStats[statKey[s.stat.name]] = s.base_stat;
+      p.mega = {
+        name: `Mega ${p.species}`,
+        spriteId: mega.id,
+        types: mega.types.map((t) => cap(t.type.name)),
+        ability: titleFromSlug(mega.abilities[0].ability.name),
+        baseStats: megaStats,
+      };
+    }
+  } catch {
+    toast(`Couldn't find "${name}" on PokéAPI. Fill in its base stats under "Base data".`);
+  }
+
+  state.data.pokemon.push(p);
+  state.selectedId = p.id;
+  state.mode = 'current';
+  markEdited();
+  render();
+}
+
+// ---------- persistence & sync ----------
+
+async function load() {
+  const r = await fetch('/api/roster', { cache: 'no-store' });
+  state.mtime = r.headers.get('x-roster-mtime');
+  state.data = await r.json();
+  normalize();
+}
+
+let saveTimer;
+function markEdited() {
+  state.editSeq++;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 450);
+  renderSync();
+}
+
+async function save() {
+  if (state.saving) {
+    saveTimer = setTimeout(save, 200);
+    return;
+  }
+  state.saving = true;
+  const seq = state.editSeq;
+  renderSync();
+  try {
+    const r = await fetch('/api/roster', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-base-mtime': state.mtime ?? '' },
+      body: JSON.stringify(state.data),
+    });
+    if (r.status === 409) {
+      await load();
+      state.savedSeq = state.editSeq;
+      toast('roster.json was changed outside the UI (probably the agent). Loaded the latest version; re-apply your last edit if it was lost.');
+      render();
+      return;
+    }
+    if (!r.ok) throw new Error(`Save failed (${r.status})`);
+    state.mtime = r.headers.get('x-roster-mtime');
+    const saved = await r.json();
+    state.data.updatedAt = saved.updatedAt;
+    state.data.updatedBy = saved.updatedBy;
+    state.savedSeq = seq;
+    state.lastError = null;
+  } catch (err) {
+    state.lastError = err.message;
+  } finally {
+    state.saving = false;
+    renderSync();
+  }
+}
+
+async function poll() {
+  if (isDirty() || state.saving) return;
+  try {
+    const { mtime } = await fetchJson('/api/roster/mtime');
+    if (mtime === state.mtime) return;
+    const editing = document.activeElement?.matches?.('input, textarea, select');
+    if (editing) return;
+    const before = state.data.updatedAt;
+    await load();
+    render();
+    if (state.data.updatedBy !== 'ui' && state.data.updatedAt !== before) toast(`Roster updated by ${state.data.updatedBy}.`);
+    state.lastError = null;
+  } catch (err) {
+    state.lastError = 'Server unreachable';
+    renderSync();
+  }
+}
+
+// ---------- rendering ----------
+
+function typeChip(t, extra = '') {
+  return `<span class="type" style="--c:${TYPE_COLORS[t] ?? '#777'}">${esc(t)}${extra}</span>`;
+}
+
+function guessBadge(key, confirmed) {
+  return confirmed
+    ? `<button class="badge ok" data-confirm="${key}" title="Confirmed. Click to mark as a guess again.">✓</button>`
+    : `<button class="badge guess" data-confirm="${key}" title="Agent's guess. Click to confirm it's correct.">guess</button>`;
+}
+
+function syncText() {
+  if (state.lastError) return { cls: 'err', text: state.lastError };
+  if (state.saving || isDirty()) return { cls: 'busy', text: 'Saving…' };
+  return { cls: 'ok', text: `Synced · last change by ${state.data.updatedBy ?? '?'} ${timeAgo(state.data.updatedAt)}` };
+}
+
+function renderSync() {
+  const el = document.getElementById('sync');
+  if (!el || !state.data) return;
+  const { cls, text } = syncText();
+  el.className = `sync ${cls}`;
+  el.textContent = text;
+}
+
+function header() {
+  const total = allPokemon().reduce((s, p) => s + planCost(p).total, 0);
+  const vp = Number(state.data.settings.vp) || 0;
+  const left = vp - total;
+  const { cls, text } = syncText();
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <h1>VGC Team Builder</h1>
+        <span class="muted">Pokémon Champions · Lv. 50 · 66 stat points</span>
+      </div>
+      <div class="vp">
+        <label>VP <input type="number" min="0" step="50" data-root-path="settings.vp" data-type="number" value="${vp}"></label>
+        <span>Planned <b>${total.toLocaleString()}</b></span>
+        <span class="${left < 0 ? 'neg' : 'pos'}">Left <b>${left.toLocaleString()}</b></span>
+      </div>
+      <div id="sync" class="sync ${cls}">${esc(text)}</div>
+    </header>`;
+}
+
+function sidebar() {
+  const team = teamIds().map(byId);
+  const rest = allPokemon().filter((p) => !inTeam(p));
+  const row = (p) => {
+    const g = guessCount(p);
+    const cost = planCost(p).total;
+    return `
+      <li class="mon-row ${p.id === state.selectedId ? 'active' : ''}" data-select="${p.id}">
+        <button class="star ${inTeam(p) ? 'on' : ''}" data-team-toggle="${p.id}" title="${inTeam(p) ? 'Remove from team' : 'Add to team'}">★</button>
+        ${p.dexId ? `<img src="${sprite(p.dexId)}" alt="" loading="lazy">` : '<span class="noimg">?</span>'}
+        <div class="mon-row-main">
+          <div class="mon-row-name">${esc(p.nickname || p.species)}</div>
+          <div class="mon-row-meta">${p.types.map((t) => typeChip(t)).join('')}</div>
+        </div>
+        <div class="mon-row-tags">
+          ${p.status !== 'owned' ? `<span class="tag status-${p.status}">${STATUS_LABEL[p.status]}</span>` : ''}
+          ${g ? `<span class="tag guesses" title="${g} guessed field(s)">${g}?</span>` : ''}
+          ${cost ? `<span class="tag plan" title="Planned VP">${cost.toLocaleString()}</span>` : ''}
+        </div>
+      </li>`;
+  };
+  return `
+    <div class="side-section">
+      <h3>Team <span class="muted">${team.length}/6</span></h3>
+      <ul class="mon-list">${team.map(row).join('') || '<li class="muted empty">Star Pokémon to add them</li>'}</ul>
+    </div>
+    <div class="side-section">
+      <h3>Bench / candidates</h3>
+      <ul class="mon-list">${rest.map(row).join('') || '<li class="muted empty">Nothing else yet</li>'}</ul>
+    </div>
+    <form class="add-form" data-add-form>
+      <h3>Add Pokémon</h3>
+      <input name="species" placeholder="Species (e.g. Garchomp)" required autocomplete="off" data-key="add-species">
+      <select name="status" data-key="add-status">
+        <option value="candidate">Candidate (would recruit)</option>
+        <option value="owned">Owned</option>
+        <option value="home">From HOME (free)</option>
+        <option value="trial">Trial</option>
+      </select>
+      <button type="submit" class="primary">Add</button>
+    </form>`;
+}
+
+function detail() {
+  const p = selected();
+  if (!p) return '<div class="empty-state">Add a Pokémon to get started.</div>';
+  const form = formFor(p);
+  const planMode = state.mode === 'target';
+  const b = buildFor(p);
+  const prefix = planMode ? 'target' : 'current';
+  const learnset = getLearnset(p);
+
+  const tabs = `
+    <div class="tabs">
+      <button class="${!planMode ? 'on' : ''}" data-mode="current">In-game build</button>
+      <button class="${planMode ? 'on' : ''}" data-mode="target">Planned changes${p.target ? ` · ${planCost(p).total.toLocaleString()} VP` : ''}</button>
+    </div>`;
+
+  let body;
+  if (planMode && !p.target) {
+    body = `
+      <div class="empty-state">
+        <p>No planned changes for ${esc(p.species)} yet.</p>
+        ${p.status === 'trial' ? '<p class="warn">Trial recruits can\'t be trained. Recruit it permanently first.</p>' : ''}
+        <button class="primary" data-action="start-plan">Start a plan from the in-game build</button>
+      </div>`;
+  } else {
+    body = `
+      ${planMode && p.status === 'trial' ? '<p class="warn">Trial recruits can\'t be trained. Change status to Candidate if you intend to recruit it.</p>' : ''}
+      <div class="detail-grid">
+        <section class="card">
+          <h3>Build ${planMode ? '<span class="muted">(fields that differ from in-game are highlighted)</span>' : ''}</h3>
+          ${buildFields(p, b, prefix, planMode, form)}
+          <h4>Moves</h4>
+          <div class="moves">${b.moves.map((m, i) => moveField(p, m, i, prefix, planMode)).join('')}</div>
+          <datalist id="learnset">${learnset.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+        </section>
+        <section class="card">
+          <h3>Stats <span class="muted">Lv. 50${form.abilityOverride ? ' · Mega form' : ''}</span></h3>
+          ${statTable(p, b, prefix, planMode, form)}
+        </section>
+      </div>
+      ${planMode ? planCard(p) : ''}`;
+  }
+
+  return `
+    <div class="detail-head">
+      ${form.spriteId ? `<img class="hero" src="${sprite(form.spriteId)}" alt="">` : '<div class="hero noimg">?</div>'}
+      <div class="detail-title">
+        <div class="title-line">
+          <h2>${esc(state.showMega && p.mega ? p.mega.name : p.species)}</h2>
+          ${form.types.map((t) => typeChip(t)).join('')}
+        </div>
+        <div class="title-controls">
+          <input placeholder="Nickname" data-path="nickname" value="${esc(p.nickname)}">
+          <select data-path="status">
+            ${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${v}</option>`).join('')}
+          </select>
+          <button data-team-toggle="${p.id}">${inTeam(p) ? '★ On team' : '☆ Add to team'}</button>
+          ${p.mega ? `<button class="${state.showMega ? 'on' : ''}" data-action="toggle-mega">${state.showMega ? 'Showing Mega' : 'Show Mega'}</button>` : ''}
+          <button class="danger" data-action="remove">Remove</button>
+        </div>
+      </div>
+    </div>
+    ${tabs}
+    ${body}
+    <section class="card">
+      <h3>Notes</h3>
+      <textarea rows="3" data-path="notes" placeholder="Role, matchups, things to remember…">${esc(p.notes)}</textarea>
+    </section>
+    ${baseDataCard(p)}`;
+}
+
+function diffClass(p, planMode, key) {
+  if (!planMode) return '';
+  return norm(p.target[key]) !== norm(p.current[key]) ? 'changed' : '';
+}
+
+function buildFields(p, b, prefix, planMode, form) {
+  const abilityOpts = [...new Set([...p.abilities, b.ability].filter(Boolean))];
+  const natureLabel = (n) => {
+    const [up, down] = NATURES[n];
+    return up ? `${n} (+${STAT_LABEL[up]} −${STAT_LABEL[down]})` : `${n} (neutral)`;
+  };
+  return `
+    <div class="field-row ${diffClass(p, planMode, 'ability')}">
+      <label>Ability</label>
+      <select data-path="${prefix}.ability">
+        ${abilityOpts.map((a) => `<option ${a === b.ability ? 'selected' : ''}>${esc(a)}</option>`).join('')}
+      </select>
+      ${planMode ? '' : guessBadge('ability', p.confirmed.ability)}
+    </div>
+    ${form.abilityOverride ? `<div class="hint">Mega ability: <b>${esc(form.abilityOverride)}</b></div>` : ''}
+    <div class="field-row ${diffClass(p, planMode, 'item')}">
+      <label>Item</label>
+      <input list="items" data-path="${prefix}.item" value="${esc(b.item)}" placeholder="None">
+      ${planMode ? '' : guessBadge('item', p.confirmed.item)}
+    </div>
+    <div class="field-row ${diffClass(p, planMode, 'nature')}">
+      <label>Nature</label>
+      <select data-path="${prefix}.nature">
+        ${Object.keys(NATURES).map((n) => `<option value="${n}" ${n === b.nature ? 'selected' : ''}>${natureLabel(n)}</option>`).join('')}
+      </select>
+      ${planMode ? '' : guessBadge('nature', p.confirmed.nature)}
+    </div>`;
+}
+
+function moveField(p, m, i, prefix, planMode) {
+  const info = m ? getMoveInfo(m) : null;
+  const known = info && info !== 'pending';
+  const type = known ? effectiveMoveType(p, info) : null;
+  const changed = planMode && m && !p.current.moves.some((x) => norm(x) === norm(m));
+  const meta = known
+    ? `${typeChip(type)}<span class="move-meta">${info.cls === 'status' ? 'Status' : `${cap(info.cls)} ${info.power ?? '—'}`}</span>`
+    : info === 'pending'
+      ? '<span class="move-meta muted">…</span>'
+      : m
+        ? '<span class="move-meta muted">unknown</span>'
+        : '';
+  return `
+    <div class="move ${changed ? 'changed' : ''}" style="--c:${type ? TYPE_COLORS[type] : 'transparent'}">
+      <input list="learnset" data-path="${prefix}.moves.${i}" value="${esc(m)}" placeholder="Move ${i + 1}">
+      <div class="move-side">${meta}${planMode ? '' : guessBadge(`moves.${i}`, p.confirmed.moves[i])}</div>
+    </div>`;
+}
+
+function statTable(p, b, prefix, planMode, form) {
+  const stats = calcStats(form.baseStats, b.statPoints, b.nature);
+  const cur = planMode ? calcStats(form.baseStats, p.current.statPoints, p.current.nature) : null;
+  const [up, down] = NATURES[b.nature] ?? [];
+  const total = spTotal(b.statPoints);
+  const rows = STATS.map((s) => {
+    const val = stats[s];
+    const delta = cur ? val - cur[s] : 0;
+    const pct = Math.min(100, (val / (s === 'hp' ? 260 : 240)) * 100);
+    const over = (Number(b.statPoints[s]) || 0) > MAX_SP_STAT;
+    return `
+      <tr>
+        <th class="${s === up ? 'up' : s === down ? 'down' : ''}">${STAT_LABEL[s]}${s === up ? ' ▲' : s === down ? ' ▼' : ''}</th>
+        <td class="muted">${form.baseStats[s]}</td>
+        <td><input type="number" min="0" max="${MAX_SP_STAT}" class="${over ? 'bad' : ''}" data-path="${prefix}.statPoints.${s}" data-type="number" value="${b.statPoints[s]}"></td>
+        <td class="final">${val}${delta ? `<span class="delta ${delta > 0 ? 'pos' : 'neg'}">${delta > 0 ? '+' : ''}${delta}</span>` : ''}</td>
+        <td class="bar-cell"><div class="bar" style="width:${pct}%"></div></td>
+      </tr>`;
+  }).join('');
+  const spe = stats.spe;
+  return `
+    <table class="stats">
+      <thead><tr><th></th><th>Base</th><th>SP</th><th>Stat</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="sp-footer">
+      <span class="${total > MAX_SP_TOTAL ? 'neg' : total < MAX_SP_TOTAL ? 'warn-text' : ''}">Stat points ${total}/${MAX_SP_TOTAL}${total < MAX_SP_TOTAL ? ` (${MAX_SP_TOTAL - total} unspent)` : ''}</span>
+      ${planMode ? '' : guessBadge('statPoints', p.confirmed.statPoints)}
+    </div>
+    <div class="hint">Speed: ${spe} · +1: ${Math.floor(spe * 1.5)} · Tailwind: ${spe * 2}</div>`;
+}
+
+function planCard(p) {
+  const { lines, total } = planCost(p);
+  return `
+    <section class="card plan-card">
+      <h3>VP cost of this plan</h3>
+      <ul class="cost-lines">
+        ${lines.map((l) => `<li><span>${esc(l.label)}</span><b>${l.vp.toLocaleString()}</b></li>`).join('') || '<li class="muted">No changes yet</li>'}
+        <li class="total"><span>Total</span><b>${total.toLocaleString()} VP</b></li>
+      </ul>
+      <div class="plan-opts">
+        <label><input type="checkbox" data-path="target.useTrainingTicket" ${p.target.useTrainingTicket ? 'checked' : ''}> Use a Training Ticket</label>
+        <label><input type="checkbox" data-path="target.buyMegaStone" ${p.target.buyMegaStone ? 'checked' : ''}> Buy Mega Stone</label>
+      </div>
+      <div class="plan-actions">
+        <button class="primary" data-action="apply-plan">Done in-game: apply plan and deduct VP</button>
+        <button data-action="discard-plan">Discard plan</button>
+      </div>
+    </section>`;
+}
+
+function baseDataCard(p) {
+  return `
+    <details class="card base-data">
+      <summary>Base data <span class="muted">(species info; auto-filled from PokéAPI)</span></summary>
+      <div class="base-grid">
+        <label>Species <input data-path="species" value="${esc(p.species)}"></label>
+        <label>Dex # <input type="number" data-path="dexId" data-type="number" value="${p.dexId ?? ''}"></label>
+        <label>Type 1 <select data-path="types.0">${TYPES.map((t) => `<option ${p.types[0] === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Type 2 <select data-path="types.1"><option value="">—</option>${TYPES.map((t) => `<option ${p.types[1] === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="wide">Abilities <input data-path="abilities" data-type="list" value="${esc(p.abilities.join(', '))}"></label>
+        ${STATS.map((s) => `<label>Base ${STAT_LABEL[s]} <input type="number" data-path="baseStats.${s}" data-type="number" value="${p.baseStats[s]}"></label>`).join('')}
+      </div>
+    </details>`;
+}
+
+function analysisMembers() {
+  return state.scope === 'team' ? teamIds().map(byId) : allPokemon();
+}
+
+function analysis() {
+  const members = analysisMembers();
+  const costs = state.data.settings.costs;
+  const spendLines = allPokemon().map((p) => ({ p, c: planCost(p) })).filter((x) => x.c.total);
+
+  const speed = members
+    .map((p) => ({ p, spe: statsFor(p).spe }))
+    .sort((a, b) => b.spe - a.spe);
+
+  const defRows = TYPES.map((t) => {
+    const mults = members.map((p) => effectiveness(t, formFor(p).types.filter(Boolean), activeAbility(p)));
+    const weak = mults.filter((m) => m > 1).length;
+    const resist = mults.filter((m) => m < 1).length;
+    const flag = weak >= 3 && weak > resist ? 'danger-row' : weak >= 2 && resist === 0 ? 'warn-row' : '';
+    const cell = (m) => `<td class="m m${String(m).replace('.', '_')}">${m === 1 ? '' : m === 0 ? '0' : m === 0.5 ? '½' : m === 0.25 ? '¼' : `${m}×`}</td>`;
+    return `<tr class="${flag}"><th>${typeChip(t)}</th>${mults.map(cell).join('')}<td class="sum ${weak ? 'neg' : ''}">${weak}</td><td class="sum ${resist ? 'pos' : ''}">${resist}</td></tr>`;
+  }).join('');
+
+  const attackTypes = new Set();
+  let pendingMoves = false;
+  for (const p of members) {
+    for (const m of buildFor(p).moves) {
+      if (!m) continue;
+      const info = getMoveInfo(m);
+      if (info === 'pending') pendingMoves = true;
+      else if (info && info.cls !== 'status') attackTypes.add(effectiveMoveType(p, info));
+    }
+  }
+  const coverage = TYPES.map((def) => {
+    const best = Math.max(0, ...[...attackTypes].map((a) => effectiveness(a, [def])));
+    return `<span class="cov ${best > 1 ? 'se' : best < 1 ? 'nve' : ''}" style="--c:${TYPE_COLORS[def]}" title="Best: ${best}×">${def}</span>`;
+  }).join('');
+
+  return `
+    <div class="scope tabs small">
+      <button class="${state.scope === 'team' ? 'on' : ''}" data-scope="team">Team</button>
+      <button class="${state.scope === 'all' ? 'on' : ''}" data-scope="all">Whole roster</button>
+      <span class="muted">${state.mode === 'target' ? 'using planned builds where they exist' : 'using in-game builds'}</span>
+    </div>
+
+    <section class="card">
+      <h3>VP plan</h3>
+      <ul class="cost-lines">
+        ${spendLines.map(({ p, c }) => `<li><a data-select="${p.id}">${esc(displayName(p))}</a><b>${c.total.toLocaleString()}</b></li>`).join('') || '<li class="muted">No planned spending</li>'}
+      </ul>
+      <details>
+        <summary class="muted">VP prices</summary>
+        <div class="cost-grid">
+          ${Object.entries(costs).map(([k, v]) => `<label>${k} <input type="number" min="0" data-root-path="settings.costs.${k}" data-type="number" value="${v}"></label>`).join('')}
+        </div>
+        ${state.data.settings.costsSource ? `<p class="hint">${esc(state.data.settings.costsSource)}</p>` : ''}
+      </details>
+    </section>
+
+    <section class="card">
+      <h3>Speed tiers</h3>
+      <table class="speed">
+        <thead><tr><th></th><th>Spe</th><th>+1</th><th>Tailwind</th></tr></thead>
+        <tbody>${speed.map(({ p, spe }) => `<tr><th><a data-select="${p.id}">${esc(p.nickname || p.species)}</a></th><td>${spe}</td><td>${Math.floor(spe * 1.5)}</td><td>${spe * 2}</td></tr>`).join('')}</tbody>
+      </table>
+      <p class="hint">Under Trick Room, the bottom of this list moves first.</p>
+    </section>
+
+    <section class="card">
+      <h3>Defensive matchups</h3>
+      <div class="table-scroll">
+        <table class="matchups">
+          <thead><tr><th></th>${members.map((p) => `<th title="${esc(p.species)}">${p.dexId ? `<img src="${sprite(formFor(p).spriteId)}" alt="${esc(p.species)}">` : esc(p.species.slice(0, 3))}</th>`).join('')}<th title="Weak">W</th><th title="Resist / immune">R</th></tr></thead>
+          <tbody>${defRows}</tbody>
+        </table>
+      </div>
+      <p class="hint">Red rows: 3+ members weak. Includes abilities like Flash Fire / Sap Sipper.</p>
+    </section>
+
+    <section class="card">
+      <h3>Offensive coverage ${pendingMoves ? '<span class="muted">(loading move data…)</span>' : ''}</h3>
+      <div class="coverage">${coverage}</div>
+      <p class="hint">Green = at least one damaging move hits that type super-effectively.</p>
+    </section>
+
+    <section class="card">
+      <h3>Team notes</h3>
+      <textarea rows="5" data-root-path="team.notes" placeholder="Game plan, leads, threats…">${esc(state.data.team.notes)}</textarea>
+    </section>`;
+}
+
+function focusKey(el) {
+  if (!el?.dataset) return null;
+  if (el.dataset.path) return `[data-path="${el.dataset.path}"]`;
+  if (el.dataset.rootPath) return `[data-root-path="${el.dataset.rootPath}"]`;
+  if (el.dataset.key) return `[data-key="${el.dataset.key}"]`;
+  return null;
+}
+
+function render() {
+  if (!state.data) return;
+  const active = document.activeElement;
+  const key = focusKey(active);
+  const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+  const addValue = document.querySelector('[data-key="add-species"]')?.value ?? '';
+  const scrollMain = document.querySelector('main')?.scrollTop ?? 0;
+  const scrollAnalysis = document.querySelector('.analysis')?.scrollTop ?? 0;
+
+  document.getElementById('app').innerHTML = `
+    ${header()}
+    <div class="layout">
+      <aside class="sidebar">${sidebar()}</aside>
+      <main>${detail()}</main>
+      <section class="analysis">${analysis()}</section>
+    </div>
+    <datalist id="items">${ITEMS.map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
+
+  document.querySelector('[data-key="add-species"]').value = addValue;
+  document.querySelector('main').scrollTop = scrollMain;
+  document.querySelector('.analysis').scrollTop = scrollAnalysis;
+  if (key) {
+    const el = document.querySelector(key);
+    if (el) {
+      el.focus({ preventScroll: true });
+      if (sel && el.setSelectionRange && el.type !== 'number') {
+        try {
+          el.setSelectionRange(sel[0], sel[1]);
+        } catch {}
+      }
+    }
+  }
+}
+
+let renderQueued = false;
+function requestRender() {
+  if (state.pointerDown) {
+    state.pendingRender = true;
+    return;
+  }
+  if (renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => {
+    renderQueued = false;
+    render();
+  }, 0);
+}
+
+// ---------- events ----------
+
+const CONFIRM_KEY = (path) => path.match(/^current\.(ability|item|nature|statPoints|moves\.\d)/)?.[1] ?? null;
+
+function applyField(el) {
+  const p = selected();
+  const rootPath = el.dataset.rootPath;
+  const path = el.dataset.path;
+  let value = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.type === 'number') value = value === '' ? 0 : Number(value);
+  if (el.dataset.type === 'list') value = value.split(',').map((s) => s.trim()).filter(Boolean);
+
+  if (rootPath) {
+    setPath(state.data, rootPath, value);
+  } else if (path && p) {
+    if (path === 'types.1' && !value) p.types = [p.types[0]];
+    else setPath(p, path, value);
+    const ck = CONFIRM_KEY(path);
+    if (ck) {
+      if (ck.startsWith('moves.')) p.confirmed.moves[Number(ck.split('.')[1])] = true;
+      else p.confirmed[ck] = true;
+    }
+  } else {
+    return false;
+  }
+  markEdited();
+  return true;
+}
+
+document.addEventListener('pointerdown', () => (state.pointerDown = true), true);
+document.addEventListener('pointerup', () => {
+  setTimeout(() => {
+    state.pointerDown = false;
+    if (state.pendingRender) {
+      state.pendingRender = false;
+      requestRender();
+    }
+  }, 0);
+}, true);
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!applyField(el)) return;
+  if (el.dataset.type === 'number' || el.type === 'checkbox' || el.tagName === 'SELECT') requestRender();
+  else renderSync();
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.path || e.target.dataset.rootPath) requestRender();
+});
+
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest('[data-add-form]');
+  if (!form) return;
+  e.preventDefault();
+  const species = form.species.value.trim();
+  const status = form.status.value;
+  form.species.value = '';
+  addPokemon(species, status);
+});
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-mode], [data-scope], [data-action]');
+  if (!t) return;
+  const p = selected();
+
+  if (t.dataset.confirm) {
+    const k = t.dataset.confirm;
+    if (k.startsWith('moves.')) {
+      const i = Number(k.split('.')[1]);
+      p.confirmed.moves[i] = !p.confirmed.moves[i];
+    } else {
+      p.confirmed[k] = !p.confirmed[k];
+    }
+    markEdited();
+  } else if (t.dataset.teamToggle) {
+    e.stopPropagation();
+    const id = t.dataset.teamToggle;
+    const members = state.data.team.members;
+    if (members.includes(id)) members.splice(members.indexOf(id), 1);
+    else if (teamIds().length >= 6) return toast('Team already has 6. Unstar someone first.');
+    else members.push(id);
+    markEdited();
+  } else if (t.dataset.select) {
+    state.selectedId = t.dataset.select;
+  } else if (t.dataset.mode) {
+    state.mode = t.dataset.mode;
+  } else if (t.dataset.scope) {
+    state.scope = t.dataset.scope;
+  } else if (t.dataset.action === 'toggle-mega') {
+    state.showMega = !state.showMega;
+  } else if (t.dataset.action === 'start-plan') {
+    p.target = { ...structuredClone(p.current), buyMegaStone: false, useTrainingTicket: false };
+    markEdited();
+  } else if (t.dataset.action === 'discard-plan') {
+    if (!confirm(`Discard the planned changes for ${p.species}?`)) return;
+    p.target = null;
+    markEdited();
+  } else if (t.dataset.action === 'apply-plan') {
+    const { total } = planCost(p);
+    if (!confirm(`Mark ${displayName(p)}'s plan as done in-game?\n\nThis copies the plan into the in-game build, marks it confirmed, and deducts ${total.toLocaleString()} VP.`)) return;
+    const { buyMegaStone, useTrainingTicket, ...build } = p.target;
+    p.current = normalizeBuild(structuredClone(build));
+    p.confirmed = { ability: true, item: true, nature: true, moves: [true, true, true, true], statPoints: true };
+    if (p.status === 'candidate') p.status = 'owned';
+    state.data.settings.vp = (Number(state.data.settings.vp) || 0) - total;
+    p.target = null;
+    state.mode = 'current';
+    markEdited();
+  } else if (t.dataset.action === 'remove') {
+    if (!confirm(`Remove ${displayName(p)} from the roster?`)) return;
+    state.data.pokemon = allPokemon().filter((x) => x.id !== p.id);
+    state.data.team.members = state.data.team.members.filter((id) => id !== p.id);
+    state.selectedId = null;
+    normalize();
+    markEdited();
+  }
+  requestRender();
+});
+
+window.addEventListener('focusout', () => setTimeout(() => {
+  if (!document.activeElement?.matches?.('input, textarea, select')) poll();
+}, 50));
+
+await load();
+render();
+setInterval(poll, 1500);
+setInterval(renderSync, 15000);

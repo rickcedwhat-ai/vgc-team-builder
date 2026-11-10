@@ -1,0 +1,120 @@
+import http from 'node:http';
+import { readFile, writeFile, stat, mkdir, readdir, unlink, rename } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT) || 5188;
+const dataFile = path.join(root, 'data', 'roster.json');
+const historyDir = path.join(root, 'data', 'history');
+const publicDir = path.join(root, 'public');
+const MAX_HISTORY = 100;
+const SNAPSHOT_INTERVAL_MS = 60_000;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+let lastSnapshotAt = 0;
+
+async function mtimeOf(file) {
+  return String((await stat(file)).mtimeMs);
+}
+
+async function snapshot(raw) {
+  const now = Date.now();
+  if (now - lastSnapshotAt < SNAPSHOT_INTERVAL_MS) return;
+  lastSnapshotAt = now;
+  await mkdir(historyDir, { recursive: true });
+  const stamp = new Date(now).toISOString().replace(/[:.]/g, '-');
+  await writeFile(path.join(historyDir, `roster-${stamp}.json`), raw);
+  const files = (await readdir(historyDir)).filter((f) => f.endsWith('.json')).sort();
+  const stale = files.slice(0, Math.max(0, files.length - MAX_HISTORY));
+  await Promise.all(stale.map((f) => unlink(path.join(historyDir, f))));
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, body, headers = {}) {
+  res.writeHead(status, { 'content-type': MIME['.json'], 'cache-control': 'no-store', ...headers });
+  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+}
+
+async function handleRoster(req, res) {
+  if (req.method === 'GET') {
+    const [raw, mtime] = await Promise.all([readFile(dataFile, 'utf8'), mtimeOf(dataFile)]);
+    return sendJson(res, 200, raw, { 'x-roster-mtime': mtime });
+  }
+
+  if (req.method === 'PUT') {
+    const baseMtime = req.headers['x-base-mtime'];
+    const currentMtime = await mtimeOf(dataFile);
+    if (baseMtime && baseMtime !== currentMtime) {
+      return sendJson(res, 409, { error: 'roster.json changed on disk since you loaded it' }, { 'x-roster-mtime': currentMtime });
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(await readBody(req));
+    } catch {
+      return sendJson(res, 400, { error: 'invalid JSON' });
+    }
+
+    await snapshot(await readFile(dataFile, 'utf8'));
+    parsed.updatedAt = new Date().toISOString();
+    parsed.updatedBy = 'ui';
+    const out = JSON.stringify(parsed, null, 2) + '\n';
+    const tmp = `${dataFile}.tmp`;
+    await writeFile(tmp, out);
+    await rename(tmp, dataFile);
+    return sendJson(res, 200, out, { 'x-roster-mtime': await mtimeOf(dataFile) });
+  }
+
+  return sendJson(res, 405, { error: 'method not allowed' });
+}
+
+async function serveStatic(req, res) {
+  const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const rel = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+  const file = path.join(publicDir, rel);
+  if (!file.startsWith(publicDir)) {
+    res.writeHead(403);
+    return res.end();
+  }
+  try {
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(body);
+  } catch {
+    res.writeHead(404);
+    res.end('Not found');
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const { pathname } = new URL(req.url, 'http://x');
+    if (pathname === '/api/roster') return await handleRoster(req, res);
+    if (pathname === '/api/roster/mtime') return sendJson(res, 200, { mtime: await mtimeOf(dataFile) });
+    return await serveStatic(req, res);
+  } catch (err) {
+    console.error(err);
+    sendJson(res, 500, { error: String(err?.message ?? err) });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`VGC Team Builder running at http://localhost:${PORT}`);
+});

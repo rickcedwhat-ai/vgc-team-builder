@@ -1,0 +1,11 @@
+{
+  "name": "vgc-team-builder",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared roster + team planner for Pokémon Champions VGC",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs"
+  }
+}

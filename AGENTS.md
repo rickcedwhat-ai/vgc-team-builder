@@ -1,0 +1,22 @@
+# VGC Team Builder
+
+Shared source of truth for the user's Pokémon Champions roster. The user edits it in the browser UI; agents edit `data/roster.json` directly. The UI polls the file every ~1.5s and reloads when it changes, so both sides always see the same data.
+
+- Run: `npm run dev` (http://localhost:5188, override with `PORT`). Zero dependencies.
+- The server refuses UI saves that would overwrite a newer file on disk (409), so agent edits are never clobbered.
+- Every UI save snapshots the previous file into `data/history/` (at most one per minute, last 100 kept).
+
+## Editing `data/roster.json` as an agent
+
+- Set `"updatedBy": "agent"` and bump `"updatedAt"` (ISO string) whenever you edit.
+- Keep the JSON valid and formatted with 2-space indentation.
+- Each Pokémon has `current` (what's in-game now) and an optional `target` (planned changes). VP costs of a plan are computed by the UI from the diff between them, using `settings.costs`.
+- `confirmed` tracks which `current` fields the user has verified. Anything not confirmed is an agent guess. When the user tells you a real value, set it in `current` and flip the matching `confirmed` flag to `true`. Never mark a guess as confirmed.
+- `status`: `owned` | `home` (transferred from Pokémon HOME, free) | `trial` (7-day loan, can't be trained) | `candidate` (not recruited yet; adds `costs.recruit` to the plan).
+- `team.members` is an ordered list of up to 6 Pokémon ids.
+
+## Champions mechanics
+
+- Level 50, IVs fixed. Stat points (SP) replace EVs: 66 total, max 32 per stat.
+- HP = base + SP + 75. Other stats = floor((base + SP + 20) × nature), with nature 1.1 / 0.9 / 1.
+- VP prices vary between sources; they live in `settings.costs` and are editable in the UI.

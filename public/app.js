@@ -1,7 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue,
+  priorityOf, orderClue, damageClue, withStatus,
 } from './battle.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
@@ -1305,8 +1305,8 @@ function matchupCard() {
 
 function newBattle() {
   return {
-    step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, turn: 1, log: [],
-    tailwind: 0, theirTailwind: 0, trickRoom: 0, result: null, note: '',
+    step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, maxHp: {}, status: {}, turn: 1, log: [],
+    tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, result: null, note: '',
   };
 }
 
@@ -1322,8 +1322,11 @@ const NO_TARGET = new Set([
 ]);
 // Field effects: battle key -> [label, turns it lasts, counting the turn it goes up].
 const EFFECTS = { tailwind: ['Your Tailwind', 4], theirTailwind: ['Their Tailwind', 4], trickRoom: ['Trick Room', 5] };
+const WEATHER_TURNS = 5;
+const STATUSES = { brn: 'Burned', par: 'Paralyzed', psn: 'Poisoned', tox: 'Badly poisoned', slp: 'Asleep', frz: 'Frozen' };
 
 const hpOf = (tag) => state.data.battle.hp[tag] ?? 100;
+const round2 = (n) => Math.round(n * 100) / 100;
 const monSprite = (p) => sprite(formFor(p).spriteId);
 
 function battleCtx() {
@@ -1342,16 +1345,37 @@ function battleCtx() {
       }).filter(Boolean);
       f.moves = known.length >= 4 ? known : [...known, ...f.moves.filter((mv) => !revealed.includes(mv.name))];
     }
-    return { key, tag, info, f, revealed };
+    return { key, tag, info, f: withStatus(f, b.status[tag]), revealed };
   });
   const infos = opps.map((o) => o.info).filter((o) => o.attacks);
   const fixed = state.weather !== 'auto';
   const weather = fixed ? weatherFor(lineup, infos) : autoWeather(lineup, infos).theirs ?? null;
+  // Once the battle is on, the weather is whatever is up on the field.
+  const live = b.step === 'play' || b.step === 'done';
   return {
-    b, plan, lineup, opps, wctx: { fixed, weather },
-    mine: lineup.map((p) => ({ p, tag: `you:${p.id}`, f: ourFighter(p) })),
+    b, plan, lineup, opps, wctx: live ? { fixed: true, weather: b.weather?.kind ?? null } : { fixed, weather },
+    mine: lineup.map((p) => {
+      const tag = `you:${p.id}`;
+      return { p, tag, f: withStatus(ourFighter(p), b.status[tag], b.maxHp[tag]) };
+    }),
     tw: b.tailwind > 0, ttw: b.theirTailwind > 0, tr: b.trickRoom > 0,
   };
+}
+
+const maxHpOf = (ctx, tag) => ctx.mine.find((m) => m.tag === tag)?.f.stats.hp ?? null;
+const rawHp = (ctx, tag, pct = hpOf(tag)) => Math.round((pct * maxHpOf(ctx, tag)) / 100);
+// Ours as real HP (always visible in game), theirs as %.
+const hpShort = (ctx, tag, pct = hpOf(tag)) => (maxHpOf(ctx, tag) ? `${rawHp(ctx, tag, pct)} HP` : `${Math.round(pct)}%`);
+
+// The slowest weather setter on the field goes last, so its weather is the one that stays.
+function leadWeather(ctx, b) {
+  const on = [
+    ...b.field.you.map((id) => ctx.mine.find((m) => m.p.id === id)),
+    ...b.field.them.map((k) => ctx.opps.find((o) => o.key === k)),
+  ].filter((x) => x?.f?.weather);
+  if (!on.length) return null;
+  const last = on.sort((a, c) => speedOf(c.f) - speedOf(a.f)).at(-1);
+  return { kind: last.f.weather, turns: WEATHER_TURNS };
 }
 
 const duelCtx = (ctx, m, o) => ({
@@ -1550,7 +1574,7 @@ function hitTables(ctx, ours, theirs) {
   const cell = (h, tag) => `<td class="${h?.pct >= hpOf(tag) ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
   const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m, o)), o.tag)).join('')}</tr>`).join('');
   const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m, o)), m.tag)).join('')}</tr>`).join('');
-  const head = (xs) => xs.map((x) => `<th>${esc(x.f.name)}${hpOf(x.tag) < 100 ? ` <small>${hpOf(x.tag)}%</small>` : ''}</th>`).join('');
+  const head = (xs) => xs.map((x) => `<th>${esc(x.f.name)}${hpOf(x.tag) < 100 ? ` <small>${hpShort(ctx, x.tag)}</small>` : ''}</th>`).join('');
   return `
     <div class="t1-tables">
       <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${head(theirs)}</tr></thead><tbody>${yourHits}</tbody></table></div>
@@ -1594,7 +1618,7 @@ function turnClues(ctx, entries) {
       const weather = a.side === 'you' ? duelWeather(a.f, def.f, ctx.wctx) : duelWeather(def.f, a.f, ctx.wctx);
       const c = damageClue(a.f, def.f, a.move, v.drop, v.left, { weather });
       if (!c) continue;
-      const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${v.drop}% to ${esc(def.f.name)}, expected ~${Math.round(c.expected)}%`;
+      const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${Math.round(v.drop)}% to ${esc(def.f.name)}, expected ~${Math.round(c.expected)}%`;
       if (c.kind === 'less' && v.left + v.drop >= 100 && v.left <= 10 && c.expected >= 100) out.add(`${head}: it hung on, so likely a Focus Sash or Sturdy (gone now).`);
       else if (a.side === 'them') out.add(`${head}: ${c.kind === 'more' ? 'likely a Choice Band/Specs, Life Orb, a stat boost or a crit.' : 'a weaker set than usual, or your Intimidate, screens or a resist berry.'}`);
       else out.add(`${head}: ${c.kind === 'more' ? 'less bulky than the usual set (or a crit).' : 'a bulkier spread, Assault Vest, a resist berry, or Intimidate/screens on their side.'}`);
@@ -1606,7 +1630,8 @@ function turnClues(ctx, entries) {
 function logLine(ctx, e, i) {
   const hits = Object.entries(e.dmg ?? {});
   const onlyTarget = hits.length === 1 && hits[0][0] === e.target;
-  const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${v.drop}%${v.left === 0 ? ' (KO)' : ''}`).join(', ');
+  const lost = (k, v) => (maxHpOf(ctx, k) ? `${rawHp(ctx, k, v.drop)} HP` : `${Math.round(v.drop)}%`);
+  const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}`).join(', ');
   return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}">
     <span><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(tagName(ctx, e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span>
     <button class="x" data-bt-undo="${i}" title="Remove from the log">×</button>
@@ -1620,7 +1645,8 @@ function learnableMoves(o) {
 }
 
 function moveAdder(o, shown) {
-  const opts = learnableMoves(o).filter((n) => !shown.includes(n));
+  const common = (o.info.meta?.moves ?? []).map((mv) => mv.name);
+  const opts = [...new Set([...common, ...learnableMoves(o)])].filter((n) => !shown.includes(n));
   return `
     <form class="mv-add" data-bt-add-form="${esc(o.tag)}">
       <input data-key="bt-add" list="bt-learn" value="${esc(state.btAddText ?? '')}" placeholder="Type a move…" autocomplete="off" spellcheck="false">
@@ -1664,7 +1690,7 @@ function stepPlay(ctx) {
   const act = (a, side, key) => `data-bt-act="${a}" data-bt-side="${side}" data-bt-key="${esc(key)}"`;
   const theirChips = (o) => {
     if (o.revealed.length >= 4 || !o.info.meta) return o.revealed;
-    return [...o.revealed, ...o.info.meta.moves.map((mv) => mv.name).filter((n) => !o.revealed.includes(n))].slice(0, Math.max(6, o.revealed.length));
+    return [...o.revealed, ...o.info.meta.moves.map((mv) => mv.name).filter((n) => !o.revealed.includes(n))].slice(0, 4);
   };
   const fieldCard = (side, x) => {
     const you = side === 'you';
@@ -1674,19 +1700,39 @@ function stepPlay(ctx) {
     const moves = you ? buildFor(x.p).moves.filter(Boolean) : theirChips(x);
     const key = you ? x.p.id : x.key;
     const aim = aiming && aiming.by !== x.tag;
+    const st = b.status[x.tag];
+    const tag = esc(x.tag);
+    const fill = `<i style="width:${hp}%"></i>`;
+    const hpCls = `hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}`;
+    const hpRow = you
+      ? `<div class="${hpCls}">${fill}</div>
+         <label class="hp-num" title="Its HP right now"><input type="number" min="0" max="${x.f.stats.hp}" value="${rawHp(ctx, x.tag)}" data-key="bt-hp-${tag}" data-bt-hpraw="${tag}"><span>/ ${x.f.stats.hp}</span></label>`
+      : `<div class="${hpCls}" data-bt-hp="${tag}" data-at="Click to set" title="Click where its HP bar is now (far left = fainted)">${fill}<em></em></div>
+         <label class="hp-num" title="Its HP % right now"><input type="number" min="0" max="100" value="${Math.round(hp)}" data-key="bt-hp-${tag}" data-bt-hppct="${tag}"><span>%</span></label>`;
+    const menu = state.btMenu !== x.tag ? '' : `
+      <div class="fd-menu">
+        <div class="fd-menu-row">
+          <button class="small" ${act('out', side, key)} title="Goes to the back">Switch out</button>
+          <button class="small fd-faint" ${act('faint', side, key)}>Fainted</button>
+        </div>
+        <span class="sp-label">Status</span>
+        <div class="fd-menu-row">${Object.entries(STATUSES).map(([k, label]) => `<button class="small st st-${k} ${st === k ? 'on' : ''}" data-bt-status="${k}" data-bt-tag="${tag}">${label}</button>`).join('')}</div>
+        ${you ? `<label class="fd-maxhp">Max HP <input type="number" min="1" value="${x.f.stats.hp}" data-key="bt-max-${tag}" data-bt-maxhp="${tag}"><small>build: ${statsFor(x.p).hp}</small></label>` : ''}
+      </div>`;
     return `
       <div class="fd-mon ${aim ? 'aim' : ''}">
         <div class="fd-top">
           <img src="${(you ? monSprite(x.p) : x.info.sprite) ?? ''}" alt="">
-          <div><b>${esc(name)}</b><small>Speed ${spe ?? '?'}</small></div>
+          <div class="fd-name"><b>${esc(name)}${st ? `<span class="st st-${st}" title="${STATUSES[st]}">${st.toUpperCase()}</span>` : ''}</b><small>Speed ${spe ?? '?'}</small></div>
+          <button class="fd-menu-btn ${menu ? 'on' : ''}" data-bt-menu="${tag}" title="Switch out, fainted, status${you ? ', max HP' : ''}">⋯</button>
         </div>
-        <div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}" data-bt-hp="${esc(x.tag)}" data-at="Click to set HP" title="Click where its HP bar is now (far left = fainted)"><i style="width:${hp}%"></i><em></em><span>${hp}%</span></div>
+        ${menu}
+        <div class="hp-row">${hpRow}</div>
         <div class="fd-moves">
-          ${moves.map((mv) => `<button class="mv ${!you && x.revealed.includes(mv) ? 'seen' : ''}" data-bt-by="${esc(x.tag)}" data-bt-move="${esc(mv)}" title="Log: ${esc(name)} used ${esc(mv)}">${esc(mv)}</button>`).join('')}
-          ${you ? '' : state.btAdding === x.tag ? moveAdder(x, moves) : `<button class="mv more" data-bt-add-open="${esc(x.tag)}" title="Type a move that isn't listed">+ Move</button>`}
+          ${moves.map((mv) => `<button class="mv ${!you && x.revealed.includes(mv) ? 'seen' : ''}" data-bt-by="${tag}" data-bt-move="${esc(mv)}" title="Log: ${esc(name)} used ${esc(mv)}">${esc(mv)}</button>`).join('')}
+          ${you || moves.length > 4 || x.revealed.length >= 4 ? '' : state.btAdding === x.tag ? moveAdder(x, moves) : `<button class="mv more" data-bt-add-open="${tag}" title="Type a move that isn't listed">+ Other move</button>`}
         </div>
-        ${aim ? `<button class="fd-target" data-bt-target="${esc(x.tag)}">Hit by ${esc(aiming.move)}</button>` : ''}
-        <div class="fd-acts"><button class="small" ${act('out', side, key)} title="Switched out: goes to the back">Switch</button><button class="small fd-faint" ${act('faint', side, key)}>Fainted</button></div>
+        ${aim ? `<button class="fd-target" data-bt-target="${tag}">Hit by ${esc(aiming.move)}</button>` : ''}
       </div>`;
   };
   const empty = '<div class="fd-mon empty"><span>Empty</span><small>Click who comes in</small></div>';
@@ -1703,13 +1749,18 @@ function stepPlay(ctx) {
     </div>`;
 
   const ourSlots = [0, 1].map((i) => (mineBy(F.you[i]) ? fieldCard('you', mineBy(F.you[i])) : empty)).join('');
-  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip('in', 'you', m.p.id, m.f.name, monSprite(m.p), hpOf(m.tag) < 100 ? `${hpOf(m.tag)}%` : '')).join('');
+  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip('in', 'you', m.p.id, m.f.name, monSprite(m.p), hpOf(m.tag) < 100 ? hpShort(ctx, m.tag) : '')).join('');
   const ourOut = ctx.mine.filter((m) => fainted.has(m.tag)).map((m) => chip('revive', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
   const theirSlots = [0, 1].map((i) => (oppBy(F.them[i]) ? fieldCard('them', oppBy(F.them[i])) : empty)).join('');
-  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip('in', 'them', o.key, o.info.name, o.info.sprite, !seen.has(o.key) ? 'not seen' : hpOf(o.tag) < 100 ? `${hpOf(o.tag)}%` : '')).join('');
+  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip('in', 'them', o.key, o.info.name, o.info.sprite, !seen.has(o.key) ? 'not seen' : hpOf(o.tag) < 100 ? hpShort(ctx, o.tag) : '')).join('');
   const theirOut = ctx.opps.filter((o) => fainted.has(o.tag)).map((o) => chip('revive', 'them', o.key, o.info.name, o.info.sprite)).join('');
   const notBrought = seen.size >= 4 ? ctx.opps.filter((o) => !seen.has(o.key)).map((o) => esc(o.info.name)) : [];
   const effects = Object.entries(EFFECTS).map(([k, [label, n]]) => `<button class="small ${b[k] ? 'on' : ''}" data-bt-effect="${k}" title="${b[k] ? 'Click to turn off' : `Click when it goes up (lasts ${n} turns)`}">${label}${b[k] ? `: ${b[k]} turn${b[k] === 1 ? '' : 's'} left` : ''}</button>`).join('');
+  const turnsLeft = (n) => `${n} turn${n === 1 ? '' : 's'} left`;
+  const weather = Object.entries(WEATHER).map(([k, w]) => {
+    const on = b.weather?.kind === k;
+    return `<button class="small wx ${on ? 'on' : ''}" data-bt-weather="${k}" title="${on ? 'Click to clear the weather' : `Click when ${w.label.toLowerCase()} goes up (lasts ${WEATHER_TURNS} turns)`}">${w.icon}${on ? ` ${w.label}: ${turnsLeft(b.weather.turns)}` : ''}</button>`;
+  }).join('');
 
   const oursOn = F.you.map(mineBy).filter(Boolean);
   const theirsOn = F.them.map(oppBy).filter((o) => o?.f);
@@ -1752,13 +1803,13 @@ function stepPlay(ctx) {
     <section class="card field-card">
       <div class="bt-head">
         <h3>Field <span class="muted">turn ${b.turn}</span></h3>
-        <div class="effects">${effects}</div>
+        <div class="effects">${effects}<span class="fx-sep"></span>${weather}</div>
       </div>
       <div class="fd-sides">
         ${side('You', 'you', ourSlots, ourBack, ourOut)}
         ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
       </div>
-      <p class="hint">Each turn, tap the moves in the order they were used, then click the target's HP bar where it is now: that logs both who was hit and how hard. Far left on the bar means fainted. Tailwind and Trick Room count down when you end the turn.</p>
+      <p class="hint">Each turn, tap the moves in the order they were used, then update the HP of whoever got hit: type your Pokémon's HP, and click their HP bar (or type the %). That logs both who was hit and how hard; 0 means fainted. ⋯ has switching, fainting and status. Tailwind, Trick Room and weather count down when you end the turn; weather goes up by itself when a setter comes in or a weather move is logged.</p>
     </section>
     <section class="card turn-card">
       <div class="bt-head">
@@ -1773,7 +1824,7 @@ function stepPlay(ctx) {
         <div>
           <h4>What happened</h4>
           ${aiming ? `<p class="aim-hint">Who did ${esc(tagName(ctx, aiming.by))}'s ${esc(aiming.move)} hit? Press “Hit by” on it or click its HP bar. <button class="link" data-bt-target="">Skip</button></p>` : ''}
-          <ol class="turn-log">${now.map(([e, i]) => logLine(ctx, e, i)).join('') || '<li class="muted">Nothing logged yet: tap the moves in order, and after each hit click the HP bar of whoever took it.</li>'}</ol>
+          <ol class="turn-log">${now.map(([e, i]) => logLine(ctx, e, i)).join('') || '<li class="muted">Nothing logged yet: tap the moves in order, and after each hit update the HP of whoever took it.</li>'}</ol>
           ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
           ${earlier}
         </div>
@@ -1864,6 +1915,7 @@ function faint(b, tag) {
   b.field[side] = b.field[side].filter((k) => k !== key);
   if (!b.fainted.includes(tag)) b.fainted = [...b.fainted, tag];
   b.hp[tag] = 0;
+  delete b.status[tag];
 }
 
 // Set HP and, if the last logged move this turn hit it, record the target and damage on that move.
@@ -1876,7 +1928,7 @@ function setHp(b, tag, v) {
     if (last.target === undefined && needsTarget(ctx, last)) last.target = tag;
     const before = last.dmg?.[tag] ? last.dmg[tag].left + last.dmg[tag].drop : prev;
     const dmg = { ...(last.dmg ?? {}) };
-    if (before - v > 0) dmg[tag] = { drop: before - v, left: v };
+    if (before - v > 0) dmg[tag] = { drop: round2(before - v), left: v };
     else delete dmg[tag];
     last.dmg = dmg;
   }
@@ -1884,9 +1936,14 @@ function setHp(b, tag, v) {
 }
 
 function logMove(b, by, move) {
-  b.log.push({ turn: b.turn, by, move });
+  const e = { turn: b.turn, by, move };
   if (move === 'Tailwind') b[by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = EFFECTS.tailwind[1];
   if (move === 'Trick Room') b.trickRoom = b.trickRoom ? 0 : EFFECTS.trickRoom[1];
+  if (WEATHER_MOVES[move]) {
+    e.prevWeather = b.weather;
+    b.weather = { kind: WEATHER_MOVES[move], turns: WEATHER_TURNS };
+  }
+  b.log.push(e);
 }
 
 function undoLog(b, i) {
@@ -1899,10 +1956,31 @@ function undoLog(b, i) {
       const key = k.slice(k.indexOf(':') + 1);
       if (b.field[side].length < 2 && !b.field[side].includes(key)) b.field[side].push(key);
     } else if (b.fainted.includes(k)) continue;
-    b.hp[k] = Math.min(100, hpOf(k) + v.drop);
+    b.hp[k] = Math.min(100, round2(hpOf(k) + v.drop));
   }
   if (e.move === 'Tailwind') b[e.by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = 0;
   if (e.move === 'Trick Room') b.trickRoom = b.trickRoom ? 0 : EFFECTS.trickRoom[1];
+  if ('prevWeather' in e) b.weather = e.prevWeather;
+}
+
+// Typed HP (ours in real HP, theirs in %) and max HP overrides.
+function battleInput(el) {
+  const b = state.data.battle;
+  const d = el.dataset;
+  const n = Number(el.value);
+  if (el.value === '' || !Number.isFinite(n)) return requestRender();
+  const ctx = battleCtx();
+  if (d.btMaxhp) {
+    const m = ctx.mine.find((x) => x.tag === d.btMaxhp);
+    if (!m) return;
+    if (n < 1 || Math.round(n) === statsFor(m.p).hp) delete b.maxHp[d.btMaxhp];
+    else b.maxHp[d.btMaxhp] = Math.round(n);
+  } else if (d.btHpraw) {
+    const max = maxHpOf(ctx, d.btHpraw);
+    setHp(b, d.btHpraw, round2((Math.max(0, Math.min(max, n)) / max) * 100));
+  } else setHp(b, d.btHppct, Math.max(0, Math.min(100, Math.round(n))));
+  markEdited();
+  requestRender();
 }
 
 function battleClick(t, e) {
@@ -1915,6 +1993,7 @@ function battleClick(t, e) {
       const fresh = !b.fainted.length && !b.seen.length && !b.log.length;
       if (fresh || !b.field.you.length) b.field.you = plan ? plan.slots.slice(0, 2).filter(Boolean) : [];
       if (fresh || !b.field.them.length) b.field.them = [...b.leads];
+      if (fresh) b.weather = leadWeather(battleCtx(), b);
     }
   } else if (d.battlePlan !== undefined) {
     state.data.team.activePlan = Number(d.battlePlan);
@@ -1938,13 +2017,24 @@ function battleClick(t, e) {
     if (last) last.target = d.btTarget || null;
   } else if (d.btUndo !== undefined) undoLog(b, Number(d.btUndo));
   else if (d.btEffect) b[d.btEffect] = b[d.btEffect] ? 0 : EFFECTS[d.btEffect][1];
-  else if (d.action === 'end-turn') {
+  else if (d.btWeather) b.weather = b.weather?.kind === d.btWeather ? null : { kind: d.btWeather, turns: WEATHER_TURNS };
+  else if (d.btMenu !== undefined) {
+    state.btMenu = state.btMenu === d.btMenu ? null : d.btMenu;
+    requestRender();
+    return true;
+  } else if (d.btStatus) {
+    if (b.status[d.btTag] === d.btStatus) delete b.status[d.btTag];
+    else b.status[d.btTag] = d.btStatus;
+    state.btMenu = null;
+  } else if (d.action === 'end-turn') {
     b.turn += 1;
     for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
+    if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
   } else if (d.btAct) {
     const { btSide: side, btKey: key } = d;
     const tag = `${side}:${key}`;
     const live = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
+    state.btMenu = null;
     if (d.btAct === 'in') {
       if (live.length >= 2) {
         toast('Both spots are taken: switch one out or mark it fainted first');
@@ -1952,6 +2042,9 @@ function battleClick(t, e) {
       }
       b.field[side] = [...live, key];
       if (side === 'them' && !b.leads.includes(key) && !b.seen.includes(key)) b.seen = [...b.seen, key];
+      const ctx = battleCtx();
+      const x = side === 'you' ? ctx.mine.find((m) => m.p.id === key) : ctx.opps.find((o) => o.key === key);
+      if (x?.f?.weather && b.weather?.kind !== x.f.weather) b.weather = { kind: x.f.weather, turns: WEATHER_TURNS };
     } else if (d.btAct === 'out') b.field[side] = live.filter((k) => k !== key);
     else if (d.btAct === 'faint') faint(b, tag);
     else if (d.btAct === 'revive') {
@@ -2546,7 +2639,16 @@ document.addEventListener('mousemove', (e) => {
   bar.dataset.at = v ? `Set to ${v}%` : 'Fainted';
 });
 
+document.addEventListener('click', (e) => {
+  if (state.btMenu && !e.target.closest('.fd-menu, [data-bt-menu]')) {
+    state.btMenu = null;
+    requestRender();
+  }
+});
+
 document.addEventListener('change', (e) => {
+  const d = e.target.dataset;
+  if (d.btHpraw || d.btHppct || d.btMaxhp) return battleInput(e.target);
   if (e.target.dataset.path || e.target.dataset.rootPath) requestRender();
 });
 
@@ -2565,7 +2667,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-weather], [data-bt-move], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -2737,6 +2839,8 @@ function quizKey(e) {
 
 document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.key === 'opp-add') return oppKey(e);
+  const bd = e.target.dataset ?? {};
+  if ((bd.btHpraw || bd.btHppct || bd.btMaxhp) && e.key === 'Enter') return e.target.blur();
   if (e.target.dataset?.key === 'bt-add' && e.key === 'Escape') {
     state.btAdding = null;
     return requestRender();

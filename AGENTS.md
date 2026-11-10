@@ -18,9 +18,11 @@ Shared source of truth for the user's Pokémon Champions roster. The user edits 
 - `team.members` is an ordered list of up to 6 Pokémon ids.
 - `team.plans` holds bring-4 scenarios: `{ title, when, slots: [lead1, lead2, back1, back2], turn1 }` (slots are Pokémon ids). The Team overview page shows them as lineup cards; prefer adding a scenario over writing lineups into `team.notes`.
 - `team.activePlan` is the index of the plan picked for the current battle (or `null`). `opponent` is the list of species names seen at team preview (e.g. `["Garchomp", "Corviknight"]`). With both set, the UI scores each plan against the opponent and shows a matchup grid.
-- The Battle page walks through a match: team preview → pick your four (sets `team.activePlan`; Team overview only shows the plans) → their leads → battle → result. Its progress lives in `battle`: `{ step, leads, seen, field: { you, them }, fainted, hp, turn, log, tailwind, theirTailwind, trickRoom, result, note }`.
+- The Battle page walks through a match: team preview → pick your four (sets `team.activePlan`; Team overview only shows the plans) → their leads → battle → result. Its progress lives in `battle`: `{ step, leads, seen, field: { you, them }, fainted, hp, maxHp, status, turn, log, tailwind, theirTailwind, trickRoom, weather, result, note }`.
   - `leads` and `seen` are opponent species names; `field` is who is out right now (up to 2 per side: our ids, their species).
-  - Pokémon are tagged `you:<id>` / `them:<species>`. `fainted` lists tags; `hp` maps tags to remaining HP % (missing = 100).
+  - Pokémon are tagged `you:<id>` / `them:<species>`. `fainted` lists tags; `hp` maps tags to remaining HP % (missing = 100). The UI shows and takes our HP as real numbers (converted to %), theirs as %.
+  - `maxHp` maps our tags to a max HP override (missing = the build's HP). `status` maps tags to `brn` / `par` / `psn` / `tox` / `slp` / `frz`. Paralysis halves Speed and burn halves Attack in the math.
+  - `weather` is `null` or `{ kind: sun|rain|sand|snow, turns }` (5 turns). It goes up when a setter enters or a weather move is logged, ticks down at the end of a turn, and is the only weather the battle advice uses.
   - `turn` is the current turn number. `log` holds the moves in the order they happened: `{ turn, by, move, target?, dmg?: { <tag>: { drop, left } } }` (HP % lost and left). Their logged moves replace the guessed Smogon set in the advice.
   - `tailwind` / `theirTailwind` / `trickRoom` are turns left (0 = off; Tailwind starts at 4, Trick Room at 5, both counting the turn they're set) and tick down when a turn ends.
   - When the user reports a live battle, you can update `battle` (including `log` and `hp`) so the page follows along.

@@ -157,6 +157,17 @@ const hitsToKO = (pct, def, hp = 100) => {
   const n = Math.ceil(hp / pct - 1e-9);
   return n === 1 && def.endure && hp >= 100 ? 2 : n;
 };
+// Paralysis halves Speed, burn halves Attack (Guts gets 1.5× instead); a max HP override replaces the build's HP.
+export function withStatus(mon, status, maxHp) {
+  if (!mon || (!status && !maxHp)) return mon;
+  const stats = { ...mon.stats };
+  if (status === 'par') stats.spe = Math.floor(stats.spe / 2);
+  if (status && mon.ability === 'Guts') stats.atk = Math.floor(stats.atk * 1.5);
+  else if (status === 'brn') stats.atk = Math.floor(stats.atk / 2);
+  if (maxHp) stats.hp = maxHp;
+  return { ...mon, stats };
+}
+
 export const speedOf = (mon, tailwind = false) => mon.stats.spe * (mon.item === 'Choice Scarf' ? 1.5 : 1) * (tailwind ? 2 : 1);
 
 // The attacker's most damaging usable move against this defender: { move, pct } or null.

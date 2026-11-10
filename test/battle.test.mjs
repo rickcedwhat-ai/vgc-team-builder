@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats, speedOf, withStatus } from '../public/battle.js';
 import { ours, theirs, roster, plan } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -157,4 +157,19 @@ test('damageClue: much more or less damage than the usual set suggests', () => {
   assert.equal(damageClue(aero, ttar, slide, expected * 2, 100 - expected * 2)?.kind, 'more');
   assert.equal(damageClue(aero, ttar, slide, 5, 95)?.kind, 'less');
   assert.equal(damageClue(aero, ttar, slide, 5, 0), null);
+});
+
+test('status: paralysis halves Speed, burn halves physical damage only, max HP override changes the %', () => {
+  const ttar = ours('tyranitar');
+  const zard = theirs('Charizard');
+  const slide = ttar.moves.find((m) => m.name === 'Rock Slide');
+  assert.equal(speedOf(withStatus(ttar, 'par')), Math.floor(ttar.stats.spe / 2));
+  const burned = damage(withStatus(ttar, 'brn'), zard, slide);
+  assert.ok(Math.abs(burned / damage(ttar, zard, slide) - 0.5) < 0.05);
+  const whim = ours('whimsicott');
+  const moon = whim.moves.find((m) => m.name === 'Moonblast');
+  assert.equal(damage(withStatus(whim, 'brn'), zard, moon), damage(whim, zard, moon));
+  const hit = zard.moves.find((m) => m.power && m.cls !== 'status');
+  assert.ok(damage(zard, withStatus(whim, null, whim.stats.hp * 2), hit) < damage(zard, whim, hit));
+  assert.equal(withStatus(ttar, null), ttar);
 });

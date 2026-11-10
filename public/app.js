@@ -1078,7 +1078,7 @@ function oppChip(o, i) {
   const megaLine = megas.map((x) => `<div class="opp-mega" title="${esc(x.name)}: ${x.types.join('/')}, ${esc(x.ability)}">
       Mega ${x.pct}% · ${esc(x.ability)} ${x.types.join() === m.types.join() ? '' : x.types.map((t) => typeIcon(t)).join('')}</div>`).join('');
   const moveRow = (mv) => `<li style="--c:${TYPE_COLORS[mv.type]}" title="${esc(mv.type)} · ${esc(mv.cat)}${mv.power ? ` · ${mv.power} BP` : ''}">
-      <span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b></li>`;
+      ${typeIcon(mv.type)}<span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b></li>`;
   const top4 = m?.moves.slice(0, 4) ?? [];
   const extra = m ? o.attacks.filter((a) => !top4.some((t) => t.name === a.name || (t.cat !== 'Status' && t.type === a.type))) : [];
   const ability = m?.abilities[0];
@@ -1092,7 +1092,7 @@ function oppChip(o, i) {
       ${megaLine}
       ${m ? `
         <ul class="opp-moves">${top4.map(moveRow).join('')}</ul>
-        ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `${esc(a.name)} ${Math.round(a.pct)}%`).join(', ')}</div>` : ''}
+        ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `${typeIcon(a.type)} ${esc(a.name)} ${Math.round(a.pct)}%`).join(', ')}</div>` : ''}
         <div class="opp-extra">${ability ? `${esc(ability.name)} ${Math.round(ability.pct)}%` : ''}${item ? ` · ${esc(item.name)} ${Math.round(item.pct)}%` : ''}</div>`
         : '<small class="muted">No usage data: types only</small>'}
     </div>`;

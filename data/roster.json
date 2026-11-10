@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:21:51.322Z",
+  "updatedAt": "2026-11-10T03:24:10.518Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 20000,
@@ -46,9 +46,10 @@
       "whimsicott",
       "tyranitar",
       "arcanine",
-      "sylveon"
+      "sylveon",
+      "gliscor"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: Protect planned on every team member (250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement.\n\n2026-11-09: Drampa and Aggron benched. Core is Whimsicott, Tyranitar, Arcanine, Sylveon; two open slots plus the Scovillain replacement (trial ends Nov 15). Free Mega Stones point at Gyarados, Garchomp or Steelix as recruits.\n\nDecoys (registered for team preview, never brought): Aggron and Drampa. Scovillain cannot be a decoy because its trial ends Nov 15. Replace decoys with real members as recruits come in.\n\n2026-11-09: recruiting Gliscor as the 5th member. Scizor is still in the current Roster Ranch lineup (no more coupons spent today) and is the next recruit to consider; check the shop for Scizorite. Decoy for team preview is now just one slot (Aggron or Drampa) once Gliscor is in."
   },
   "pokemon": [
     {
@@ -654,80 +655,6 @@
       },
       "target": null,
       "notes": "Candidate from Roster Ranch lineup (2026-11-09). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. High Horsepower is single-target so it never hits the partner (Earthquake would). Backup Tailwind. Poison Heal wants a Toxic Orb; check the shop. Weak to Ice (4x) and Water. Build below is my proposal, not what it comes with."
-    },
-    {
-      "id": "scizor",
-      "species": "Scizor",
-      "dexId": 212,
-      "nickname": "",
-      "status": "candidate",
-      "types": [
-        "Bug",
-        "Steel"
-      ],
-      "baseStats": {
-        "hp": 70,
-        "atk": 130,
-        "def": 100,
-        "spa": 55,
-        "spd": 80,
-        "spe": 65
-      },
-      "abilities": [
-        "Swarm",
-        "Technician",
-        "Light Metal"
-      ],
-      "mega": {
-        "name": "Mega Scizor",
-        "spriteId": 10046,
-        "types": [
-          "Bug",
-          "Steel"
-        ],
-        "ability": "Technician",
-        "baseStats": {
-          "hp": 70,
-          "atk": 150,
-          "def": 140,
-          "spa": 65,
-          "spd": 100,
-          "spe": 75
-        }
-      },
-      "current": {
-        "ability": "Technician",
-        "item": "",
-        "nature": "Adamant",
-        "moves": [
-          "Bullet Punch",
-          "Close Combat",
-          "Knock Off",
-          "Protect"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 32,
-          "def": 0,
-          "spa": 0,
-          "spd": 0,
-          "spe": 2
-        }
-      },
-      "confirmed": {
-        "ability": false,
-        "item": false,
-        "nature": false,
-        "moves": [
-          false,
-          false,
-          false,
-          false
-        ],
-        "statPoints": false
-      },
-      "target": null,
-      "notes": "Candidate from Roster Ranch lineup (2026-11-09). Bug/Steel: only weakness is Fire (4x); immune to Poison and resists Steel and Fairy, the types that threaten Whimsicott and Sylveon. Technician Bullet Punch is strong priority. Mega Scizor exists if Scizorite is sold in the shop (2000 VP). Build below is my proposal, not what it comes with."
     }
   ]
 }

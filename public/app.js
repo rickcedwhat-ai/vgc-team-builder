@@ -1554,8 +1554,10 @@ function stepPlay(ctx) {
         <h3>Field</h3>
         <button class="small ${b.tailwind ? 'on' : ''}" data-action="battle-tailwind">${b.tailwind ? 'Your Tailwind is up' : 'Your Tailwind is down'}</button>
       </div>
-      ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
-      ${side('You', 'you', ourSlots, ourBack, ourOut)}
+      <div class="fd-sides">
+        ${side('You', 'you', ourSlots, ourBack, ourOut)}
+        ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
+      </div>
       <p class="hint">When one faints, press Fainted, then click who comes in. To switch, press Switch, then click the replacement. Click a fainted one to undo.</p>
     </section>
     ${now}

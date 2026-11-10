@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:58:30.760Z",
+  "updatedAt": "2026-11-10T04:03:44.482Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 17250,
@@ -39,7 +39,7 @@
     ],
     "trainingTickets": 0,
     "teammateTickets": 2,
-    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones = the 8 from the Mega Evolution tutorial (user finished all tutorials 2026-11-09 and said the list sounds accurate). 2 Teammate Tickets left after using one on Gliscor (2026-11-09). Training Ticket count unknown."
+    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones = the 8 from the Mega Evolution tutorial (user finished all tutorials 2026-11-09 and said the list sounds accurate). 2 Teammate Tickets left after using one on Gliscor (2026-11-09). Training Ticket count unknown. Shop has no Toxic Orb (checked 2026-11-09)."
   },
   "team": {
     "members": [
@@ -640,8 +640,28 @@
         ],
         "statPoints": true
       },
-      "target": null,
-      "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nPoison Heal only works if Gliscor is poisoned: it needs a Toxic Orb (check the shop). Without one, Focus Band is fine for now."
+      "target": {
+        "ability": "Hyper Cutter",
+        "item": "Focus Band",
+        "nature": "Adamant",
+        "moves": [
+          "High Horsepower",
+          "Protect",
+          "Knock Off",
+          "Tailwind"
+        ],
+        "statPoints": {
+          "hp": 0,
+          "atk": 32,
+          "def": 2,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
+      "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nNo Toxic Orb in the shop (checked 2026-11-09), so Poison Heal never activates. Plan: Hyper Cutter (blocks Intimidate and other Attack drops). If Sylveon gets Throat Spray, Gliscor takes Leftovers."
     }
   ]
 }

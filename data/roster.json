@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T04:05:07.798Z",
+  "updatedAt": "2026-11-10T04:07:01.190Z",
   "updatedBy": "agent",
   "settings": {
-    "vp": 17250,
+    "vp": 16050,
     "costs": {
       "recruit": 2500,
       "move": 250,
@@ -312,7 +312,7 @@
       "mega": null,
       "current": {
         "ability": "Pixilate",
-        "item": "Leftovers",
+        "item": "Fairy Feather",
         "nature": "Modest",
         "moves": [
           "Hyper Voice",
@@ -341,27 +341,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Pixilate",
-        "item": "Fairy Feather",
-        "nature": "Modest",
-        "moves": [
-          "Hyper Voice",
-          "Shadow Ball",
-          "Yawn",
-          "Protect"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 0,
-          "def": 0,
-          "spa": 32,
-          "spd": 0,
-          "spe": 2
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Male. Fairy spread damage via Pixilate Hyper Voice. Quick Attack is physical (Modest + 0 Atk), so it does little."
     },
     {
@@ -405,7 +385,7 @@
       },
       "current": {
         "ability": "Sturdy",
-        "item": "",
+        "item": "Quick Claw",
         "nature": "Adamant",
         "moves": [
           "Stone Edge",
@@ -434,27 +414,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Sturdy",
-        "item": "Quick Claw",
-        "nature": "Adamant",
-        "moves": [
-          "Stone Edge",
-          "Iron Head",
-          "Metal Burst",
-          "Stealth Rock"
-        ],
-        "statPoints": {
-          "hp": 32,
-          "atk": 32,
-          "def": 0,
-          "spa": 0,
-          "spd": 0,
-          "spe": 2
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses.\n\nBenched 2026-11-09: overlaps with Tyranitar (both Rock, slow, 4x weak to Fighting). User kept Tyranitar + Arcanine. Mega Aggron (Aggronite owned) remains a fallback."
     },
     {
@@ -631,8 +591,8 @@
       ],
       "mega": null,
       "current": {
-        "ability": "Poison Heal",
-        "item": "Focus Band",
+        "ability": "Hyper Cutter",
+        "item": "Leftovers",
         "nature": "Adamant",
         "moves": [
           "High Horsepower",
@@ -661,27 +621,7 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Hyper Cutter",
-        "item": "Leftovers",
-        "nature": "Adamant",
-        "moves": [
-          "High Horsepower",
-          "Protect",
-          "Knock Off",
-          "Tailwind"
-        ],
-        "statPoints": {
-          "hp": 0,
-          "atk": 32,
-          "def": 2,
-          "spa": 0,
-          "spd": 0,
-          "spe": 32
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
+      "target": null,
       "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nNo Toxic Orb in the shop (checked 2026-11-09), so Poison Heal never activates. Plan: Hyper Cutter (blocks Intimidate and other Attack drops). Sylveon took Fairy Feather (bought 2026-11-09), so Gliscor takes its Leftovers."
     }
   ]

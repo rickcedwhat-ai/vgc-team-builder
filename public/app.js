@@ -153,6 +153,11 @@ function normalize() {
   d.settings ??= {};
   d.settings.costs ??= { recruit: 2500, move: 250, nature: 500, ability: 500, statPoint: 5, megaStone: 2000 };
   d.team ??= { members: [], notes: '' };
+  d.inventory ??= {};
+  d.inventory.items ??= [];
+  d.inventory.megaStones ??= [];
+  d.inventory.trainingTickets ??= 0;
+  d.inventory.teammateTickets ??= 0;
   d.pokemon ??= [];
   for (const p of d.pokemon) {
     p.types ??= ['Normal'];
@@ -172,6 +177,11 @@ function normalize() {
   if (!byId(state.selectedId)) state.selectedId = teamIds()[0] ?? d.pokemon[0]?.id ?? null;
 }
 
+function trialDaysLeft(p) {
+  const days = Math.floor((new Date(`${p.trialEndsOn}T23:59:59`) - Date.now()) / 86_400_000);
+  return days > 0 ? `${days}d left` : days === 0 ? 'ends today' : 'expired';
+}
+
 function guessCount(p) {
   const c = p.confirmed;
   return ['ability', 'item', 'nature', 'statPoints'].filter((k) => !c[k]).length + c.moves.filter((m) => !m).length;
@@ -183,7 +193,7 @@ function buildFor(p, mode = state.mode) {
 
 function formFor(p) {
   if (state.showMega && p.mega) {
-    return { types: p.mega.types, baseStats: p.mega.baseStats, abilityOverride: p.mega.ability, spriteId: p.mega.spriteId };
+    return { types: p.mega.types, baseStats: p.mega.baseStats, abilityOverride: p.mega.ability, spriteId: p.mega.spriteId ?? p.dexId };
   }
   return { types: p.types, baseStats: p.baseStats, abilityOverride: null, spriteId: p.dexId };
 }
@@ -510,7 +520,7 @@ function sidebar() {
           <div class="mon-row-meta">${p.types.map((t) => typeChip(t)).join('')}</div>
         </div>
         <div class="mon-row-tags">
-          ${p.status !== 'owned' ? `<span class="tag status-${p.status}">${STATUS_LABEL[p.status]}</span>` : ''}
+          ${p.status !== 'owned' ? `<span class="tag status-${p.status}">${STATUS_LABEL[p.status]}${p.status === 'trial' && p.trialEndsOn ? ` · ${trialDaysLeft(p)}` : ''}</span>` : ''}
           ${g ? `<span class="tag guesses" title="${g} guessed field(s)">${g}?</span>` : ''}
           ${cost ? `<span class="tag plan" title="Planned VP">${cost.toLocaleString()}</span>` : ''}
         </div>
@@ -786,6 +796,8 @@ function analysis() {
       </details>
     </section>
 
+    ${inventoryCard()}
+
     <section class="card">
       <h3>Speed tiers</h3>
       <table class="speed">
@@ -818,6 +830,28 @@ function analysis() {
     </section>`;
 }
 
+function inventoryCard() {
+  const inv = state.data.inventory;
+  const held = new Map();
+  for (const p of teamIds().map(byId)) {
+    const item = buildFor(p).item;
+    if (item) held.set(norm(item), [...(held.get(norm(item)) ?? []), p.nickname || p.species]);
+  }
+  const dupes = [...held.values()].filter((names) => names.length > 1);
+  return `
+    <section class="card">
+      <h3>Inventory</h3>
+      ${dupes.map((names) => `<p class="warn">Item clause: ${esc(names.join(' and '))} hold the same item.</p>`).join('')}
+      <div class="inv-grid">
+        <label class="wide">Held items <input data-root-path="inventory.items" data-type="list" value="${esc(inv.items.join(', '))}"></label>
+        <label class="wide">Mega Stones <input data-root-path="inventory.megaStones" data-type="list" value="${esc(inv.megaStones.join(', '))}" placeholder="None yet"></label>
+        <label>Training Tickets <input type="number" min="0" data-root-path="inventory.trainingTickets" data-type="number" value="${inv.trainingTickets}"></label>
+        <label>Teammate Tickets <input type="number" min="0" data-root-path="inventory.teammateTickets" data-type="number" value="${inv.teammateTickets}"></label>
+      </div>
+      ${inv.notes ? `<p class="hint">${esc(inv.notes)}</p>` : ''}
+    </section>`;
+}
+
 function focusKey(el) {
   if (!el?.dataset) return null;
   if (el.dataset.path) return `[data-path="${el.dataset.path}"]`;
@@ -842,7 +876,7 @@ function render() {
       <main>${detail()}</main>
       <section class="analysis">${analysis()}</section>
     </div>
-    <datalist id="items">${ITEMS.map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
+    <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
   document.querySelector('[data-key="add-species"]').value = addValue;
   document.querySelector('main').scrollTop = scrollMain;

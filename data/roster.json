@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T02:32:00.000Z",
+  "updatedAt": "2026-11-10T02:45:00.000Z",
   "updatedBy": "agent",
   "settings": {
     "vp": 10000,
@@ -12,11 +12,18 @@
       "statPoint": 5,
       "megaStone": 2000
     },
-    "costsSource": "ChampDex VP guide (Serebii lists older/lower prices: 2/SP, 100/move, 200 nature, 400 ability). Edit if the in-game prices differ."
+    "costsSource": "Move 250 and stat point 5 confirmed in-game (2026-11-09), matching ChampDex, so its nature/ability/recruit/Mega Stone prices are likely right too. Shop items: berries 400, type-boost items 700, premium items 1,000."
+  },
+  "inventory": {
+    "items": ["Choice Scarf", "Leftovers", "Focus Sash", "Focus Band", "Quick Claw", "King's Rock", "Bright Powder", "White Herb", "Lum Berry", "Sitrus Berry"],
+    "megaStones": [],
+    "trainingTickets": 0,
+    "teammateTickets": 0,
+    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones / tickets unknown. Mega Evolution tutorial (Train > Battle Tutorials > Mega Evolution) gives 8 free stones: Aggronite, Garchompite, Gyaradosite, Heracronite, Abomasite, Beedrillite, Manectite, Steelixite."
   },
   "team": {
     "members": ["whimsicott", "tyranitar", "arcanine", "sylveon", "aggron", "drampa"],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds confirmed from screenshots on 2026-11-09; held items still unknown.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet; Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet; Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
   },
   "pokemon": [
     {
@@ -44,7 +51,7 @@
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
@@ -72,21 +79,21 @@
       "mega": null,
       "current": {
         "ability": "Prankster",
-        "item": "Focus Sash",
+        "item": "Leftovers",
         "nature": "Timid",
         "moves": ["Moonblast", "Giga Drain", "Leech Seed", "Memento"],
         "statPoints": { "hp": 2, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 32 }
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
       },
       "target": {
         "ability": "Prankster",
-        "item": "Focus Sash",
+        "item": "Leftovers",
         "nature": "Timid",
         "moves": ["Moonblast", "Tailwind", "Protect", "Encore"],
         "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 2, "spe": 32 },
@@ -107,14 +114,14 @@
       "mega": null,
       "current": {
         "ability": "Intimidate",
-        "item": "Safety Goggles",
+        "item": "Sitrus Berry",
         "nature": "Adamant",
         "moves": ["Flare Blitz", "Play Rough", "Extreme Speed", "Bulldoze"],
         "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
@@ -134,14 +141,14 @@
       "mega": null,
       "current": {
         "ability": "Pixilate",
-        "item": "Throat Spray",
+        "item": "Quick Claw",
         "nature": "Modest",
         "moves": ["Hyper Voice", "Shadow Ball", "Yawn", "Quick Attack"],
         "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
@@ -167,14 +174,14 @@
       },
       "current": {
         "ability": "Sturdy",
-        "item": "Leftovers",
+        "item": "Focus Sash",
         "nature": "Adamant",
         "moves": ["Stone Edge", "Iron Head", "Metal Burst", "Stealth Rock"],
         "statPoints": { "hp": 32, "atk": 32, "def": 0, "spa": 0, "spd": 0, "spe": 2 }
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
@@ -191,17 +198,23 @@
       "types": ["Normal", "Dragon"],
       "baseStats": { "hp": 78, "atk": 60, "def": 85, "spa": 135, "spd": 91, "spe": 36 },
       "abilities": ["Berserk", "Sap Sipper", "Cloud Nine"],
-      "mega": null,
+      "mega": {
+        "name": "Mega Drampa",
+        "spriteId": null,
+        "types": ["Normal", "Dragon"],
+        "ability": "Berserk",
+        "baseStats": { "hp": 78, "atk": 85, "def": 110, "spa": 160, "spd": 116, "spe": 36 }
+      },
       "current": {
         "ability": "Berserk",
-        "item": "Sitrus Berry",
+        "item": "White Herb",
         "nature": "Modest",
         "moves": ["Draco Meteor", "Hyper Voice", "Flamethrower", "Thunderbolt"],
         "statPoints": { "hp": 32, "atk": 0, "def": 0, "spa": 32, "spd": 0, "spe": 2 }
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
@@ -218,7 +231,14 @@
       "types": ["Grass", "Fire"],
       "baseStats": { "hp": 65, "atk": 108, "def": 65, "spa": 108, "spd": 65, "spe": 75 },
       "abilities": ["Chlorophyll", "Insomnia", "Moody"],
-      "mega": null,
+      "trialEndsOn": "2026-11-15",
+      "mega": {
+        "name": "Mega Scovillain",
+        "spriteId": null,
+        "types": ["Grass", "Fire"],
+        "ability": "Spicy Spray",
+        "baseStats": { "hp": 65, "atk": 138, "def": 85, "spa": 138, "spd": 85, "spe": 75 }
+      },
       "current": {
         "ability": "Insomnia",
         "item": "",
@@ -228,13 +248,13 @@
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [true, true, true, true],
         "statPoints": true
       },
       "target": null,
-      "notes": "Male. 7-day trial recruit (hourglass icon): can't be trained. Needs a permanent replacement."
+      "notes": "Male. 7-day trial recruit (hourglass icon), ends ~2026-11-15: can't be trained. No held item (user thinks). Don't spend VP on it unless you decide to recruit it permanently."
     }
   ]
 }

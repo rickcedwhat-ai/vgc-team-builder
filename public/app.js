@@ -171,6 +171,8 @@ function normalize() {
     plan.turn1 ??= '';
     plan.slots = [0, 1, 2, 3].map((i) => plan.slots?.[i] ?? '');
   }
+  if (!(d.team.activePlan in d.team.plans)) d.team.activePlan = null;
+  d.opponent ??= [];
   d.inventory ??= {};
   d.inventory.items ??= [];
   d.inventory.megaStones ??= [];
@@ -363,6 +365,67 @@ function lookup(kind, name) {
 }
 
 const ready = (info) => (info && info !== 'pending' ? info : null);
+
+function monSlug(name) {
+  const s = slugify(name);
+  const mega = s.match(/^mega-(.+?)(?:-([xy]))?$/);
+  return mega ? `${mega[1]}-mega${mega[2] ? `-${mega[2]}` : ''}` : s;
+}
+
+function lookupMon(name) {
+  const slug = monSlug(name);
+  if (!slug) return null;
+  const key = `v2:mon:${slug}`;
+  if (moveInfo.has(key)) return moveInfo.get(key);
+  const cached = cacheGet(key);
+  if (cached) {
+    moveInfo.set(key, cached);
+    return cached;
+  }
+  moveInfo.set(key, 'pending');
+  fetchJson(`https://pokeapi.co/api/v2/pokemon/${slug}`)
+    .catch(() => fetchJson(`https://pokeapi.co/api/v2/pokemon-species/${slug}`)
+      .then((s) => fetchJson(s.varieties.find((v) => v.is_default).pokemon.url)))
+    .then((d) => {
+      const info = { id: d.id, types: d.types.map((t) => cap(t.type.name)) };
+      moveInfo.set(key, info);
+      cacheSet(key, info);
+    })
+    .catch(() => moveInfo.set(key, null))
+    .finally(requestRender);
+  return 'pending';
+}
+
+function opponents() {
+  return state.data.opponent.map((name) => {
+    const raw = lookupMon(name);
+    return { name, raw, info: ready(raw) };
+  });
+}
+
+function attackTypes(p) {
+  return buildFor(p).moves
+    .map((m) => (m ? ready(lookup('move', m)) : null))
+    .filter((i) => i && i.cls !== 'status')
+    .map((i) => effectiveMoveType(p, i));
+}
+
+const bestHit = (atkTypes, defTypes, ability) => (atkTypes.length ? Math.max(...atkTypes.map((t) => effectiveness(t, defTypes, ability))) : null);
+const defTypesOf = (p) => formFor(p).types.filter(Boolean);
+
+function planFit(plan, opps) {
+  const lineup = plan.slots.map(byId).filter(Boolean);
+  const hitters = opps.map((o) => lineup.filter((p) => bestHit(attackTypes(p), o.info.types) >= 2).length);
+  const covered = hitters.filter(Boolean).length;
+  const weak = opps.reduce((sum, o) => sum + lineup.reduce((s, p) => {
+    const m = bestHit(o.info.types, defTypesOf(p), activeAbility(p));
+    return s + (m >= 4 ? 2 : m >= 2 ? 1 : 0);
+  }, 0), 0);
+  const depth = hitters.reduce((a, b) => a + b, 0);
+  return { covered, weak, score: covered * 2 + depth - weak };
+}
+
+const activePlan = () => state.data.team.plans[state.data.team.activePlan] ?? null;
 
 function effectiveMoveType(p, info) {
   const ate = ATE_ABILITIES[activeAbility(p)];
@@ -902,7 +965,58 @@ function baseDataCard(p) {
 }
 
 function analysisMembers() {
-  return state.scope === 'team' ? teamIds().map(byId) : allPokemon();
+  const plan = activePlan();
+  if (state.scope === 'lineup' && plan) return plan.slots.map(byId).filter(Boolean);
+  return state.scope === 'all' ? allPokemon() : teamIds().map(byId);
+}
+
+const multLabel = (m) => (m === null ? '—' : m === 0 ? '0' : m === 0.25 ? '¼' : m === 0.5 ? '½' : `${m}×`);
+
+function opponentCard() {
+  const opps = opponents();
+  const chips = opps.map(({ name, raw, info }) => `
+    <div class="opp-mon ${info ? '' : 'missing'}" style="${info ? `--c1:${TYPE_COLORS[info.types[0]]};--c2:${TYPE_COLORS[info.types[1] ?? info.types[0]]}` : ''}">
+      ${info ? `<img src="${sprite(info.id)}" alt="">` : `<div class="opp-q">${raw === 'pending' ? '…' : '?'}</div>`}
+      <span class="opp-name">${esc(name)}</span>
+      <span class="opp-types">${info ? info.types.map((t) => typeIcon(t)).join('') : `<small class="muted">${raw === 'pending' ? 'loading' : 'not found'}</small>`}</span>
+    </div>`).join('');
+  return `
+    <section class="card opp-card">
+      <div class="opp-head">
+        <h3>Opponent's team <span class="muted">from team preview</span></h3>
+        ${opps.length ? '<button class="small" data-action="clear-opponent">Clear</button>' : ''}
+      </div>
+      <input data-root-path="opponent" data-type="list" value="${esc(state.data.opponent.join(', '))}" placeholder="Type the six you see, separated by commas, then press Enter (e.g. Garchomp, Corviknight, Froslass…)">
+      ${opps.length ? `<div class="opp-row">${chips}</div>` : ''}
+    </section>`;
+}
+
+function matchupCard() {
+  const plan = activePlan();
+  const opps = opponents().filter((o) => o.info);
+  if (!plan || !opps.length) return '';
+  const lineup = plan.slots.map(byId).filter(Boolean);
+  const cls = (m, good) => (m === null || m === 1 ? 'mu-n' : (m > 1) === good ? 'mu-g' : 'mu-b');
+  const rows = opps.map(({ name, info }) => `
+    <tr>
+      <th><div class="mu-opp"><img src="${sprite(info.id)}" alt=""><span>${esc(name)}</span></div></th>
+      ${lineup.map((p) => {
+        const you = bestHit(attackTypes(p), info.types);
+        const them = bestHit(info.types, defTypesOf(p), activeAbility(p));
+        return `<td><span class="mu-you ${cls(you, true)}" title="${esc(p.species)}'s best move vs ${esc(name)}">${multLabel(you)}</span><span class="mu-them ${cls(them, false)}" title="${esc(name)}'s STAB vs ${esc(p.species)}">${multLabel(them)}</span></td>`;
+      }).join('')}
+    </tr>`).join('');
+  return `
+    <section class="card mu-card">
+      <h3>${esc(plan.title || 'Lineup')} vs their team</h3>
+      <div class="table-scroll">
+        <table class="mu">
+          <thead><tr><th></th>${lineup.map((p) => `<th><img src="${sprite(formFor(p).spriteId)}" alt="" title="${esc(p.species)}"><span>${esc(p.nickname || p.species)}</span></th>`).join('')}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <p class="hint"><span class="mu-you mu-g">2×</span> your best move against them · <span class="mu-them mu-b">2×</span> their same-type attacks against you. Types only: coverage moves like Corviknight's Body Press (Fighting) don't show up here.</p>
+    </section>`;
 }
 
 function teamPage() {
@@ -945,12 +1059,16 @@ function teamPage() {
         <p class="muted">${state.mode === 'target' ? 'Showing planned builds where they exist' : 'Showing in-game builds'} · <a data-action="toggle-mode">${state.mode === 'target' ? 'show in-game builds' : 'show planned builds'}</a></p>
       </div>
     </div>
-    ${teamSheet()}
+    ${opponentCard()}
     ${gamePlans()}
+    ${matchupCard()}
+    <div class="page-head sub"><h3>Your team</h3></div>
+    ${teamSheet()}
     <div class="page-head sub">
       <h3>Analysis</h3>
       <div class="tabs small">
-        <button class="${state.scope === 'team' ? 'on' : ''}" data-scope="team">Team</button>
+        ${activePlan() ? `<button class="${state.scope === 'lineup' ? 'on' : ''}" data-scope="lineup">Lineup</button>` : ''}
+        <button class="${state.scope === 'team' || (state.scope === 'lineup' && !activePlan()) ? 'on' : ''}" data-scope="team">Team</button>
         <button class="${state.scope === 'all' ? 'on' : ''}" data-scope="all">Whole roster</button>
       </div>
     </div>
@@ -1007,7 +1125,9 @@ function teamPage() {
 function teamSheet() {
   const members = teamIds().map(byId);
   if (!members.length) return '<div class="card muted">Star Pokémon in the sidebar to build a team.</div>';
+  const lineup = activePlan()?.slots ?? null;
   return `<div class="sheet">${members.map((p) => {
+    const slot = lineup ? lineup.indexOf(p.id) : -1;
     const b = buildFor(p);
     const form = formFor(p);
     const st = statsFor(p);
@@ -1018,7 +1138,8 @@ function teamSheet() {
       return `<li style="--c:${t ? TYPE_COLORS[t] : '#4a5263'}">${t ? typeIcon(t) : '<span class="ticon"></span>'}<span>${esc(m || '—')}</span></li>`;
     }).join('');
     return `
-      <article class="sheet-card" data-select="${p.id}" title="Open ${esc(p.species)}" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
+      <article class="sheet-card ${lineup && slot < 0 ? 'out' : ''}" data-select="${p.id}" title="Open ${esc(p.species)}" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
+        ${slot >= 0 ? `<span class="sheet-slot">${slot < 2 ? 'Lead' : 'Back'} ${slot + 1}</span>` : lineup ? '<span class="sheet-slot off">Sits out</span>' : ''}
         <div class="sheet-top">
           ${form.spriteId ? `<img class="sheet-sprite" src="${sprite(form.spriteId)}" alt="">` : '<div class="sheet-sprite noimg">?</div>'}
           <div class="sheet-id">
@@ -1050,6 +1171,9 @@ function gamePlans() {
   const plans = state.data.team.plans;
   const editing = state.editPlans;
   const members = teamIds().map(byId);
+  const opps = opponents().filter((o) => o.info);
+  const fits = opps.length ? plans.map((plan) => planFit(plan, opps)) : [];
+  const bestScore = fits.length ? Math.max(...fits.map((f) => f.score)) : null;
   const options = (sel) => `<option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nickname || p.species)}</option>`).join('')}`;
 
   const card = (plan, i) => {
@@ -1067,11 +1191,21 @@ function gamePlans() {
           <button class="danger small" data-del-plan="${i}">Delete scenario</button>
         </article>`;
     }
+    const active = state.data.team.activePlan === i;
+    const fit = fits[i];
     return `
-      <article class="plan-card">
+      <article class="plan-card selectable ${active ? 'active' : ''}" data-plan="${i}" title="${active ? 'Click to stop using this lineup' : 'Click to use this lineup'}">
         <header>
-          <h4>${esc(plan.title || 'Untitled')}</h4>
+          <div class="plan-title-row">
+            <h4>${esc(plan.title || 'Untitled')}</h4>
+            ${active ? '<span class="plan-badge on">In use</span>' : '<span class="plan-badge">Use</span>'}
+          </div>
           ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
+          ${fit ? `<div class="plan-fit">
+            <span class="fit-pos" title="Opponents at least one of these four hits super-effectively">Hits ${fit.covered}/${opps.length}</span>
+            <span class="fit-neg" title="Times their same-type attacks hit one of these four super-effectively (4× counts twice)">${fit.weak} weak spot${fit.weak === 1 ? '' : 's'}</span>
+            ${fit.score === bestScore ? '<span class="fit-best">Best fit</span>' : ''}
+          </div>` : ''}
         </header>
         <div class="plan-lineup">
           <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
@@ -1278,7 +1412,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-plan]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -1306,7 +1440,20 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.delPlan !== undefined) {
     const plan = state.data.team.plans[Number(t.dataset.delPlan)];
     if (!confirm(`Delete the "${plan.title || 'Untitled'}" scenario?`)) return;
-    state.data.team.plans.splice(Number(t.dataset.delPlan), 1);
+    const i = Number(t.dataset.delPlan);
+    const team = state.data.team;
+    team.plans.splice(i, 1);
+    if (team.activePlan === i) team.activePlan = null;
+    else if (team.activePlan > i) team.activePlan--;
+    markEdited();
+  } else if (t.dataset.plan !== undefined) {
+    const i = Number(t.dataset.plan);
+    const team = state.data.team;
+    team.activePlan = team.activePlan === i ? null : i;
+    if (team.activePlan !== null) state.scope = 'lineup';
+    markEdited();
+  } else if (t.dataset.action === 'clear-opponent') {
+    state.data.opponent = [];
     markEdited();
   } else if (t.dataset.confirm) {
     const k = t.dataset.confirm;

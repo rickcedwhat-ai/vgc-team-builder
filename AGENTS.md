@@ -15,6 +15,7 @@ Shared source of truth for the user's Pokémon Champions roster. The user edits 
 - `status`: `owned` | `home` (transferred from Pokémon HOME, free) | `trial` (7-day loan, can't be trained) | `candidate` (not recruited yet; adds `costs.recruit` to the plan).
 - `team.members` is an ordered list of up to 6 Pokémon ids.
 - `team.plans` holds bring-4 scenarios: `{ title, when, slots: [lead1, lead2, back1, back2], turn1 }` (slots are Pokémon ids). The Team overview page shows them as lineup cards; prefer adding a scenario over writing lineups into `team.notes`.
+- `team.activePlan` is the index of the plan picked for the current battle (or `null`). `opponent` is the list of species names seen at team preview (e.g. `["Garchomp", "Corviknight"]`). With both set, the UI scores each plan against the opponent and shows a matchup grid.
 - `inventory` holds owned held items, Mega Stones, and Training / Teammate Ticket counts. Item clause: no two team members may hold the same item.
 - Trial Pokémon can carry `trialEndsOn` (YYYY-MM-DD); the sidebar shows days left.
 - `mega` (optional) is the Mega form: `types`, `ability`, `baseStats`, and a PokéAPI `spriteId` (null falls back to the base sprite).

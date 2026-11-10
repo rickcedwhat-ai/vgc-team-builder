@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T04:41:53.892Z",
-  "updatedBy": "agent",
+  "updatedAt": "2026-11-10T04:45:27.194Z",
+  "updatedBy": "ui",
   "settings": {
     "vp": 16050,
     "costs": {
@@ -97,7 +97,8 @@
         ],
         "turn1": "Whimsicott Tailwind (Grass resists Water). Sylveon Hyper Voice. Bring Tyranitar and Arcanine in once Tailwind is up."
       }
-    ]
+    ],
+    "activePlan": 0
   },
   "pokemon": [
     {
@@ -624,5 +625,11 @@
       "target": null,
       "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nNo Toxic Orb in the shop (checked 2026-11-09), so Poison Heal never activates. Plan: Hyper Cutter (blocks Intimidate and other Attack drops). Sylveon took Fairy Feather (bought 2026-11-09), so Gliscor takes its Leftovers."
     }
+  ],
+  "opponent": [
+    "Froslass",
+    "Corviknight",
+    "Garchomp",
+    "Arcanine"
   ]
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:03:43.883Z",
-  "updatedBy": "ui",
+  "updatedAt": "2026-11-10T03:11:50.272Z",
+  "updatedBy": "agent",
   "settings": {
     "vp": 20000,
     "costs": {
@@ -27,10 +27,19 @@
       "Lum Berry",
       "Sitrus Berry"
     ],
-    "megaStones": [],
+    "megaStones": [
+      "Aggronite",
+      "Garchompite",
+      "Gyaradosite",
+      "Heracronite",
+      "Abomasite",
+      "Beedrillite",
+      "Manectite",
+      "Steelixite"
+    ],
     "trainingTickets": 0,
     "teammateTickets": 0,
-    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones / tickets unknown. Mega Evolution tutorial (Train > Battle Tutorials > Mega Evolution) gives 8 free stones: Aggronite, Garchompite, Gyaradosite, Heracronite, Abomasite, Beedrillite, Manectite, Steelixite."
+    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones = the 8 from the Mega Evolution tutorial (user finished all tutorials 2026-11-09 and said the list sounds accurate). Ticket counts and post-tutorial VP still unknown."
   },
   "team": {
     "members": [
@@ -41,7 +50,7 @@
       "aggron",
       "drampa"
     ],
-    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet; Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
+    "notes": "Box is 7/30 (all seven listed here). In-game builds and held items confirmed 2026-11-09.\n\nLead idea: Whimsicott (Prankster Tailwind) + Tyranitar (Dragon Dance / Protect). Turn 2: attack under Tailwind.\n\nOpen problems: nobody on the roster has Protect yet (planned for all six, 250 VP each); Tyranitar and Aggron are both 4x weak to Fighting and Ground; Scovillain is a trial and needs a permanent replacement."
   },
   "pokemon": [
     {
@@ -269,7 +278,27 @@
         ],
         "statPoints": true
       },
-      "target": null,
+      "target": {
+        "ability": "Intimidate",
+        "item": "Sitrus Berry",
+        "nature": "Adamant",
+        "moves": [
+          "Flare Blitz",
+          "Play Rough",
+          "Extreme Speed",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
       "notes": "Male. Intimidate physical support / offense. Bulldoze hits your own partner too (careful next to Tyranitar/Aggron)."
     },
     {
@@ -325,7 +354,27 @@
         ],
         "statPoints": true
       },
-      "target": null,
+      "target": {
+        "ability": "Pixilate",
+        "item": "Quick Claw",
+        "nature": "Modest",
+        "moves": [
+          "Hyper Voice",
+          "Shadow Ball",
+          "Yawn",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 2
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
       "notes": "Male. Fairy spread damage via Pixilate Hyper Voice. Quick Attack is physical (Modest + 0 Atk), so it does little."
     },
     {
@@ -398,7 +447,27 @@
         ],
         "statPoints": true
       },
-      "target": null,
+      "target": {
+        "ability": "Sturdy",
+        "item": "Focus Sash",
+        "nature": "Adamant",
+        "moves": [
+          "Stone Edge",
+          "Iron Head",
+          "Metal Burst",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
       "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses."
     },
     {
@@ -472,7 +541,27 @@
         ],
         "statPoints": true
       },
-      "target": null,
+      "target": {
+        "ability": "Berserk",
+        "item": "White Herb",
+        "nature": "Modest",
+        "moves": [
+          "Draco Meteor",
+          "Hyper Voice",
+          "Flamethrower",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 2
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
       "notes": "Female. Slow, bulky special attacker. Good under Trick Room. No Protect."
     },
     {

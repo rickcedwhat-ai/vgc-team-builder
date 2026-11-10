@@ -562,7 +562,7 @@ function header() {
         <button class="${state.page === 'team' ? 'on' : ''}" data-page="team">Team overview</button>
       </nav>
       <div class="vp">
-        <label>VP <input type="number" min="0" step="50" data-root-path="settings.vp" data-type="number" value="${vp}"></label>
+        <label>VP <input class="num" inputmode="numeric" autocomplete="off" data-root-path="settings.vp" data-type="number" value="${vp}"></label>
         <span>Planned <b>${total.toLocaleString()}</b></span>
         <span class="${left < 0 ? 'neg' : 'pos'}">Left <b>${left.toLocaleString()}</b></span>
       </div>
@@ -840,7 +840,7 @@ function statTable(p, b, prefix, planMode, form) {
       <tr>
         <th class="${s === up ? 'up' : s === down ? 'down' : ''}">${STAT_LABEL[s]}${s === up ? ' ▲' : s === down ? ' ▼' : ''}</th>
         <td class="muted">${form.baseStats[s]}</td>
-        <td><input type="number" min="0" max="${MAX_SP_STAT}" class="${over ? 'bad' : ''}" data-path="${prefix}.statPoints.${s}" data-type="number" value="${b.statPoints[s]}"></td>
+        <td><input class="num ${over ? 'bad' : ''}" inputmode="numeric" autocomplete="off" data-path="${prefix}.statPoints.${s}" data-type="number" value="${b.statPoints[s]}"></td>
         <td class="final">${val}${delta ? `<span class="delta ${delta > 0 ? 'pos' : 'neg'}">${delta > 0 ? '+' : ''}${delta}</span>` : ''}</td>
         <td class="bar-cell"><div class="bar" style="width:${pct}%;--h:${Math.max(0, Math.min(150, val * 0.85 - 25))}"></div></td>
       </tr>`;
@@ -884,11 +884,11 @@ function baseDataCard(p) {
       <summary>Base data <span class="muted">(species info; auto-filled from PokéAPI)</span></summary>
       <div class="base-grid">
         <label>Species <input data-path="species" value="${esc(p.species)}"></label>
-        <label>Dex # <input type="number" data-path="dexId" data-type="number" value="${p.dexId ?? ''}"></label>
+        <label>Dex # <input class="num" inputmode="numeric" autocomplete="off" data-path="dexId" data-type="number" value="${p.dexId ?? ''}"></label>
         <label>Type 1 <select data-path="types.0">${TYPES.map((t) => `<option ${p.types[0] === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label>Type 2 <select data-path="types.1"><option value="">—</option>${TYPES.map((t) => `<option ${p.types[1] === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="wide">Abilities <input data-path="abilities" data-type="list" value="${esc(p.abilities.join(', '))}"></label>
-        ${STATS.map((s) => `<label>Base ${STAT_LABEL[s]} <input type="number" data-path="baseStats.${s}" data-type="number" value="${p.baseStats[s]}"></label>`).join('')}
+        ${STATS.map((s) => `<label>Base ${STAT_LABEL[s]} <input class="num" inputmode="numeric" autocomplete="off" data-path="baseStats.${s}" data-type="number" value="${p.baseStats[s]}"></label>`).join('')}
       </div>
     </details>`;
 }
@@ -980,7 +980,7 @@ function teamPage() {
       <details>
         <summary class="muted">VP prices</summary>
         <div class="cost-grid">
-          ${Object.entries(costs).map(([k, v]) => `<label>${k} <input type="number" min="0" data-root-path="settings.costs.${k}" data-type="number" value="${v}"></label>`).join('')}
+          ${Object.entries(costs).map(([k, v]) => `<label>${k} <input class="num" inputmode="numeric" autocomplete="off" data-root-path="settings.costs.${k}" data-type="number" value="${v}"></label>`).join('')}
         </div>
         ${state.data.settings.costsSource ? `<p class="hint">${esc(state.data.settings.costsSource)}</p>` : ''}
       </details>
@@ -1040,8 +1040,8 @@ function inventoryCard() {
       <div class="inv-grid">
         <label class="wide">Held items <input data-root-path="inventory.items" data-type="list" value="${esc(inv.items.join(', '))}"></label>
         <label class="wide">Mega Stones <input data-root-path="inventory.megaStones" data-type="list" value="${esc(inv.megaStones.join(', '))}" placeholder="None yet"></label>
-        <label>Training Tickets <input type="number" min="0" data-root-path="inventory.trainingTickets" data-type="number" value="${inv.trainingTickets}"></label>
-        <label>Teammate Tickets <input type="number" min="0" data-root-path="inventory.teammateTickets" data-type="number" value="${inv.teammateTickets}"></label>
+        <label>Training Tickets <input class="num" inputmode="numeric" autocomplete="off" data-root-path="inventory.trainingTickets" data-type="number" value="${inv.trainingTickets}"></label>
+        <label>Teammate Tickets <input class="num" inputmode="numeric" autocomplete="off" data-root-path="inventory.teammateTickets" data-type="number" value="${inv.teammateTickets}"></label>
       </div>
       ${inv.notes ? `<p class="hint">${esc(inv.notes)}</p>` : ''}
     </section>`;
@@ -1071,6 +1071,7 @@ function render() {
   const active = document.activeElement;
   const key = focusKey(active);
   const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+  const typed = active?.dataset?.type === 'number' ? active.value : null;
   const addValue = document.querySelector('[data-key="add-species"]')?.value ?? '';
   const prevMain = document.querySelector('main');
   const scrollMain = prevMain?.classList.contains(`page-${state.page}`) ? prevMain.scrollTop : 0;
@@ -1095,7 +1096,8 @@ function render() {
     const el = document.querySelector(key);
     if (el) {
       el.focus({ preventScroll: true });
-      if (sel && el.setSelectionRange && el.type !== 'number') {
+      if (typed !== null) el.value = typed;
+      if (sel && el.setSelectionRange) {
         try {
           el.setSelectionRange(sel[0], sel[1]);
         } catch {}
@@ -1127,7 +1129,11 @@ function applyField(el) {
   const rootPath = el.dataset.rootPath;
   const path = el.dataset.path;
   let value = el.type === 'checkbox' ? el.checked : el.value;
-  if (el.dataset.type === 'number') value = value === '' ? 0 : Number(value);
+  if (el.dataset.type === 'number') {
+    const digits = value.replace(/\D/g, '');
+    if (digits !== value) el.value = digits;
+    value = digits === '' ? 0 : Number(digits);
+  }
   if (el.dataset.type === 'list') value = value.split(',').map((s) => s.trim()).filter(Boolean);
 
   if (rootPath) {
@@ -1154,6 +1160,17 @@ function closePicker() {
   state.picker = null;
   state.pickerFilter = '';
 }
+
+let justFocusedNum = null;
+document.addEventListener('focusin', (e) => {
+  if (!e.target.matches?.('input.num')) return;
+  e.target.select();
+  justFocusedNum = e.target;
+});
+document.addEventListener('mouseup', (e) => {
+  if (e.target === justFocusedNum) e.preventDefault();
+  justFocusedNum = null;
+});
 
 document.addEventListener('pointerdown', () => (state.pointerDown = true), true);
 document.addEventListener('pointerup', () => {

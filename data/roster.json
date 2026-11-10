@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T03:25:00.673Z",
-  "updatedBy": "agent",
+  "updatedAt": "2026-11-10T03:30:46.121Z",
+  "updatedBy": "ui",
   "settings": {
     "vp": 20000,
     "costs": {
@@ -38,8 +38,8 @@
       "Steelixite"
     ],
     "trainingTickets": 0,
-    "teammateTickets": 0,
-    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones = the 8 from the Mega Evolution tutorial (user finished all tutorials 2026-11-09 and said the list sounds accurate). Ticket counts and post-tutorial VP still unknown."
+    "teammateTickets": 2,
+    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones = the 8 from the Mega Evolution tutorial (user finished all tutorials 2026-11-09 and said the list sounds accurate). 2 Teammate Tickets left after using one on Gliscor (2026-11-09). Training Ticket count unknown."
   },
   "team": {
     "members": [
@@ -603,7 +603,7 @@
       "species": "Gliscor",
       "dexId": 472,
       "nickname": "",
-      "status": "candidate",
+      "status": "owned",
       "types": [
         "Ground",
         "Flying"
@@ -623,50 +623,50 @@
       ],
       "mega": null,
       "current": {
-        "ability": "Hyper Cutter",
-        "item": "",
-        "nature": "Hardy",
+        "ability": "Poison Heal",
+        "item": "Focus Band",
+        "nature": "Adamant",
         "moves": [
-          "",
-          "",
-          "",
-          ""
+          "Earthquake",
+          "Substitute",
+          "X-Scissor",
+          "Power Whip"
         ],
         "statPoints": {
           "hp": 0,
-          "atk": 0,
-          "def": 0,
+          "atk": 32,
+          "def": 2,
           "spa": 0,
           "spd": 0,
-          "spe": 0
+          "spe": 32
         }
       },
       "confirmed": {
-        "ability": false,
-        "item": false,
-        "nature": false,
+        "ability": true,
+        "item": true,
+        "nature": true,
         "moves": [
-          false,
-          false,
-          false,
-          false
+          true,
+          true,
+          true,
+          true
         ],
-        "statPoints": false
+        "statPoints": true
       },
       "target": {
         "ability": "Poison Heal",
-        "item": "",
-        "nature": "Jolly",
+        "item": "Focus Band",
+        "nature": "Adamant",
         "moves": [
           "High Horsepower",
+          "Protect",
           "Knock Off",
-          "Tailwind",
-          "Protect"
+          "Tailwind"
         ],
         "statPoints": {
-          "hp": 32,
-          "atk": 2,
-          "def": 0,
+          "hp": 0,
+          "atk": 32,
+          "def": 2,
           "spa": 0,
           "spd": 0,
           "spe": 32
@@ -674,7 +674,7 @@
         "buyMegaStone": false,
         "useTrainingTicket": false
       },
-      "notes": "Candidate from Roster Ranch lineup (2026-11-09). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. High Horsepower is single-target so it never hits the partner (Earthquake would). Backup Tailwind. Poison Heal wants a Toxic Orb; check the shop. Weak to Ice (4x) and Water. In-game build is a blank placeholder for the user to fill in from the summary screen; Planned changes holds the proposed build."
+      "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nPoison Heal only works if Gliscor is poisoned: it needs a Toxic Orb (check the shop). Without one, Focus Band is fine for now."
     }
   ]
 }

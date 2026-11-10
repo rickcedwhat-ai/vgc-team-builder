@@ -53,7 +53,7 @@ button.primary { background: var(--accent); color: #1a1a1a; border-color: var(--
 button.primary:hover { filter: brightness(1.08); }
 button.danger { color: var(--neg); }
 button.on { border-color: var(--accent); color: var(--accent); }
-input[type='number'] { width: 70px; }
+input.num { width: 70px; font-variant-numeric: tabular-nums; }
 input.bad { border-color: var(--neg); color: var(--neg); }
 
 .topbar {

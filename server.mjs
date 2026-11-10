@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 5188;
-const dataFile = path.join(root, 'data', 'roster.json');
-const historyDir = path.join(root, 'data', 'history');
+const dataFile = process.env.ROSTER_FILE ? path.resolve(process.env.ROSTER_FILE) : path.join(root, 'data', 'roster.json');
+const historyDir = path.join(path.dirname(dataFile), 'history');
 const publicDir = path.join(root, 'public');
 const MAX_HISTORY = 100;
 const SNAPSHOT_INTERVAL_MS = 60_000;

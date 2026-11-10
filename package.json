@@ -8,6 +8,7 @@
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "meta": "node scripts/update-meta.mjs",
+    "demo": "node scripts/demo.mjs",
     "test": "node --test test/"
   }
 }

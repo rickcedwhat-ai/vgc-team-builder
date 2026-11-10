@@ -1535,33 +1535,56 @@ function turnOneAdvice(ctx, ours, theirs) {
   const fakeOut = theirs.filter((o) => fresh(o) && runs(o, 'Fake Out'));
   const fastOnes = ctx.tw || ctx.tr ? [] : ctx.opps.filter((o) => o.f && !ctx.b.fainted.includes(o.tag) && ctx.mine.filter((m) => theirSpe(ctx, o) > speedOf(m.f)).length >= 2);
   const spread = [];
+  const moved = new Set(ctx.b.log.filter((e) => e.turn === ctx.b.turn).map((e) => e.by));
   if (ctx.tr) out.push(`Trick Room is up (${ctx.b.trickRoom} turn${ctx.b.trickRoom === 1 ? '' : 's'} left): the slowest move first.`);
+  const setsTailwind = (m) => m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
+  const priorityMoves = (m) => m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0).sort((a, c) => c.priority - a.priority);
+  const targets = (m) => {
+    const priority = priorityMoves(m);
+    return theirs.map((o) => {
+      const left = hpOf(o.tag);
+      const c = duelCtx(ctx, m, o);
+      const sash = left >= 100 && o.f.endure;
+      // A priority move that finishes it beats a stronger move that might come too late.
+      const fin = sash ? null : priority.find((mv) => damage(m.f, o.f, mv, c) >= left);
+      const h = fin ? { move: fin.name, pct: damage(m.f, o.f, fin, c) } : bestMove(m.f, o.f, c);
+      return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
+    }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
+  };
+  const acting = ours.filter((m) => !moved.has(m.tag) && !setsTailwind(m)).map((m) => ({ m, options: targets(m) }));
+  // One KO per target: priority finishers first, then the faster attacker; the other one aims elsewhere.
+  const claims = new Map();
+  const gone = new Set(); // knocked out by priority before they move
+  for (const a of [...acting].sort((x, y) => !!y.options[0]?.fin - !!x.options[0]?.fin || ourSpe(ctx, y.m) - ourSpe(ctx, x.m))) {
+    const k = a.options.find((x) => x.ko && !claims.has(x.o.tag));
+    if (k) claims.set(k.o.tag, a.m);
+    if (k?.fin) gone.add(k.o.tag);
+  }
   for (const m of ours) {
     const hp = hpOf(m.tag);
-    if (m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length) {
+    if (moved.has(m.tag)) {
+      out.push(`<span class="muted">${esc(m.f.name)} already moved this turn.</span>`);
+      continue;
+    }
+    if (setsTailwind(m)) {
       out.push(fakeOut.length
         ? `<b>${esc(m.f.name)}: Protect.</b> ${nameList(fakeOut.map((o) => esc(o.f.name)))} can Fake Out it. Set Tailwind next turn, once Fake Out stops working.`
         : `<b>${esc(m.f.name)}: Tailwind.</b> ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
       continue;
     }
-    const options = theirs.map((o) => {
-      const h = bestMove(m.f, o.f, duelCtx(ctx, m, o));
-      const left = hpOf(o.tag);
-      return { o, h, left, ko: !!h && h.pct >= left && !(left >= 100 && o.f.endure) };
-    }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || c.h.pct / c.left - a.h.pct / a.left);
-    const top = options[0];
+    const options = acting.find((a) => a.m === m).options;
+    const top = options.find((x) => !(claims.has(x.o.tag) && claims.get(x.o.tag) !== m)) ?? options[0];
     if (top) {
-      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${top.left}% left` : ''}${top.ko ? ': likely KO' : ''}).`);
+      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${Math.round(top.left)}% left` : ''}${top.ko ? `: likely KO${top.fin ? ', and priority goes first' : ''}` : ''}).`);
       if (m.f.moves.find((mv) => mv.name === top.h.move)?.spread) spread.push(top.h.move);
     }
-    const priority = m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0);
     for (const o of theirs) {
       const left = hpOf(o.tag);
       if (left >= 100 || (top?.ko && top.o === o)) continue;
-      const fin = priority.find((mv) => damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left);
-      if (fin) out.push(`${esc(m.f.name)}'s ${esc(fin.name)} finishes ${esc(o.f.name)} (~${left}% left) before it moves.`);
+      const fin = priorityMoves(m).find((mv) => damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left);
+      if (fin) out.push(`${esc(m.f.name)}'s ${esc(fin.name)} finishes ${esc(o.f.name)} (~${Math.round(left)}% left) before it moves.`);
     }
-    const kos = theirs.map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter((x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure));
+    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter((x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure));
     const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
     const before = kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
     const after = kos.filter((x) => goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
@@ -1736,16 +1759,16 @@ function stepPlay(ctx) {
     const hp = hpOf(x.tag);
     const moves = you ? buildFor(x.p).moves.filter(Boolean) : theirChips(x);
     const key = you ? x.p.id : x.key;
-    const aim = aiming && aiming.by !== x.tag;
+    const aim = aiming && aiming.by.split(':')[0] !== side;
     const st = b.status[x.tag];
     const tag = esc(x.tag);
     const fill = `<i style="width:${hp}%"></i>`;
     const hpCls = `hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}`;
     const hpRow = you
       ? `<div class="${hpCls}">${fill}</div>
-         <label class="hp-num" title="Its HP right now"><input type="number" min="0" max="${x.f.stats.hp}" value="${rawHp(ctx, x.tag)}" data-key="bt-hp-${tag}" data-bt-hpraw="${tag}"><span>/ ${x.f.stats.hp}</span></label>`
+         <label class="hp-num" title="Its HP right now"><input class="num" inputmode="numeric" autocomplete="off" value="${rawHp(ctx, x.tag)}" data-key="bt-hp-${tag}" data-bt-hpraw="${tag}"><span>/ ${x.f.stats.hp}</span></label>`
       : `<div class="${hpCls}" data-bt-hp="${tag}" data-at="Click to set" title="Click where its HP bar is now (far left = fainted)">${fill}<em></em></div>
-         <label class="hp-num" title="Its HP % right now"><input type="number" min="0" max="100" value="${Math.round(hp)}" data-key="bt-hp-${tag}" data-bt-hppct="${tag}"><span>%</span></label>`;
+         <label class="hp-num" title="Its HP % right now"><input class="num" inputmode="numeric" autocomplete="off" value="${Math.round(hp)}" data-key="bt-hp-${tag}" data-bt-hppct="${tag}"><span>%</span></label>`;
     const menu = state.btMenu !== x.tag ? '' : `
       <div class="fd-menu">
         <div class="fd-menu-row">
@@ -1754,7 +1777,7 @@ function stepPlay(ctx) {
         </div>
         <span class="sp-label">Status</span>
         <div class="fd-menu-row">${Object.entries(STATUSES).map(([k, label]) => `<button class="small st st-${k} ${st === k ? 'on' : ''}" data-bt-status="${k}" data-bt-tag="${tag}">${label}</button>`).join('')}</div>
-        ${you ? `<label class="fd-maxhp">Max HP <input type="number" min="1" value="${x.f.stats.hp}" data-key="bt-max-${tag}" data-bt-maxhp="${tag}"><small>build: ${statsFor(x.p).hp}</small></label>` : ''}
+        ${you ? `<label class="fd-maxhp">Max HP <input class="num" inputmode="numeric" autocomplete="off" value="${x.f.stats.hp}" data-key="bt-max-${tag}" data-bt-maxhp="${tag}"><small>build: ${statsFor(x.p).hp}</small></label>` : ''}
       </div>`;
     return `
       <div class="fd-mon ${aim ? 'aim' : ''}">
@@ -1916,10 +1939,36 @@ function battleHistory() {
       <ul class="bt-history">${list.map((x) => `
         <li class="${x.result}">
           <b>${x.result === 'win' ? 'Win' : 'Loss'}${x.score ? ` ${x.score}` : ''}</b>
-          <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}${x.turns?.length ? ` <span class="muted">· ${x.turns.length} moves logged</span>` : ''}
+          <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
           ${x.note ? `<p>${esc(x.note)}</p>` : ''}
+          ${x.turns?.length ? pastTurns(x.turns) : ''}
         </li>`).join('')}</ul>
     </section>`;
+}
+
+// A saved battle's turn log, read-only: ours in real HP, theirs in %.
+function pastTurns(turns) {
+  const name = (tag) => {
+    const [side, ...rest] = tag.split(':');
+    const key = rest.join(':');
+    const p = side === 'you' ? byId(key) : null;
+    return p ? p.nickname || p.species : key;
+  };
+  const lost = (tag, v) => {
+    const p = tag.startsWith('you:') ? byId(tag.slice(4)) : null;
+    return p ? `${Math.round((v.drop * statsFor(p).hp) / 100)} HP` : `${Math.round(v.drop)}%`;
+  };
+  const line = (e) => {
+    const hits = Object.entries(e.dmg ?? {});
+    const only = hits.length === 1 && hits[0][0] === e.target;
+    const dmg = hits.map(([k, v]) => `${only ? '' : `${esc(name(k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}`).join(', ');
+    return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}"><span><b>${esc(name(e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(name(e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span></li>`;
+  };
+  const nums = [...new Set(turns.map((e) => e.turn))];
+  return `
+    <details class="earlier"><summary>${nums.length} turn${nums.length === 1 ? '' : 's'}, ${turns.length} moves</summary>
+      ${nums.map((t) => `<h5>Turn ${t}</h5><ol class="turn-log">${turns.filter((e) => e.turn === t).map(line).join('')}</ol>`).join('')}
+    </details>`;
 }
 
 function saveBattle() {
@@ -2004,8 +2053,8 @@ function undoLog(b, i) {
 function battleInput(el) {
   const b = state.data.battle;
   const d = el.dataset;
-  const n = Number(el.value);
-  if (el.value === '' || !Number.isFinite(n)) return requestRender();
+  const n = parseFloat(el.value);
+  if (!Number.isFinite(n)) return requestRender();
   const ctx = battleCtx();
   if (d.btMaxhp) {
     const m = ctx.mine.find((x) => x.tag === d.btMaxhp);

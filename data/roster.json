@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-10T02:45:00.000Z",
+  "updatedAt": "2026-11-10T02:42:00.000Z",
   "updatedBy": "agent",
   "settings": {
-    "vp": 10000,
+    "vp": 20000,
     "costs": {
       "recruit": 2500,
       "move": 250,

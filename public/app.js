@@ -36,9 +36,15 @@ const CHART = {
 };
 
 const TYPE_COLORS = {
-  Normal: '#9fa19f', Fire: '#e62829', Water: '#2980ef', Electric: '#fac000', Grass: '#3fa129', Ice: '#3dcef3',
-  Fighting: '#ff8000', Poison: '#9141cb', Ground: '#915121', Flying: '#81b9ef', Psychic: '#ef4179', Bug: '#91a119',
-  Rock: '#afa981', Ghost: '#704170', Dragon: '#5060e1', Dark: '#624d4e', Steel: '#60a1b8', Fairy: '#ef70ef',
+  Normal: '#828282', Fire: '#e4613e', Water: '#3a9de2', Electric: '#dfbc28', Grass: '#439837', Ice: '#47c8c8',
+  Fighting: '#e49021', Poison: '#9354cb', Ground: '#a4733c', Flying: '#74aad0', Psychic: '#e96c8c', Bug: '#9f9f28',
+  Rock: '#a9a481', Ghost: '#6f4570', Dragon: '#576fbc', Dark: '#4f4747', Steel: '#77b2cb', Fairy: '#e18ce1',
+};
+
+const CATEGORY_ICONS = {
+  physical: '<svg viewBox="0 0 24 24"><path d="M12 1.5l2.4 6 6.1-2.4-2.6 5.9 5.6 1.8-5.6 2 2.6 5.8-6.1-2.4-2.4 6.3-2.4-6.3-6.1 2.4 2.6-5.8-5.6-2 5.6-1.8-2.6-5.9 6.1 2.4z" fill="#f2793f"/></svg>',
+  special: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#5f8fff" stroke-width="2.6"/><circle cx="12" cy="12" r="5" fill="none" stroke="#5f8fff" stroke-width="2.6"/><circle cx="12" cy="12" r="1.6" fill="#5f8fff"/></svg>',
+  status: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="#b3b8c4" stroke-width="2.4"/><path d="M12 2.5a4.75 4.75 0 0 1 0 9.5a4.75 4.75 0 0 0 0 9.5a9.5 9.5 0 0 1 0-19z" fill="#b3b8c4"/></svg>',
 };
 
 const ABILITY_DEFENSE = {
@@ -179,7 +185,7 @@ function normalize() {
 
 function trialDaysLeft(p) {
   const days = Math.floor((new Date(`${p.trialEndsOn}T23:59:59`) - Date.now()) / 86_400_000);
-  return days > 0 ? `${days}d left` : days === 0 ? 'ends today' : 'expired';
+  return days > 0 ? `${days}d` : days === 0 ? 'today' : 'expired';
 }
 
 function guessCount(p) {
@@ -282,30 +288,55 @@ async function fetchJson(url) {
   return r.json();
 }
 
-function getMoveInfo(name) {
+function englishEffect(d) {
+  const entry = d.effect_entries?.find((e) => e.language.name === 'en');
+  const flavor = d.flavor_text_entries?.filter((e) => e.language.name === 'en').at(-1);
+  const text = entry?.short_effect ?? flavor?.flavor_text ?? flavor?.text ?? '';
+  return text.replace(/\$effect_chance/g, d.effect_chance ?? '').replace(/\s+/g, ' ').trim();
+}
+
+const LOOKUP_MAPPERS = {
+  move: (d) => ({
+    type: cap(d.type.name),
+    cls: d.damage_class.name,
+    power: d.power,
+    accuracy: d.accuracy,
+    pp: d.pp,
+    priority: d.priority,
+    target: d.target.name,
+    effect: englishEffect(d),
+  }),
+  ability: (d) => ({ effect: englishEffect(d) }),
+  item: (d) => ({ effect: englishEffect(d), sprite: d.sprites?.default ?? null }),
+};
+
+function lookup(kind, name) {
   const slug = slugify(name);
   if (!slug) return null;
-  if (moveInfo.has(slug)) return moveInfo.get(slug);
-  const cached = cacheGet(`move:${slug}`);
+  const key = `v2:${kind}:${slug}`;
+  if (moveInfo.has(key)) return moveInfo.get(key);
+  const cached = cacheGet(key);
   if (cached) {
-    moveInfo.set(slug, cached);
+    moveInfo.set(key, cached);
     return cached;
   }
-  moveInfo.set(slug, 'pending');
-  fetchJson(`https://pokeapi.co/api/v2/move/${slug}`)
+  moveInfo.set(key, 'pending');
+  fetchJson(`https://pokeapi.co/api/v2/${kind}/${slug}`)
     .then((d) => {
-      const info = { type: cap(d.type.name), cls: d.damage_class.name, power: d.power };
-      moveInfo.set(slug, info);
-      cacheSet(`move:${slug}`, info);
+      const info = LOOKUP_MAPPERS[kind](d);
+      moveInfo.set(key, info);
+      cacheSet(key, info);
     })
-    .catch(() => moveInfo.set(slug, null))
+    .catch(() => moveInfo.set(key, null))
     .finally(requestRender);
   return 'pending';
 }
 
+const ready = (info) => (info && info !== 'pending' ? info : null);
+
 function effectiveMoveType(p, info) {
   const ate = ATE_ABILITIES[activeAbility(p)];
-  return ate && info.type === 'Normal' ? ate : info.type;
+  return ate && info.type === 'Normal' && info.cls !== 'status' ? ate : info.type;
 }
 
 function getLearnset(p) {
@@ -461,8 +492,16 @@ async function poll() {
 
 // ---------- rendering ----------
 
-function typeChip(t, extra = '') {
-  return `<span class="type" style="--c:${TYPE_COLORS[t] ?? '#777'}">${esc(t)}${extra}</span>`;
+function typeIcon(t, cls = 'ticon') {
+  return `<img class="${cls}" src="/icons/types/${t.toLowerCase()}.svg" alt="${esc(t)}" title="${esc(t)}">`;
+}
+
+function typeChip(t) {
+  return `<span class="type" style="--c:${TYPE_COLORS[t] ?? '#777'}">${typeIcon(t)}${esc(t)}</span>`;
+}
+
+function categoryIcon(cls) {
+  return `<span class="cat-icon" title="${cap(cls)}">${CATEGORY_ICONS[cls] ?? ''}</span>`;
 }
 
 function guessBadge(key, confirmed) {
@@ -520,7 +559,7 @@ function sidebar() {
           <div class="mon-row-meta">${p.types.map((t) => typeChip(t)).join('')}</div>
         </div>
         <div class="mon-row-tags">
-          ${p.status !== 'owned' ? `<span class="tag status-${p.status}">${STATUS_LABEL[p.status]}${p.status === 'trial' && p.trialEndsOn ? ` · ${trialDaysLeft(p)}` : ''}</span>` : ''}
+          ${p.status !== 'owned' ? `<span class="tag status-${p.status}">${STATUS_LABEL[p.status]}${p.status === 'trial' && p.trialEndsOn ? ` ${trialDaysLeft(p)}` : ''}</span>` : ''}
           ${g ? `<span class="tag guesses" title="${g} guessed field(s)">${g}?</span>` : ''}
           ${cost ? `<span class="tag plan" title="Planned VP">${cost.toLocaleString()}</span>` : ''}
         </div>
@@ -578,20 +617,22 @@ function detail() {
         <section class="card">
           <h3>Build ${planMode ? '<span class="muted">(fields that differ from in-game are highlighted)</span>' : ''}</h3>
           ${buildFields(p, b, prefix, planMode, form)}
-          <h4>Moves</h4>
-          <div class="moves">${b.moves.map((m, i) => moveField(p, m, i, prefix, planMode)).join('')}</div>
-          <datalist id="learnset">${learnset.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
         </section>
         <section class="card">
           <h3>Stats <span class="muted">Lv. 50${form.abilityOverride ? ' · Mega form' : ''}</span></h3>
           ${statTable(p, b, prefix, planMode, form)}
         </section>
       </div>
+      <section class="card">
+        <h3>Moves</h3>
+        <div class="moves">${b.moves.map((m, i) => moveField(p, m, i, prefix, planMode)).join('')}</div>
+        <datalist id="learnset">${learnset.map((m) => `<option value="${esc(m)}">`).join('')}</datalist>
+      </section>
       ${planMode ? planCard(p) : ''}`;
   }
 
   return `
-    <div class="detail-head">
+    <div class="detail-head" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
       ${form.spriteId ? `<img class="hero" src="${sprite(form.spriteId)}" alt="">` : '<div class="hero noimg">?</div>'}
       <div class="detail-title">
         <div class="title-line">
@@ -629,19 +670,27 @@ function buildFields(p, b, prefix, planMode, form) {
     const [up, down] = NATURES[n];
     return up ? `${n} (+${STAT_LABEL[up]} −${STAT_LABEL[down]})` : `${n} (neutral)`;
   };
+  const abilityInfo = ready(lookup('ability', b.ability));
+  const megaAbilityInfo = form.abilityOverride ? ready(lookup('ability', form.abilityOverride)) : null;
+  const itemInfo = b.item ? ready(lookup('item', b.item)) : null;
   return `
     <div class="field-row ${diffClass(p, planMode, 'ability')}">
       <label>Ability</label>
       <select data-path="${prefix}.ability">
         ${abilityOpts.map((a) => `<option ${a === b.ability ? 'selected' : ''}>${esc(a)}</option>`).join('')}
       </select>
-      ${planMode ? '' : guessBadge('ability', p.confirmed.ability)}
+      ${planMode ? '<span></span>' : guessBadge('ability', p.confirmed.ability)}
+      ${abilityInfo?.effect ? `<div class="field-hint">${esc(abilityInfo.effect)}</div>` : ''}
     </div>
-    ${form.abilityOverride ? `<div class="hint">Mega ability: <b>${esc(form.abilityOverride)}</b></div>` : ''}
+    ${form.abilityOverride ? `<div class="mega-ability"><b>Mega ability: ${esc(form.abilityOverride)}</b>${megaAbilityInfo?.effect ? ` · ${esc(megaAbilityInfo.effect)}` : ''}</div>` : ''}
     <div class="field-row ${diffClass(p, planMode, 'item')}">
       <label>Item</label>
-      <input list="items" data-path="${prefix}.item" value="${esc(b.item)}" placeholder="None">
-      ${planMode ? '' : guessBadge('item', p.confirmed.item)}
+      <div class="item-input">
+        ${itemInfo?.sprite ? `<img src="${esc(itemInfo.sprite)}" alt="">` : '<span class="item-blank"></span>'}
+        <input list="items" data-path="${prefix}.item" value="${esc(b.item)}" placeholder="None">
+      </div>
+      ${planMode ? '<span></span>' : guessBadge('item', p.confirmed.item)}
+      ${itemInfo?.effect ? `<div class="field-hint">${esc(itemInfo.effect)}</div>` : ''}
     </div>
     <div class="field-row ${diffClass(p, planMode, 'nature')}">
       <label>Nature</label>
@@ -652,22 +701,43 @@ function buildFields(p, b, prefix, planMode, form) {
     </div>`;
 }
 
+function moveTags(p, info, type, changed) {
+  const tags = [];
+  if (changed) tags.push('<span class="mtag new">New</span>');
+  if (!info) return tags;
+  if (info.cls !== 'status' && formFor(p).types.includes(type)) tags.push('<span class="mtag stab" title="Same-type attack bonus (1.5×)">STAB</span>');
+  if (info.target === 'all-opponents') tags.push('<span class="mtag spread" title="Hits both opponents (0.75× damage each)">Spread</span>');
+  if (info.target === 'all-other-pokemon') tags.push('<span class="mtag ally" title="Hits both opponents and your partner">Hits ally</span>');
+  if (info.priority) tags.push(`<span class="mtag prio" title="Move priority">${info.priority > 0 ? '+' : ''}${info.priority} prio</span>`);
+  if (type && type !== info.type) tags.push(`<span class="mtag ate" title="Type changed by ${esc(activeAbility(p))}">${esc(activeAbility(p))}</span>`);
+  return tags;
+}
+
 function moveField(p, m, i, prefix, planMode) {
-  const info = m ? getMoveInfo(m) : null;
-  const known = info && info !== 'pending';
-  const type = known ? effectiveMoveType(p, info) : null;
+  const raw = m ? lookup('move', m) : null;
+  const info = ready(raw);
+  const type = info ? effectiveMoveType(p, info) : null;
   const changed = planMode && m && !p.current.moves.some((x) => norm(x) === norm(m));
-  const meta = known
-    ? `${typeChip(type)}<span class="move-meta">${info.cls === 'status' ? 'Status' : `${cap(info.cls)} ${info.power ?? '—'}`}</span>`
-    : info === 'pending'
-      ? '<span class="move-meta muted">…</span>'
-      : m
-        ? '<span class="move-meta muted">unknown</span>'
-        : '';
+  const effect = info ? info.effect : raw === 'pending' ? 'Loading move data…' : m ? 'Move not found on PokéAPI' : 'Empty slot';
+  const stats = info
+    ? `<div class="move-stats">
+        ${categoryIcon(info.cls)}
+        <span class="ms"><b>${info.power ?? '—'}</b><small>Power</small></span>
+        <span class="ms"><b>${info.accuracy ? `${info.accuracy}` : '—'}</b><small>Acc</small></span>
+        <span class="ms"><b>${info.pp ?? '—'}</b><small>PP</small></span>
+      </div>`
+    : '';
   return `
-    <div class="move ${changed ? 'changed' : ''}" style="--c:${type ? TYPE_COLORS[type] : 'transparent'}">
-      <input list="learnset" data-path="${prefix}.moves.${i}" value="${esc(m)}" placeholder="Move ${i + 1}">
-      <div class="move-side">${meta}${planMode ? '' : guessBadge(`moves.${i}`, p.confirmed.moves[i])}</div>
+    <div class="move ${changed ? 'changed' : ''} ${type ? '' : 'untyped'}" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
+      <div class="move-icon">${type ? typeIcon(type, 'ticon-lg') : '<span class="q">?</span>'}</div>
+      <div class="move-main">
+        <input class="move-name" list="learnset" data-path="${prefix}.moves.${i}" value="${esc(m)}" placeholder="Move ${i + 1}">
+        <div class="move-effect" title="${esc(effect)}">${esc(effect)}</div>
+      </div>
+      <div class="move-right">
+        ${stats}
+        <div class="move-tags">${moveTags(p, info, type, changed).join('')}${planMode ? '' : guessBadge(`moves.${i}`, p.confirmed.moves[i])}</div>
+      </div>
     </div>`;
 }
 
@@ -687,7 +757,7 @@ function statTable(p, b, prefix, planMode, form) {
         <td class="muted">${form.baseStats[s]}</td>
         <td><input type="number" min="0" max="${MAX_SP_STAT}" class="${over ? 'bad' : ''}" data-path="${prefix}.statPoints.${s}" data-type="number" value="${b.statPoints[s]}"></td>
         <td class="final">${val}${delta ? `<span class="delta ${delta > 0 ? 'pos' : 'neg'}">${delta > 0 ? '+' : ''}${delta}</span>` : ''}</td>
-        <td class="bar-cell"><div class="bar" style="width:${pct}%"></div></td>
+        <td class="bar-cell"><div class="bar" style="width:${pct}%;--h:${Math.max(0, Math.min(150, val * 0.85 - 25))}"></div></td>
       </tr>`;
   }).join('');
   const spe = stats.spe;
@@ -765,14 +835,14 @@ function analysis() {
   for (const p of members) {
     for (const m of buildFor(p).moves) {
       if (!m) continue;
-      const info = getMoveInfo(m);
+      const info = lookup('move', m);
       if (info === 'pending') pendingMoves = true;
       else if (info && info.cls !== 'status') attackTypes.add(effectiveMoveType(p, info));
     }
   }
   const coverage = TYPES.map((def) => {
     const best = Math.max(0, ...[...attackTypes].map((a) => effectiveness(a, [def])));
-    return `<span class="cov ${best > 1 ? 'se' : best < 1 ? 'nve' : ''}" style="--c:${TYPE_COLORS[def]}" title="Best: ${best}×">${def}</span>`;
+    return `<span class="cov ${best > 1 ? 'se' : best < 1 ? 'nve' : ''}" style="--c:${TYPE_COLORS[def]}" title="Best: ${best}×">${typeIcon(def)}${def}</span>`;
   }).join('');
 
   return `

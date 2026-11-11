@@ -1529,6 +1529,9 @@ function battlePage() {
     <div class="page-head">
       <div><h2>Battle</h2><p class="muted">Their team, your four, their leads, then the battle turn by turn.</p></div>
       <span class="step-end">
+        ${state.camera.live
+          ? '<button class="small cam-live" data-action="cam-open" title="The camera is reading the TV (its tab shows a mini preview while you\'re elsewhere). Click to go to it.">● Camera live</button>'
+          : '<button class="small" data-action="cam-open" title="Open the camera page and start the camera">Camera off · start it</button>'}
         ${state.btHistory?.length ? `<button class="small" data-action="undo-battle" title="Undo the last change (Ctrl/⌘+Z)">↶ Undo</button>` : ''}
         ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
       </span>
@@ -2769,6 +2772,7 @@ function applyQuick() {
 // move menu comes back, their Pokémon join their team as they show up (ours join the lineup), and the result saves
 // the battle. The one thing it asks is who a nickname is. Notes are claimed first so two open tabs never log one twice.
 const cameraOn = () => state.camera.auto && state.camera.live;
+let cameraTab = null;
 
 async function pollCamera() {
   if (!state.data || state.camera.busy) return;
@@ -3238,6 +3242,12 @@ function battleClick(t, e) {
   } else if (d.camSkip !== undefined || d.action === 'cam-clear') {
     cameraHandled(d.camSkip !== undefined ? [Number(d.camSkip)] : state.camera.notes.map((n) => n.id));
     requestRender();
+    return true;
+  } else if (d.action === 'cam-open') {
+    // The camera page opened from here can be found again; one opened by hand can't (browsers keep tabs apart).
+    if (!state.camera.live) cameraTab = window.open('/capture.html?start', 'vgc-camera');
+    else if (cameraTab && !cameraTab.closed) cameraTab.focus();
+    else toast('The camera is running in another tab or device');
     return true;
   } else if (d.action === 'cam-auto') {
     state.camera.auto = !state.camera.auto;

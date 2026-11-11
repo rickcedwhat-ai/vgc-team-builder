@@ -6,14 +6,27 @@ const INTERVAL_MS = 333;
 const IDLE_RESEND_MS = 3000;
 
 let stream = null;
+let grabber = null;
 let running = false;
+let miniStatus = null;
 let crop = JSON.parse(localStorage.getItem('capture-crop') ?? 'null');
 let lastSent = null;
 let lastSentAt = 0;
 let sent = 0;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const status = (text) => { $('status').textContent = text; };
+const status = (text) => {
+  $('status').textContent = text;
+  if (miniStatus) miniStatus.textContent = text;
+};
+
+// Timers in a background tab slow to one a second or less; a worker's don't, so frames keep going while you're in
+// another tab.
+const ticker = new Worker(URL.createObjectURL(new Blob(['let t; onmessage = (e) => { clearTimeout(t); t = setTimeout(() => postMessage(0), e.data); };'])));
+const sleep = (ms) => new Promise((resolve) => {
+  ticker.onmessage = resolve;
+  ticker.postMessage(ms);
+});
 
 if (!window.isSecureContext) {
   const flags = navigator.userAgent.includes('Edg/') ? 'edge://flags/#unsafely-treat-insecure-origin-as-secure' : 'chrome://flags/#unsafely-treat-insecure-origin-as-secure';
@@ -36,15 +49,19 @@ async function openCamera() {
     audio: false,
   });
   video.srcObject = stream;
+  grabber = window.ImageCapture ? new ImageCapture(stream.getVideoTracks()[0]) : null;
   const id = stream.getVideoTracks()[0].getSettings().deviceId;
   if (id) localStorage.setItem('capture-camera', id);
   await listCameras();
 }
 
-// The cropped frame, at most MAX_WIDTH wide.
-function grab() {
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
+// The cropped frame, at most MAX_WIDTH wide. Taken from the camera track itself when the browser can (a hidden tab's
+// video element may stop updating), else from the video.
+async function grab() {
+  const frame = await grabber?.grabFrame().catch(() => null);
+  const src = frame ?? video;
+  const vw = frame?.width ?? video.videoWidth;
+  const vh = frame?.height ?? video.videoHeight;
   if (!vw) return null;
   const c = crop ?? { x: 0, y: 0, w: 1, h: 1 };
   const sw = c.w * vw;
@@ -53,7 +70,8 @@ function grab() {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(sw * scale);
   canvas.height = Math.round(sh * scale);
-  canvas.getContext('2d').drawImage(video, c.x * vw, c.y * vh, sw, sh, 0, 0, canvas.width, canvas.height);
+  canvas.getContext('2d').drawImage(src, c.x * vw, c.y * vh, sw, sh, 0, 0, canvas.width, canvas.height);
+  frame?.close();
   return canvas;
 }
 
@@ -85,7 +103,7 @@ function show(res) {
 async function loop() {
   while (running) {
     const started = performance.now();
-    const canvas = grab();
+    const canvas = await grab();
     if (canvas) {
       const small = thumb(canvas);
       if (changed(small, lastSent) || Date.now() - lastSentAt > IDLE_RESEND_MS) {
@@ -104,18 +122,12 @@ async function loop() {
         }
       }
     }
-    await new Promise((r) => setTimeout(r, Math.max(0, INTERVAL_MS - (performance.now() - started))));
+    await sleep(Math.max(0, INTERVAL_MS - (performance.now() - started)));
   }
 }
 
 let wakeLock = null;
-$('toggle').addEventListener('click', async () => {
-  if (running) {
-    running = false;
-    wakeLock?.release();
-    $('toggle').textContent = 'Start';
-    return status('Stopped');
-  }
+async function start() {
   try {
     if (!stream) await openCamera();
   } catch (err) {
@@ -123,9 +135,48 @@ $('toggle').addEventListener('click', async () => {
   }
   running = true;
   $('toggle').textContent = 'Stop';
+  $('mini').hidden = !(window.documentPictureInPicture || document.pictureInPictureEnabled);
   wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   loop();
+}
+$('toggle').addEventListener('click', () => {
+  if (!running) return start();
+  running = false;
+  wakeLock?.release();
+  $('toggle').textContent = 'Start';
+  status('Stopped');
 });
+
+// Mini preview: the camera in a small window that stays on top while you're in other tabs. Chrome opens it by itself
+// when you leave this tab while the camera runs (pages using the camera can ask for that); the button opens it by hand.
+async function openMini() {
+  if (window.documentPictureInPicture) {
+    if (documentPictureInPicture.window) return;
+    const pip = await documentPictureInPicture.requestWindow({ width: 420, height: 260 });
+    pip.document.head.innerHTML = `<style>
+      body { margin: 0; background: #000; color: #e6e9ee; font: 12px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+      video { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+      div { padding: 3px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8b93a1; }
+    </style>`;
+    miniStatus = pip.document.createElement('div');
+    miniStatus.textContent = $('status').textContent;
+    pip.document.body.append(video, miniStatus);
+    video.play();
+    pip.addEventListener('pagehide', () => {
+      miniStatus = null;
+      $('stage').prepend(video);
+      video.play();
+    });
+  } else if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
+    await video.requestPictureInPicture();
+  }
+}
+$('mini').addEventListener('click', () => openMini().catch((err) => status(`Mini preview: ${err.message}`)));
+try {
+  navigator.mediaSession.setActionHandler('enterpictureinpicture', () => {
+    if (running) openMini().catch(() => {});
+  });
+} catch {}
 
 $('camera').addEventListener('change', () => openCamera().catch((err) => status(`Camera error: ${err.message}`)));
 $('clear-crop').addEventListener('click', () => {
@@ -165,5 +216,8 @@ $('stage').addEventListener('pointerup', (ev) => {
 });
 
 drawCrop();
-if (navigator.mediaDevices) listCameras().catch(() => {});
-else status('No camera access on this page (see above).');
+if (navigator.mediaDevices) {
+  listCameras().catch(() => {});
+  // Opened from the Battle page: start right away (works once the camera has been allowed for this page).
+  if (new URLSearchParams(location.search).has('start')) start();
+} else status('No camera access on this page (see above).');

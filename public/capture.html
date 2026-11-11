@@ -28,11 +28,12 @@
   <div class="row">
     <select id="camera"><option value="">Camera…</option></select>
     <button id="toggle" class="primary">Start</button>
+    <button id="mini" hidden title="Keep the camera in a small window on top while you're in other tabs">Mini preview</button>
     <button id="clear-crop">Clear crop</button>
     <span id="status" class="muted"></span>
   </div>
-  <p class="muted">Point the camera at the TV, then drag a box around the TV screen on the video so only the game gets read.
-    Notes show up on the Battle page of the team builder for you to log.</p>
+  <p class="muted">Point the camera at the TV so the whole screen is in view (team preview is only read from the full view, so leave it uncropped).
+    The Battle page of the team builder logs what it reads. Leave this tab open: switching to another tab pops the camera into a mini preview.</p>
   <div class="stage" id="stage">
     <video id="video" autoplay muted playsinline></video>
     <div class="crop" id="crop" hidden></div>

@@ -1,7 +1,7 @@
 // Camera capture: another device posts frames of the TV, Apple Vision reads them, and the Battle page picks up the notes.
 // Needs macOS (Vision) and Xcode's swiftc; the OCR helper is compiled on first use into .cache/.
 import { spawn, execFile } from 'node:child_process';
-import { readFile, writeFile, appendFile, stat, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, stat, mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +9,7 @@ import { createReader, namesFrom, notesFrom } from './public/ocrlog.js';
 
 const LIVE_MS = 10_000;
 const PIC_EVERY_MS = 2_000;
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function createCapture({ root, dataFile }) {
   const source = path.join(root, 'scripts', 'ocr.swift');
@@ -63,7 +64,19 @@ export function createCapture({ root, dataFile }) {
   async function reset() {
     const dir = path.join(path.dirname(dataFile), 'capture', new Date().toISOString().replace(/[:.]/g, '-'));
     session = { reader: createReader(await names()), frames: 0, lastAt: 0, lastPicAt: 0, lines: [], handled: new Set(), dir };
+    prune().catch((err) => console.error('capture prune:', err.message));
   }
+
+  // Recorded sessions are kept a week after their last frame.
+  async function prune() {
+    const base = path.join(path.dirname(dataFile), 'capture');
+    for (const name of await readdir(base).catch(() => [])) {
+      const dir = path.join(base, name);
+      const s = await stat(dir).catch(() => null);
+      if (s?.isDirectory() && dir !== session?.dir && Date.now() - s.mtimeMs > KEEP_MS) await rm(dir, { recursive: true, force: true });
+    }
+  }
+  prune().catch((err) => console.error('capture prune:', err.message));
 
   async function keep(jpeg, lines) {
     await mkdir(session.dir, { recursive: true });

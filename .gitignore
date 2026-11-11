@@ -3,3 +3,4 @@ data/history/
 data/demo/
 data/*.tmp
 .DS_Store
+capture-samples/

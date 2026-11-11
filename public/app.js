@@ -3043,7 +3043,7 @@ function doubtBox() {
       ${doubts.map(([slot, options]) => `<span class="cam-ask-row"><span class="muted">Their ${ordinal(Number(slot) + 1)} from the top:</span>${options.map((name, i) => {
         const s = metaFor(name);
         return `<button class="bmon ${i ? '' : 'guess'}" data-cam-doubt="${slot}" data-name="${esc(name)}" title="${i ? '' : 'The camera’s guess'}">${s ? monImg(s) : ''}<span>${esc(name)}</span>${s ? `<span class="opp-types">${s.types.map((t) => typeIcon(t)).join('')}</span>` : ''}</button>`;
-      }).join('')}</span>`).join('')}
+      }).join('')}<button class="bmon other" data-cam-other="${slot}" title="None of these: pick it yourself (it learns the sprite)"><span class="opp-q">?</span><span>Other…</span></button></span>`).join('')}
     </div>`;
 }
 
@@ -3408,6 +3408,18 @@ function battleClick(t, e) {
   } else if (d.camDoubt !== undefined) {
     answerDoubt(Number(d.camDoubt), d.name);
     return true;
+  } else if (d.camOther !== undefined) {
+    // None of the options: replace the camera's guess in its spot with whatever is picked next.
+    const at = state.data.opponent.indexOf(b.doubts?.[d.camOther]?.[0]);
+    if (at < 0) return true;
+    state.oppReplace = at;
+    state.oppQuery = '';
+    setTimeout(() => document.querySelector('[data-key="opp-add"]')?.focus(), 30);
+    if (b.step === 'preview') {
+      requestRender();
+      return true;
+    }
+    b.step = 'preview';
   } else return false;
   markEdited();
   return true;
@@ -4028,7 +4040,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick], [data-cam-doubt]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick], [data-cam-doubt], [data-cam-other]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();

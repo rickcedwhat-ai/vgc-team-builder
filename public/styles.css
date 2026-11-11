@@ -808,3 +808,5 @@ details summary { cursor: pointer; }
   .layout { grid-template-columns: 220px 1fr; }
   .detail-grid { grid-template-columns: 1fr; }
 }
+.fix-banner { border-color: var(--accent); background: rgba(242,193,78,.08); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fix-banner button { margin-left: auto; }

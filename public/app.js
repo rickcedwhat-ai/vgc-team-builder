@@ -1766,7 +1766,7 @@ function turnClues(ctx, all) {
 function turnTabs(b, shown) {
   if (b.turn < 2) return '';
   const n = Array.from({ length: b.turn }, (_, i) => i + 1);
-  return `<div class="turn-tabs"><span class="sp-label">Turns</span>${n.map((t) => `<button class="small ${t === shown ? 'on' : ''}" data-bt-view="${t}">${t === b.turn && !b.result ? `${t} · now` : t}</button>`).join('')}</div>`;
+  return `<div class="turn-tabs"><span class="sp-label">Turns</span>${n.map((t) => `<button class="small ${t === shown ? 'on' : ''}" data-bt-view="${t}">${t === b.turn && !b.result ? `${t} · ${b.editing ? 'fixing' : 'now'}` : t}</button>`).join('')}</div>`;
 }
 
 // A past turn, read-only: the field as it started, the moves logged, and the HP each Pokémon ended on.
@@ -1815,8 +1815,9 @@ function replayTurn(ctx, n) {
     <section class="card field-card replay">
       <div class="bt-head">
         <h3>Turn ${n} <span class="muted">as it started</span></h3>
-        ${turnTabs(b, n)}
+        ${!b.editing && next ? `<button class="small" data-action="edit-turn" data-turn="${n}" title="Add, remove or change its moves and HP; the later turns are kept and pick up the changes">Fix this turn</button>` : ''}
       </div>
+      ${turnTabs(b, n)}
       ${snap ? `
         <div class="fd-sides">${fieldSide('you', 'You')}${fieldSide('them', 'Them')}</div>
         <p class="hint">${effects.length ? `Up: ${effects.join(' · ')}. ` : ''}Bars show the HP each one ended the turn on (faded: where it started).${snap.fainted.length ? ` Fainted before this turn: ${nameList(snap.fainted.map((t) => esc(tagName(ctx, t))))}.` : ''}</p>`
@@ -2081,9 +2082,10 @@ function stepPlay(ctx) {
   ].sort((a, c) => (ctx.tr ? a.spe - c.spe : c.spe - a.spe));
 
   return `
+    ${b.editing ? `<section class="card fix-banner"><b>Fixing turn ${b.turn}.</b> This is how it ended: add, remove or change its moves, HP and status. ${b.editing.saved.turn > b.turn + 1 ? `Turns ${b.turn + 1}–${b.editing.saved.turn} are` : `Turn ${b.turn + 1} is`} kept and pick up any HP, status, Tailwind, Trick Room or weather change when you’re done. <button class="primary small" data-action="end-turn">Done fixing: back to turn ${b.editing.saved.turn} →</button></section>` : ''}
     <section class="card field-card">
       <div class="bt-head">
-        <h3>Field <span class="muted">turn ${b.turn}</span></h3>
+        <h3>Field <span class="muted">turn ${b.turn}${b.editing ? ' (fixing)' : ''}</span></h3>
         <div class="effects">${effects}<span class="fx-sep"></span>${weather}</div>
       </div>
       ${turnTabs(b, b.turn)}
@@ -2098,7 +2100,8 @@ function stepPlay(ctx) {
         <h3>Turn ${b.turn}</h3>
         <span class="step-end">
           ${unplanned.length ? `<button class="small use-sug" data-action="plan-suggested" title="Plan the suggested moves (Enter in the empty box below does the same)">Use suggested: ${unplanned.map((p) => `${esc(tagName(ctx, p.by))} ${esc(p.move)}${p.target ? ` → ${esc(tagName(ctx, p.target))}` : ''}`).join(', ')}</button>` : ''}
-          <button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>
+          ${b.editing ? `<button class="primary small" data-action="end-turn">Done fixing: back to turn ${b.editing.saved.turn} →</button>`
+            : `<button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>`}
         </span>
       </div>
       ${quickBox(ctx)}
@@ -2305,9 +2308,10 @@ function setEntryHp(b, e, tag, v) {
 }
 
 // The field as a turn starts, so past turns can be looked at again.
+const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'tailwind', 'theirTailwind', 'trickRoom'];
 function takeSnapshot(b) {
-  const keep = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'tailwind', 'theirTailwind', 'trickRoom'];
-  const snap = JSON.parse(JSON.stringify(Object.fromEntries(keep.map((k) => [k, b[k]]))));
+  if (b.editing) return;
+  const snap = JSON.parse(JSON.stringify(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]]))));
   b.snapshots = [...b.snapshots.filter((s) => s.turn !== b.turn), snap].sort((x, y) => x.turn - y.turn);
 }
 
@@ -2453,9 +2457,8 @@ function undoLog(b, i) {
 }
 
 // Planned moves nobody confirmed happened too: each goes before the first logged move it would beat on priority and Speed.
-function endTurn(b) {
-  const ctx = battleCtx();
-  const first = moveOrder(ctx);
+function settlePlanned(b) {
+  const first = moveOrder(battleCtx());
   for (const e of turnLog(b).filter((x) => x.planned)) {
     b.log.splice(b.log.indexOf(e), 1);
     delete e.planned;
@@ -2463,10 +2466,88 @@ function endTurn(b) {
     b.log.splice(after ? b.log.indexOf(after) : insertAt(b), 0, e);
     applyEffects(b, e);
   }
+}
+
+function endTurn(b) {
+  if (b.editing) return finishEdit(b);
+  settlePlanned(b);
   b.turn += 1;
   for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
   if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
   takeSnapshot(b);
+}
+
+// Fixing a past turn: the battle goes back to how turn n ended (before Tailwind, Trick Room and weather ticked down)
+// and the later turns wait in b.editing.saved. Done puts them back with the fix's HP, status, fainted, Tailwind,
+// Trick Room and weather differences carried forward.
+function editTurn(b, n) {
+  const snap = b.snapshots.find((s) => s.turn === n);
+  const next = b.snapshots.find((s) => s.turn === n + 1);
+  if (b.editing || !snap || !next || n >= b.turn) return 'Can’t fix that turn: it has no saved field to go back to';
+  const saved = structuredClone(b);
+  const untick = (now, start) => (now > 0 ? now + 1 : start === 1 ? 1 : 0);
+  const end = structuredClone(next);
+  end.turn = n;
+  for (const k of Object.keys(EFFECTS)) end[k] = untick(next[k], snap[k]);
+  end.weather = next.weather ? { ...next.weather, turns: next.weather.turns + 1 } : snap.weather?.turns === 1 ? snap.weather : null;
+  Object.assign(b, structuredClone(end), {
+    log: saved.log.filter((e) => e.turn <= n),
+    snapshots: saved.snapshots.filter((s) => s.turn <= n),
+    step: 'play',
+    result: null,
+    editing: { turn: n, saved, before: end },
+  });
+  return null;
+}
+
+// How a later state (k turn ends after the fixed turn) changes when the fixed turn ended on `after` instead of `before`.
+function carryFix(s, before, after, k) {
+  const tick = (v) => Math.max(0, v - k);
+  const tickW = (w) => (w && w.turns > k ? { ...w, turns: w.turns - k } : null);
+  const same = (x, y) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null);
+  for (const key of Object.keys(EFFECTS)) {
+    if (after[key] !== before[key] && s[key] === tick(before[key])) s[key] = tick(after[key]);
+  }
+  if (!same(after.weather, before.weather) && same(s.weather, tickW(before.weather))) s.weather = tickW(after.weather);
+  for (const t of new Set([...Object.keys(before.hp), ...Object.keys(after.hp)])) {
+    const d = (after.hp[t] ?? 100) - (before.hp[t] ?? 100);
+    const cur = s.hp[t] ?? 100;
+    if (d && cur > 0) s.hp[t] = Math.max(1, Math.min(100, round2(cur + d)));
+  }
+  for (const t of new Set([...Object.keys(before.status), ...Object.keys(after.status)])) {
+    if (after.status[t] === before.status[t] || s.status[t] !== before.status[t]) continue;
+    if (after.status[t]) s.status[t] = after.status[t];
+    else delete s.status[t];
+  }
+  for (const t of after.fainted.filter((x) => !before.fainted.includes(x) && !s.fainted.includes(x))) {
+    s.fainted.push(t);
+    s.hp[t] = 0;
+    const [side, key] = [t.slice(0, t.indexOf(':')), t.slice(t.indexOf(':') + 1)];
+    s.field[side] = s.field[side].filter((x) => x !== key);
+  }
+  for (const t of before.fainted.filter((x) => !after.fainted.includes(x) && s.fainted.includes(x))) {
+    s.fainted = s.fainted.filter((x) => x !== t);
+    s.hp[t] = after.hp[t] ?? 100;
+  }
+}
+
+function finishEdit(b) {
+  const { turn: n, saved, before } = b.editing;
+  settlePlanned(b);
+  const after = structuredClone(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]])));
+  for (const s of [...saved.snapshots.filter((x) => x.turn > n), saved]) carryFix(s, before, after, s.turn - n);
+  const later = saved.log.filter((e) => e.turn > n);
+  for (const e of later) {
+    for (const [t, v] of Object.entries(e.dmg ?? {})) {
+      const d = (after.hp[t] ?? 100) - (before.hp[t] ?? 100);
+      if (d && v.left > 0) v.left = Math.max(1, Math.min(100, round2(v.left + d)));
+    }
+  }
+  const fixed = { log: [...b.log.filter((e) => e.turn <= n), ...later], snapshots: [...b.snapshots.filter((s) => s.turn <= n), ...saved.snapshots.filter((s) => s.turn > n)] };
+  const keep = { mega: b.mega, maxHp: b.maxHp, seen: [...new Set([...saved.seen, ...b.seen])] };
+  delete b.editing;
+  Object.assign(b, saved, fixed, keep);
+  if (b.result) b.step = 'done';
 }
 
 function sendIn(b, side, key, outKey = null) {
@@ -2647,7 +2728,15 @@ function undoBattle() {
 function battleClick(t, e) {
   const b = state.data.battle;
   const d = t.dataset;
-  if (d.battleStep) {
+  if (b.editing && (d.battleStep || d.battleResult)) finishEdit(b);
+  if (d.action === 'edit-turn') {
+    const err = editTurn(b, Number(d.turn));
+    if (err) {
+      toast(err);
+      return true;
+    }
+    state.btView = null;
+  } else if (d.battleStep) {
     b.step = d.battleStep;
     if (b.step === 'play') {
       const plan = activePlan();

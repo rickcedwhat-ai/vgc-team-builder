@@ -10,8 +10,10 @@ const out = path.join(root, 'data', 'demo', 'roster.json');
 const roster = JSON.parse(await readFile(path.join(root, 'data', 'roster.json'), 'utf8'));
 const live = process.argv.includes('--live');
 
-const planIndex = roster.team.plans.findIndex((p) => p.title === 'Default');
-if (planIndex < 0) throw new Error('The mock battle is built around the "Default" game plan');
+// The mock battle is played with this four; it's added as a plan if none brings it in this order.
+const FOUR = ['whimsicott', 'tyranitar', 'sylveon', 'arcanine'];
+let planIndex = roster.team.plans.findIndex((p) => p.slots.join() === FOUR.join());
+if (planIndex < 0) planIndex = roster.team.plans.push({ title: 'Mock battle four', when: 'Demo only', slots: FOUR, turn1: '' }) - 1;
 
 // Our max HP (level 50 builds): our HP is written in real HP like in game, theirs in %.
 const MAX = { whimsicott: 137, tyranitar: 177, sylveon: 202, arcanine: 197 };

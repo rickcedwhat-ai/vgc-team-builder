@@ -2359,13 +2359,14 @@ function battleHistory() {
           <b>${x.result === 'win' ? 'Win' : x.result === 'loss' ? 'Loss' : 'No result'}${x.score ? ` ${x.score}` : ''}</b>
           <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
           ${x.note ? `<p>${esc(x.note)}</p>` : ''}
-          ${x.turns?.length ? pastTurns(x.turns) : ''}
+          ${x.turns?.length ? pastTurns(x.turns, x.advice) : ''}
         </li>`).join('')}</ul>
     </section>`;
 }
 
-// A saved battle's turn log, read-only: ours in real HP, theirs in %.
-function pastTurns(turns) {
+// A saved battle's turn log, read-only: ours in real HP, theirs in %. advice: { turn: [{ by, move, target }] }, what
+// the page suggested; shown where ours did something else.
+function pastTurns(turns, advice = {}) {
   const name = (tag) => {
     const [side, ...rest] = tag.split(':');
     const key = rest.join(':');
@@ -2380,7 +2381,10 @@ function pastTurns(turns) {
     const hits = Object.entries(e.dmg ?? {});
     const only = hits.length === 1 && hits[0][0] === e.target;
     const dmg = hits.map(([k, v]) => `${only ? '' : `${esc(name(k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}${isCrit(e, k) ? ' (crit)' : ''}`).join(', ');
-    return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}"><span><b>${esc(name(e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(name(e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span></li>`;
+    const sug = advice[e.turn]?.find((p) => p.by === e.by);
+    const other = sug && (sug.move !== e.move || (sug.target && e.target && sug.target !== e.target));
+    const tip = other ? ` <small class="muted past-sug">suggested ${esc(sug.move)}${sug.target ? ` → ${esc(name(sug.target))}` : ''}</small>` : '';
+    return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}"><span><b>${esc(name(e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(name(e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}${tip}</span></li>`;
   };
   const nums = [...new Set(turns.map((e) => e.turn))];
   return `
@@ -2393,6 +2397,7 @@ function saveBattle() {
   const ctx = battleCtx();
   const b = ctx.b;
   const s = battleSummary(ctx);
+  const advice = Object.fromEntries((b.snapshots ?? []).filter((x) => x.advice?.length).map((x) => [x.turn, x.advice]));
   state.data.battles.push({
     date: new Date().toISOString().slice(0, 10),
     result: b.result,
@@ -2405,6 +2410,7 @@ function saveBattle() {
     fainted: [...b.fainted],
     ...(b.mega.length ? { mega: [...b.mega] } : {}),
     turns: b.log.filter((e) => !e.planned).map((e) => ({ ...e })),
+    ...(Object.keys(advice).length ? { advice } : {}),
     note: b.note.trim(),
   });
   state.data.battle = newBattle();
@@ -2500,6 +2506,14 @@ const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'terr
 function takeSnapshot(b) {
   if (b.editing) return;
   const snap = JSON.parse(JSON.stringify(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]]))));
+  // What the page suggested for ours as the turn started, to check later against what was picked.
+  if (b === state.data.battle && state.meta) {
+    const ctx = battleCtx();
+    const { oursOn, theirsOn } = onField(ctx);
+    const picks = [];
+    if (oursOn.length && theirsOn.length) turnOneAdvice(ctx, oursOn, theirsOn, picks);
+    if (picks.length) snap.advice = picks;
+  }
   b.snapshots = [...b.snapshots.filter((s) => s.turn !== b.turn), snap].sort((x, y) => x.turn - y.turn);
 }
 
@@ -2683,6 +2697,7 @@ function editTurn(b, n) {
   const saved = structuredClone(b);
   const untick = (now, start) => (now > 0 ? now + 1 : start === 1 ? 1 : 0);
   const end = structuredClone(next);
+  delete end.advice;
   end.turn = n;
   for (const k of Object.keys(EFFECTS)) end[k] = untick(next[k], snap[k]);
   end.weather = next.weather ? { ...next.weather, turns: next.weather.turns + 1 } : snap.weather?.turns === 1 ? snap.weather : null;

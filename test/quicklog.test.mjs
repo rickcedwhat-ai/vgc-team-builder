@@ -48,6 +48,12 @@ test('moves: initials, spread hits on two targets, KO and "lost" amounts', () =>
   assert.deepEqual(hv.hp.map((h) => [h.tag, h.value, h.drop]), [['you:whimsicott', 60, true], ['you:arcanine', 45, true]]);
 });
 
+test('critical hits', () => {
+  assert.deepEqual([parseClause('sylv crit', mons).kind, parseClause('sylv crit', mons).tag], ['crit', 'them:Sylveon']);
+  assert.equal(parseClause('crit', mons).kind, 'crit');
+  assert.equal(parseClause('whim moonblast sylv 40 crit', mons).kind, 'move');
+});
+
 test('HP from burn, sand or an item is its own change', () => {
   const burn = parseClause('my arcanine 160hp burn', mons);
   assert.deepEqual([burn.kind, burn.tag, burn.cause, burn.hp[0].value], ['hp', 'you:arcanine', 'burn', 160]);

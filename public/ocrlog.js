@@ -83,6 +83,8 @@ const MESSAGES = [
   [/^you (?:lost to|were defeated by|lost against) /i, () => ({ kind: 'result', result: 'loss' })],
   [/^communicating/i, () => ({ kind: 'wait' })],
   [/^it'?s (super|extremely|not very) effective on (?:(the opposing) )?(.+?)\W*$/i, (m) => ({ kind: 'info', them: !!m[2], mon: m[3], text: `${m[1]} effective` })],
+  // "A critical hit on the opposing Arcanine!" (on spread moves), "A critical hit!"
+  [/^a critical hit\W*(?:on (the opposing )?(.+?))?\W*$/i, (m) => ({ kind: 'crit', ...(m[2] ? { them: !!m[1], mon: m[2] } : {}) })],
   [/^(?:(the opposing) )?(.+?)'s (.+?) was disabled/i, (m) => ({ kind: 'info', them: !!m[1], mon: m[2], text: `${m[3]} disabled` })],
   ...FIELD_MESSAGES.map(([kind, value, re]) => [re, () => ({ kind, value })]),
   ...STATUS_MESSAGES.map(([re, status]) => mon(re, () => ({ kind: 'status', status }))),
@@ -349,6 +351,7 @@ export function notesFrom(events, nicks = new Set()) {
       const self = e.kind === 'protect' && lastMove?.refs[0].them === e.them && lastMove.refs[0].mon === e.mon;
       if (lastMove && !self) lastMove.text += ` ${who(e, e.mon, lastMove.refs)} ${e.kind === 'protect' ? 'protected' : `${e.value}${e.unit}`}`;
     } else if (e.kind === 'faint') note(id, `${who(e, e.mon, refs)} ko`, refs);
+    else if (e.kind === 'crit') note(id, e.mon ? `${who(e, e.mon, refs)} crit` : 'crit', refs);
     else if (e.kind === 'mega') note(id, `${who(e, e.mon, refs)} mega`, refs);
     else if (e.kind === 'status') note(id, `${who(e, e.mon, refs)} ${e.status ?? 'cured'}`, refs);
     else if (e.kind === 'in' || e.kind === 'out') e.mons.forEach((m, k) => {

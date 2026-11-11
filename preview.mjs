@@ -184,6 +184,22 @@ export function createVotes(types, { color = WEIGHTS.color, usage = {}, prior = 
 // though plenty of right picks are that close too.
 export const DOUBT_MARGIN = 0.08;
 
+// Learned sprites are cut from the TV like the frames, so any of them sits closer than a HOME sprite (wrong species
+// measured 0.58-0.93, HOME 0.9-1.05). Only the closest one counts, and only when it's this close and this far ahead of
+// the next learned species (right ones measured 0.26-0.55, 0.2+ ahead).
+const LEARNED_MAX = 0.6;
+const LEARNED_GAP = 0.12;
+
+// list: one slot's learned matches, closest first ([name~label, shape, colors]).
+export function trustLearned(matches) {
+  const list = [...matches].sort((a, b) => a[1] - b[1]);
+  const [first] = list;
+  if (!first || first[1] > LEARNED_MAX) return [];
+  const species = (m) => m[0].split('~')[0];
+  const next = list.find((m) => species(m) !== species(first));
+  return !next || next[1] - first[1] >= LEARNED_GAP ? [first] : [];
+}
+
 // Their six read the same over this many selection frames before they're sent (one frame gets about 6 in 7 right).
 const STEADY_FRAMES = 3;
 
@@ -298,10 +314,10 @@ export function createSpriteMatcher({ root }) {
     ({ refs: learned = 0 } = await send({ cmd: 'refs', set: 'learned', dir: learnedDir, bg: [190, 22, 110], framed: true }));
   }
 
-  // Each slot's matches with the learned sprites mixed in, one entry per species (its closest).
+  // Each slot's matches with the learned sprite mixed in, one entry per species (its closest).
   const merge = (matches, extra, color = WEIGHTS.color) => matches.map((list, i) => {
     const best = new Map();
-    for (const [name, shape, colors = 0] of [...list, ...(extra[i] ?? [])]) {
+    for (const [name, shape, colors = 0] of [...list, ...trustLearned(extra[i] ?? [])]) {
       const species = name.split('~')[0];
       const prev = best.get(species);
       if (!prev || shape + color * colors < prev[1] + color * prev[2]) best.set(species, [species, shape, colors]);

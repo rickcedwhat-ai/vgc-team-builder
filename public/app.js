@@ -61,6 +61,7 @@ const state = {
   meta: null,
   oppQuery: '',
   oppIndex: 0,
+  oppReplace: null, // index in opponent being swapped for the next one picked
   oppTypes: [],
   btQuick: '',
   // unsaved: camera notes logged here since the last save (re-applied if the save is refused, since they're claimed).
@@ -403,6 +404,17 @@ function speciesMatches(query, limit = 6) {
 
 function addOpponent(name) {
   const list = state.data.opponent;
+  const at = state.oppReplace;
+  state.oppReplace = null;
+  if (at != null && list[at]) {
+    // In place, so their six stay in team-preview order; a camera slot keeps the fix and learns the sprite.
+    const slot = cameraSlot(list[at]);
+    list[at] = name;
+    if (slot != null) settleSlot(slot, name);
+    state.oppQuery = '';
+    state.oppIndex = 0;
+    return markEdited();
+  }
   if (list.length >= 6) return toast('They only bring six. Remove one first.');
   list.push(name);
   const b = state.data.battle;
@@ -1208,9 +1220,10 @@ function browsePicker() {
 }
 
 function oppChip(o, i) {
-  const remove = `<button class="opp-x" data-opp-remove="${i}" title="Remove">×</button>`;
+  const remove = `<button class="opp-x" data-opp-remove="${i}" title="Remove">×</button><button class="opp-swap" data-opp-replace="${i}" title="Wrong one? Replace it (keeps its place)">⇄</button>`;
+  const swapping = state.oppReplace === i ? ' replacing' : '';
   if (!o.types) {
-    return `<div class="opp-mon missing">${remove}<div class="opp-q">${o.pending ? '…' : '?'}</div><span class="opp-name">${esc(o.name)}</span><small class="muted">${o.pending ? 'loading' : 'not found'}</small></div>`;
+    return `<div class="opp-mon missing${swapping}">${remove}<div class="opp-q">${o.pending ? '…' : '?'}</div><span class="opp-name">${esc(o.name)}</span><small class="muted">${o.pending ? 'loading' : 'not found'}</small></div>`;
   }
   const m = o.meta;
   const megas = m?.megas.filter((x) => x.pct >= 10) ?? [];
@@ -1221,7 +1234,7 @@ function oppChip(o, i) {
   const ability = m?.abilities[0];
   const item = m?.items[0];
   return `
-    <div class="opp-mon" style="--c1:${TYPE_COLORS[o.types[0]]};--c2:${TYPE_COLORS[o.types[1] ?? o.types[0]]}">
+    <div class="opp-mon${swapping}" style="--c1:${TYPE_COLORS[o.types[0]]};--c2:${TYPE_COLORS[o.types[1] ?? o.types[0]]}">
       ${remove}
       <img src="${o.sprite}" alt="" onerror="this.onerror=null;this.src='${m ? `https://play.pokemonshowdown.com/sprites/gen5/${m.sprite}.png` : ''}'">
       <span class="opp-name">${esc(o.name)}</span>
@@ -1239,7 +1252,9 @@ function oppChip(o, i) {
 
 function opponentCard() {
   const opps = opponents();
-  const full = opps.length >= 6;
+  if (state.oppReplace != null && !opps[state.oppReplace]) state.oppReplace = null;
+  const swap = opps[state.oppReplace];
+  const full = opps.length >= 6 && !swap;
   const matches = speciesMatches(state.oppQuery);
   const idx = Math.min(state.oppIndex, Math.max(matches.length - 1, 0));
   const suggest = state.oppQuery && matches.length ? `
@@ -1262,11 +1277,13 @@ function opponentCard() {
         <div class="opp-add-row">
           <div class="opp-add">
             <input data-key="opp-add" value="${esc(state.oppQuery)}" autocomplete="off" spellcheck="false"
-              placeholder="${opps.length ? 'Next one…' : 'Type a Pokémon and press Enter, then the next one'}">
+              placeholder="${swap ? `What is it instead of ${esc(swap.name)}?` : opps.length ? 'Next one…' : 'Type a Pokémon and press Enter, then the next one'}">
             ${suggest}
           </div>
+          ${swap ? `<span class="opp-swapping">Replacing ${esc(swap.name)} <button class="small" data-action="cancel-replace">Cancel</button></span>` : ''}
         </div>
         ${state.meta ? browsePicker() : ''}`}
+      ${opps.length > 6 ? `<p class="warn">${esc(nameList(opps.slice(6).map((o) => o.name)))} came out but isn't one of the six listed: remove (×) the one that's wrong and it takes its place.</p>` : ''}
       ${opps.length ? `<div class="opp-row">${opps.map(oppChip).join('')}</div>` : ''}
       ${state.meta && opps.length ? `<p class="hint">Moves, abilities and items: % of players running them, from <a href="${esc(state.meta.url)}" target="_blank" rel="noopener">Smogon usage stats</a> (Champions VGC, ${metaMonth()}, ${state.meta.cutoff}+ rating, ${(state.meta.battles / 1e6).toFixed(1)}M battles). Held items stay hidden in-game, so these are odds.</p>` : ''}
     </section>`;
@@ -1846,7 +1863,7 @@ function turnClues(ctx, all) {
       if (!def?.f) continue;
       const weather = a.side === 'you' ? duelWeather(a.f, def.f, ctx.wctx) : duelWeather(def.f, a.f, ctx.wctx);
       const c = damageClue(a.f, def.f, a.move, v.drop, v.left, { weather, terrain: ctx.terrain });
-      if (!c) continue;
+      if (!c || (c.kind === 'more' && isCrit(a.e, k))) continue;
       const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${Math.round(v.drop)}% to ${esc(def.f.name)}, expected ${c.expected >= 100 ? 'a KO' : `~${Math.round(c.expected)}%`}`;
       if (c.kind === 'less' && v.left + v.drop >= 100 && v.left <= 10 && c.expected >= 100) out.add(`${head}: it hung on, so likely a Focus Sash or Sturdy (gone now).`);
       else if (a.side === 'them') out.add(`${head}: ${c.kind === 'more' ? 'likely a Choice Band/Specs, Life Orb, a stat boost or a crit.' : 'a weaker set than usual, or your Intimidate, screens or a resist berry.'}`);
@@ -1932,11 +1949,14 @@ function replayTurn(ctx, n) {
     </div>`;
 }
 
+// e.crit: the tags it landed a critical hit on ('*': all it hit).
+const isCrit = (e, tag) => !!e.crit && (e.crit.includes(tag) || e.crit.includes('*'));
+
 function logLine(ctx, e, i, readOnly = false) {
   const hits = Object.entries(e.dmg ?? {});
   const onlyTarget = hits.length === 1 && hits[0][0] === e.target;
   const lost = (k, v) => (maxHpOf(ctx, k) ? `${rawHp(ctx, k, v.drop)} HP` : `${Math.round(v.drop)}%`);
-  const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}`).join(', ');
+  const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}${isCrit(e, k) ? ' (crit)' : ''}`).join(', ');
   return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}">
     <span><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(tagName(ctx, e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span>
     ${readOnly ? '' : `<button class="x" data-bt-undo="${i}" title="Remove from the log">×</button>`}
@@ -2294,7 +2314,7 @@ function pastTurns(turns) {
   const line = (e) => {
     const hits = Object.entries(e.dmg ?? {});
     const only = hits.length === 1 && hits[0][0] === e.target;
-    const dmg = hits.map(([k, v]) => `${only ? '' : `${esc(name(k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}`).join(', ');
+    const dmg = hits.map(([k, v]) => `${only ? '' : `${esc(name(k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}${isCrit(e, k) ? ' (crit)' : ''}`).join(', ');
     return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}"><span><b>${esc(name(e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(name(e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span></li>`;
   };
   const nums = [...new Set(turns.map((e) => e.turn))];
@@ -2717,6 +2737,7 @@ function describeClause(ctx, c) {
     case 'in': return `${n(c.tag)} comes in${c.out ? ` for ${n(c.out)}` : ''}`;
     case 'out': return `${n(c.tag)} switches out`;
     case 'faint': return `${n(c.tag)} fainted`;
+    case 'crit': return c.tag ? `Critical hit on ${n(c.tag)}` : 'Critical hit';
     case 'status': return c.status ? `${n(c.tag)} is ${STATUSES[c.status].toLowerCase()}` : `${n(c.tag)} is cured`;
     case 'hp': return `${n(c.tag)} now ${hp(c.hp[0]).split(' ').slice(1).join(' ')}${c.cause ? ` (${esc(c.cause)})` : ''}`;
     default: {
@@ -2746,6 +2767,12 @@ function applyClause(b, c) {
       const last = [...turnLog(b)].reverse().find((e) => !e.planned);
       if (last && hpOf(c.tag) > 0 && (canHit(ctx, last, c.tag) || (last.by === c.tag && last.dmg?.[c.tag]))) setEntryHp(b, last, c.tag, 0);
       faint(b, c.tag);
+      return null;
+    }
+    case 'crit': {
+      const e = [...turnLog(b)].reverse().find((x) => !x.planned && (!c.tag || canHit(ctx, x, c.tag)));
+      if (!e) return 'No move this turn to mark as a critical hit';
+      e.crit = [...new Set([...(e.crit ?? []), c.tag ?? e.target ?? '*'])];
       return null;
     }
     case 'status':
@@ -3995,7 +4022,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick], [data-cam-doubt]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick], [data-cam-doubt]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -4032,6 +4059,7 @@ document.addEventListener('click', (e) => {
     else if (team.activePlan > i) team.activePlan--;
     markEdited();
   } else if (t.dataset.action === 'clear-opponent') {
+    state.oppReplace = null;
     state.data.opponent = [];
     markEdited();
   } else if (t.dataset.oppType !== undefined) {
@@ -4051,11 +4079,26 @@ document.addEventListener('click', (e) => {
     localStorage.removeItem(QUIZ_KEY);
   } else if (t.dataset.oppAdd) {
     addOpponent(t.dataset.oppAdd);
+  } else if (t.dataset.oppReplace !== undefined) {
+    const i = Number(t.dataset.oppReplace);
+    state.oppReplace = state.oppReplace === i ? null : i;
+    state.oppQuery = '';
+    if (state.oppReplace != null) setTimeout(() => document.querySelector('[data-key="opp-add"]')?.focus(), 30);
+  } else if (t.dataset.action === 'cancel-replace') {
+    state.oppReplace = null;
   } else if (t.dataset.oppRemove !== undefined) {
-    const [name] = state.data.opponent.splice(Number(t.dataset.oppRemove), 1);
-    // Swapping out one the camera read: the one added next is what that slot really was.
+    state.oppReplace = null;
+    const list = state.data.opponent;
+    const i = Number(t.dataset.oppRemove);
+    const [name] = list.splice(i, 1);
+    // Swapping out one the camera read: the one added next is what that slot really was. With more than six, the
+    // one that came out without being on the list already is.
     const slot = cameraSlot(name);
-    if (slot != null) {
+    if (slot != null && list.length >= 6 && i < 6) {
+      const extra = list.pop();
+      list.splice(i, 0, extra);
+      settleSlot(slot, extra);
+    } else if (slot != null) {
       settleSlot(slot, null);
       state.data.battle.fixSlot = slot;
     }
@@ -4140,8 +4183,9 @@ function oppKey(e) {
     const n = matches.length;
     state.oppIndex = (Math.min(state.oppIndex, n - 1) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
   } else if (e.key === 'Escape') {
+    if (!state.oppQuery) state.oppReplace = null;
     state.oppQuery = '';
-  } else if (e.key === 'Backspace' && !e.target.value && state.data.opponent.length) {
+  } else if (e.key === 'Backspace' && !e.target.value && state.data.opponent.length && state.oppReplace == null) {
     state.data.opponent.pop();
     markEdited();
   } else {

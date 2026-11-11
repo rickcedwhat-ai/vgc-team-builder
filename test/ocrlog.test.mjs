@@ -150,6 +150,13 @@ test('one odd last reading after the bar settled is a misread; one while it may 
   assert.deepEqual(out.map((n) => n.text).slice(1), ['my garchomp rock slide their gengar 63%', 'my garchomp earthquake their gengar 40%', 'next']);
 });
 
+test('critical hit messages', () => {
+  assert.deepEqual(readMessage('A critical hit on the opposing ArcanineM', names), { kind: 'crit', them: true, mon: 'Arcanine' });
+  assert.deepEqual(readMessage('A critical hit!', names), { kind: 'crit' });
+  const out = notes([[line('Garchomp used Rock Slide!')], [line('A critical hit on the opposing Gengar!')], [line('Gengar', 0.55, 0.20), line('40%', 0.61, 0.25)], [line('FIGHT', 0.8, 0.9)]]);
+  assert.deepEqual(out.map((n) => n.text), ['my garchomp rock slide their gengar 40%', 'their gengar crit', 'their gengar in', 'next']);
+});
+
 test('a berry\'s banner: HP going up after it is the berry, not the hit', () => {
   const out = notes([
     [line('Go! Garchomp and Arcanine!')],

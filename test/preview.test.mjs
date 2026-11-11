@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SCREENS, boxes, createPreviewTracker, createVotes, gender, genderForms, ourRows, picked, previewScreen } from '../preview.mjs';
+import { SCREENS, boxes, createPreviewTracker, createVotes, gender, genderForms, ourRows, picked, previewScreen, trustLearned } from '../preview.mjs';
 import { createReader, notesFrom } from '../public/ocrlog.js';
 
 const line = (text, box) => ({ text, conf: 1, box });
@@ -78,6 +78,15 @@ test('a slot whose runner-up is close gets asked about', () => {
   const m = (pairs) => pairs.map(([n, d]) => [n, d, 0]);
   votes.add([m([['Flapple', 0.8], ['Hydrapple', 0.83], ['Appletun', 0.86], ['Dragonite', 0.9]]), ...Array.from({ length: 5 }, (_, i) => m([[`F${i}`, 1], ['Gengar', 1.5]]))]);
   assert.deepEqual(votes.doubts(), { 0: ['Flapple', 'Hydrapple', 'Appletun'] });
+});
+
+test('a learned sprite only counts when it is close and clearly ahead of the other learned ones', () => {
+  // Distances measured on recorded previews: right species 0.26-0.55, wrong ones 0.58+ with others close behind.
+  assert.deepEqual(trustLearned([['Meowstic~a', 0.723, 0.5], ['Tyranitar~b', 0.257, 0.1]]), [['Tyranitar~b', 0.257, 0.1]]);
+  assert.deepEqual(trustLearned([['Aggron~a', 0.548, 0.4], ['Arcanine~b', 0.745, 0.4]]).map((m) => m[0]), ['Aggron~a']);
+  assert.deepEqual(trustLearned([['Sylveon~a', 0.576, 0.4], ['Skarmory~b', 0.671, 0.3]]), []);
+  assert.deepEqual(trustLearned([['Skarmory~a', 0.649, 0.4]]), []);
+  assert.deepEqual(trustLearned([['Sylveon~a', 0.3, 0.2], ['Sylveon~b', 0.35, 0.2], ['Aggron~c', 0.5, 0.4]]).map((m) => m[0]), ['Sylveon~a']);
 });
 
 test('gender symbols and one-gender forms', () => {

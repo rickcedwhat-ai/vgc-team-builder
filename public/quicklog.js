@@ -6,7 +6,7 @@
 //   { kind: 'move', by, move, known, target, hp: [{ tag, value, unit: 'pct' | 'raw' | null, drop }], miss }
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
 //   { kind: 'hp', tag, hp: [...], cause? ('sand' | 'burn' | 'poison' | 'item': not a move's damage) }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
-//   { kind: 'weather' | 'terrain', value } (value null = it ended)
+//   { kind: 'weather' | 'terrain', value } (value null = it ended)   { kind: 'crit', tag? } (the last move crit it, or its target)
 // or { error } when it can't be read. Every clause keeps its source text.
 
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
@@ -17,6 +17,7 @@ const FILLER = new Set(['used', 'uses', 'use', 'on', 'onto', 'into', 'at', 'with
 const IN = new Set(['in', 'comes', 'came', 'switch', 'switches', 'switched', 'send', 'sends', 'sent']);
 const OUT = new Set(['out', 'back', 'leaves', 'recalled']);
 const KO = new Set(['ko', 'kod', 'koed', 'faint', 'fainted', 'faints', 'dead', 'dies', 'died', 'down', 'x']);
+const CRIT = new Set(['crit', 'crits', 'critted', 'critical']);
 const MISS = new Set(['miss', 'missed', 'misses', 'protected', 'blocked', 'failed', 'fails', 'fail', 'immune']);
 const STATUS = {
   brn: 'brn', burn: 'brn', burned: 'brn', burnt: 'brn', par: 'par', para: 'par', paralyzed: 'par', paralysed: 'par', paralysis: 'par',
@@ -118,6 +119,7 @@ export function parseClause(text, live) {
   if (!tokens.length) return fail('Empty');
   if (END.has(tokens[0]) || (tokens[0] === 'end' && tokens[1] === 'turn')) return { text, kind: 'end' };
   if (tokens.length === 1 && PLAN.has(tokens[0])) return { text, kind: 'plan' };
+  if (tokens.length === 1 && CRIT.has(tokens[0])) return { text, kind: 'crit' };
   // "weather sand", "terrain psychic", "psychic terrain", "terrain none"
   if (tokens.length === 2) {
     const [a, c] = FIELD[tokens[0]] ? tokens : [tokens[1], tokens[0]];
@@ -158,6 +160,7 @@ export function parseClause(text, live) {
     who = ranked[0].m;
   }
   const ambiguous = actor.mons.length > 1;
+  if (tokens.length === i + 1 && CRIT.has(tokens[i])) return { text, kind: 'crit', tag: who.tag, ambiguous };
   const rest = tokens.slice(i).filter((t) => !FILLER.has(t));
   const next = rest[0];
   if (next === undefined) return fail(`What did ${who.names[0]} do?`);

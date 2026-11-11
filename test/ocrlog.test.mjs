@@ -181,6 +181,20 @@ test('a berry\'s banner: HP going up after it is the berry, not the hit', () => 
   assert.deepEqual(out.map((n) => n.text).slice(4), ['their gengar shadow ball my arcanine 92hp', 'my arcanine 141hp item', 'next']);
 });
 
+test('Focus Sash and Sturdy banners mean 1 HP, whatever the draining bar reads', () => {
+  const out = notes([
+    [line('Go! Garchomp and Arcanine!')],
+    [line('ari_16 sent out Charizard and Gengar!')],
+    [line('Arcanine used Flare Blitz!')],
+    [line('Gengar', 0.55, 0.20), line('69%', 0.61, 0.25), line("Gengar's", 0.79, 0.37), line('Focus Sash', 0.79, 0.41)],
+    [line('Gengar', 0.55, 0.20), line('40%', 0.61, 0.25)],
+    [line('The opposing Charizard used Heat Wave!')],
+    [line('Garchomp', 0.29, 0.84), line('120/185', 0.34, 0.91), line("Garchomp's", 0.13, 0.37), line('Sturdy', 0.13, 0.41)],
+    [line('FIGHT', 0.8, 0.9)],
+  ]);
+  assert.deepEqual(out.map((n) => n.text).slice(4), ['my arcanine flare blitz their gengar 1%', 'their charizard heat wave my garchomp 1hp', 'next']);
+});
+
 test('protect, status, weather, terrain, mega', () => {
   const out = notes([
     [line('Go! Garchomp and Arcanine!')],

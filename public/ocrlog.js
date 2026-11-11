@@ -205,6 +205,8 @@ function banner(lines) {
   return null;
 }
 
+const HUNG_ON = ['Focus Sash', 'Focus Band', 'Sturdy'];
+
 // Feed frames in order; events accumulate. names: { species: [...], moves: [...], maxHp: { species: n } }.
 export function createReader(names) {
   const events = [];
@@ -235,6 +237,8 @@ export function createReader(names) {
   };
   // HP read after one's end-of-turn message (burn, sandstorm, Leftovers…) is that, not a move's damage: { key: cause }.
   const residual = new Map();
+  // Pinned at 1 HP by Focus Sash / Sturdy until the move's HP is flushed.
+  const held = new Set();
   const flushHp = () => {
     for (const [k, h] of hp) {
       const value = settle(k, h);
@@ -250,6 +254,7 @@ export function createReader(names) {
     reads.clear();
     fainted.clear();
     residual.clear();
+    held.clear();
   };
   let lastExact = false;
   const add = (e) => {
@@ -306,6 +311,7 @@ export function createReader(names) {
         if (h.them && h.value < 100) implyIn(h.mon);
         if (field[h.them].has(h.mon)) {
           const k = `${h.them}:${h.mon}`;
+          if (held.has(k)) continue;
           hp.set(k, h);
           reads.set(k, [...(reads.get(k) ?? []), h].slice(-6));
         }
@@ -316,6 +322,18 @@ export function createReader(names) {
         const owner = banner && resolveMon(banner[1], names, nicks);
         if (owner) {
           const k = `${l.box[0] > 0.5}:${owner}`;
+          // Focus Sash, Focus Band, Sturdy: it hung on at 1 HP (the bar is still draining while the banner shows).
+          const what = lines.find((x) => x !== l && Math.abs(x.box[0] - l.box[0]) < 0.15 && x.box[1] > l.box[1] && x.box[1] - l.box[1] < 0.1);
+          if (what && closest(what.text, HUNG_ON)) {
+            const them = l.box[0] > 0.5;
+            const h = them ? { mon: owner, them, value: 1, unit: '%' } : { mon: owner, them, value: 1, max: names.maxHp?.[owner], unit: 'hp' };
+            if (them || h.max) {
+              hp.set(k, h);
+              reads.set(k, [h]);
+              held.add(k);
+            }
+            continue;
+          }
           if (!residual.has(k)) {
             flushHp();
             residual.set(k, 'item');

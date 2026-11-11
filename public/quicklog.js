@@ -5,7 +5,7 @@
 // A clause becomes one of:
 //   { kind: 'move', by, move, known, target, hp: [{ tag, value, unit: 'pct' | 'raw' | null, drop }], miss }
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
-//   { kind: 'hp', tag, hp: [...] }   { kind: 'end' }
+//   { kind: 'hp', tag, hp: [...] }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
 // or { error } when it can't be read. Every clause keeps its source text.
 
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
@@ -23,6 +23,8 @@ const STATUS = {
   cured: null, cure: null, healthy: null,
 };
 const END = new Set(['end', 'next', 'endturn', 'nextturn']);
+const PLAN = new Set(['sug', 'suggested', 'plan', 'usual']);
+const MEGA = new Set(['mega', 'megas', 'evo', 'evolves', 'evolved', 'megaevolves', 'megaevolved']);
 const NUM = /^(-)?(\d+(?:\.\d+)?)(%|hp)?$/;
 
 const isSubseq = (q, n) => {
@@ -108,6 +110,7 @@ export function parseClause(text, live) {
   const fail = (error) => ({ text, error });
   if (!tokens.length) return fail('Empty');
   if (END.has(tokens[0]) || (tokens[0] === 'end' && tokens[1] === 'turn')) return { text, kind: 'end' };
+  if (tokens.length === 1 && PLAN.has(tokens[0])) return { text, kind: 'plan' };
 
   let i = 0;
   let side = null;
@@ -153,6 +156,7 @@ export function parseClause(text, live) {
     return { text, kind: 'in', tag: who.tag, out: out?.mons[0].tag ?? null, ambiguous };
   }
   if (OUT.has(next)) return { text, kind: 'out', tag: who.tag, ambiguous };
+  if (rest.every((t) => MEGA.has(t))) return { text, kind: 'mega', tag: who.tag, ambiguous };
   if (rest.length === 1) {
     if (KO.has(next)) return { text, kind: 'faint', tag: who.tag, ambiguous };
     if (next in STATUS) return { text, kind: 'status', tag: who.tag, status: STATUS[next], ambiguous };

@@ -38,12 +38,14 @@ export function ours(id) {
   };
 }
 
-// Mirrors the app's opponent model: Mega if most players use it, top-4 moves plus anything at 20%+.
-export function theirs(name) {
+// Mirrors the app's opponent model: Mega if most players use it (form 'mega' / 'base' forces it), top-4 moves plus anything at 20%+.
+export function theirs(name, form = null) {
   const m = meta.species.find((s) => s.name === name);
-  const mega = m.megas.find((x) => x.pct >= 50) ?? null;
+  const top = [...m.megas].sort((a, c) => c.pct - a.pct)[0] ?? null;
+  const mega = form === 'base' ? null : form === 'mega' ? top : top?.pct >= 50 ? top : null;
   const ability = mega?.ability ?? (m.abilities[0]?.pct >= 50 ? m.abilities[0].name : null);
-  const item = mega ? null : m.items[0]?.pct >= 50 ? m.items[0].name : null;
+  const held = m.items.find((i) => !(m.megas.length && /ite( [XYZ])?$/.test(i.name)));
+  const item = mega ? null : held?.pct >= 50 ? held.name : null;
   return {
     name,
     types: mega?.types ?? m.types,

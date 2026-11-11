@@ -69,6 +69,14 @@ test('switches, faints, status, HP fixes and ending the turn', () => {
   assert.equal(parseClause('end turn', mons).kind, 'end');
 });
 
+test('Mega Evolution and using the suggested moves', () => {
+  assert.deepEqual(parseClause('aero mega', mons), { text: 'aero mega', kind: 'mega', tag: 'them:Aerodactyl', ambiguous: false });
+  assert.equal(parseClause('glim mega evolves', mons).kind, 'mega');
+  assert.equal(parseClause('glim mega drain sylv', mons).kind, 'move'); // a move that starts with "mega"
+  assert.equal(parseClause('sug', mons).kind, 'plan');
+  assert.equal(parseClause('plan', mons).kind, 'plan');
+});
+
 test('unknown moves are kept as typed, unknown Pokémon are errors', () => {
   const c = parseClause('sylv calm mind', mons);
   assert.deepEqual([c.move, c.known], ['Calm Mind', false]);

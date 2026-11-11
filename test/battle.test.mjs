@@ -192,3 +192,15 @@ test('typeHoles: Default four is weak to Ground, Water and Steel, not to Fightin
   assert.ok(!types.includes('Fighting'));
   for (const h of holes) assert.ok(h.weak.length >= 2 && h.weak.length > h.resist.length);
 });
+
+test('Mega form: the 4-0 game Moonblast did ~35% to a Gyarados that never Mega Evolved', () => {
+  const whim = ours('whimsicott');
+  const moonblast = whim.moves.find((m) => m.name === 'Moonblast');
+  const base = theirs('Gyarados', 'base');
+  const mega = theirs('Gyarados', 'mega');
+  assert.deepEqual([base.types, base.ability], [['Water', 'Flying'], 'Intimidate']);
+  assert.deepEqual([mega.types, mega.ability], [['Water', 'Dark'], 'Mold Breaker']);
+  assert.ok(Math.abs(damage(whim, base, moonblast, {}) - 35) < 5);
+  assert.ok(damage(whim, mega, moonblast, {}) > 50);
+  assert.equal(theirs('Gyarados').ability, 'Mold Breaker'); // unmarked: most players Mega Evolve it
+});

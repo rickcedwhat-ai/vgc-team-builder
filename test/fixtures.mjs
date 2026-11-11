@@ -21,6 +21,10 @@ const MOVES = {
   'Shadow Ball': { type: 'Ghost', cls: 'special', power: 80 },
   Yawn: { type: 'Normal', cls: 'status', power: null },
   'High Horsepower': { type: 'Ground', cls: 'physical', power: 95 },
+  Earthquake: { type: 'Ground', cls: 'physical', power: 100, spread: true },
+  'Dragon Claw': { type: 'Dragon', cls: 'physical', power: 80 },
+  'Shadow Claw': { type: 'Ghost', cls: 'physical', power: 70 },
+  Sandstorm: { type: 'Rock', cls: 'status', power: null },
 };
 
 export function ours(id) {

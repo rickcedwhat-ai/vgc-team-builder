@@ -2030,6 +2030,19 @@ function turnRow(ctx, e, i, first, last) {
     </select>` : '';
   const hitList = e.planned || mv?.cls === 'status' || NO_TARGET.has(e.move) ? [] : single ? (e.target ? [e.target] : []) : mv?.spread ? tags(foe) : [];
   const hits = [...new Set([...hitList, ...Object.keys(e.dmg ?? {})])];
+  // A planned attack that can't touch a foe it aims at (Earthquake into Levitate, priority into Psychic Terrain).
+  const fighter = (t) => (ctx.mine.find((m) => m.tag === t) ?? ctx.opps.find((o) => o.tag === t))?.f;
+  const attacker = fighter(e.by);
+  const immune = e.planned && side === 'you' && attacker && mv && mv.cls !== 'status' && mv.power
+    ? (single ? (e.target?.startsWith(`${foe}:`) ? [e.target] : []) : mv.spread ? tags(foe) : [])
+      .filter((t) => fighter(t) && !damage(attacker, fighter(t), mv, { weather: ctx.wctx.weather, terrain: ctx.terrain }))
+    : [];
+  const why = (t) => {
+    const f = fighter(t);
+    if (f.item === 'Air Balloon' && mv.type === 'Ground') return 'Air Balloon';
+    if (ctx.terrain === 'psychic' && priorityOf(attacker, mv, ctx.terrain) > 0 && grounded(f)) return 'Psychic Terrain';
+    return effectiveness(mv.type, f.types) ? f.ability : f.types.join('/');
+  };
   const hpIn = (t) => {
     const d = e.dmg?.[t];
     const max = maxHpOf(ctx, t);
@@ -2047,6 +2060,7 @@ function turnRow(ctx, e, i, first, last) {
       <div class="tl-body">
         <div class="tl-line"><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${single ? ` <span class="muted">→</span> ${target}` : ''}${e.planned ? ' <small class="tl-tag">planned</small>' : ''}</div>
         ${hits.length ? `<div class="tl-hits">${hits.map(hpIn).join('')}</div>` : ''}
+        ${immune.length ? `<div class="tl-warn">Won't affect ${nameList(immune.map((t) => `${esc(tagName(ctx, t))} (${esc(why(t))})`))}.</div>` : ''}
       </div>
       ${e.planned ? `<button class="small primary tl-done" data-bt-done="${i}" title="It happened: moves it after the last thing that happened">✓ Happened</button>` : ''}
       <button class="x" data-bt-undo="${i}" title="${e.planned ? 'Un-plan it' : 'Remove from the log'}">×</button>

@@ -136,7 +136,7 @@ export function damage(att, def, move, ctx = {}) {
     type = ate;
     power *= 1.2;
   }
-  const eff = effectiveness(type, def.types, def.ability);
+  const eff = type === 'Ground' && def.item === 'Air Balloon' && move.name !== 'Thousand Arrows' ? 0 : effectiveness(type, def.types, def.ability);
   if (!eff) return 0;
   if (FIXED[move.name]) return Math.min(100, (FIXED[move.name] / def.stats.hp) * 100);
   if (!power || move.cls === 'status') return 0;

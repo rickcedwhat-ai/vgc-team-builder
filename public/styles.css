@@ -433,6 +433,7 @@ button.st.on { color: #10141b; background: var(--c); }
 .tl-target { font-size: 12px; padding: 1px 4px; }
 .tl-tag { color: var(--accent); font-size: 11px; }
 .tl-hits { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.tl-warn { color: var(--warn); font-size: 12px; }
 .tl-hp { display: flex; align-items: center; gap: 4px; font-size: 12px; }
 .tl-hp input { width: 48px; font-size: 12px; padding: 1px 4px; text-align: right; }
 .tl-hp small { color: var(--muted); }

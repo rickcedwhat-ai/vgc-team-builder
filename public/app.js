@@ -2999,6 +2999,8 @@ function answerDoubt(slot, name) {
   requestRender();
 }
 
+const ordinal = (n) => ['1st', '2nd', '3rd'][n - 1] ?? `${n}th`;
+
 function doubtBox() {
   const doubts = Object.entries(state.data.battle.doubts ?? {});
   if (!doubts.length) return '';
@@ -3006,7 +3008,10 @@ function doubtBox() {
     <div class="cam-ask">
       <b>The camera isn't sure about ${doubts.length === 1 ? 'one of their team' : `${doubts.length} of their team`}.</b>
       <span class="muted">Its guess is in already; tap the right one (it learns the sprite).</span>
-      ${doubts.map(([slot, options]) => `<span class="cam-ask-row"><span class="muted">Slot ${Number(slot) + 1}:</span>${options.map((name, i) => `<button class="small ${i ? '' : 'on'}" data-cam-doubt="${slot}" data-name="${esc(name)}">${esc(name)}</button>`).join('')}</span>`).join('')}
+      ${doubts.map(([slot, options]) => `<span class="cam-ask-row"><span class="muted">Their ${ordinal(Number(slot) + 1)} from the top:</span>${options.map((name, i) => {
+        const s = metaFor(name);
+        return `<button class="bmon ${i ? '' : 'guess'}" data-cam-doubt="${slot}" data-name="${esc(name)}" title="${i ? '' : 'The camera’s guess'}">${s ? monImg(s) : ''}<span>${esc(name)}</span>${s ? `<span class="opp-types">${s.types.map((t) => typeIcon(t)).join('')}</span>` : ''}</button>`;
+      }).join('')}</span>`).join('')}
     </div>`;
 }
 

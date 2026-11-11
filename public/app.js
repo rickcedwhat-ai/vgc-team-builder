@@ -1923,6 +1923,7 @@ function addTypedMove(form) {
   state.btAddText = '';
   logMove(state.data.battle, tag, move);
   markEdited();
+  requestRender();
 }
 
 // HP % for a click/hover at clientX on an HP bar, snapped to 5.

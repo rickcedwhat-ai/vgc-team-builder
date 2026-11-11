@@ -509,7 +509,7 @@ function ourFighter(p, form = null) {
   const ability = mega?.ability ?? activeAbility(p);
   const moves = b.moves.map((name) => {
     const i = name ? ready(lookup('move', name)) : null;
-    return i && { name, type: i.type, cls: i.cls, power: i.power, priority: i.priority ?? 0, spread: SPREAD_TARGETS.includes(i.target) };
+    return i && { name, type: i.type, cls: i.cls, power: i.power, priority: i.priority ?? 0, spread: SPREAD_TARGETS.includes(i.target), ally: i.target === 'all-other-pokemon' };
   }).filter(Boolean);
   return {
     id: p.id, name: p.nickname || p.species, types: mega ? mega.types.filter(Boolean) : defTypesOf(p), ability, item: b.item,
@@ -1603,15 +1603,29 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   if (ctx.tr) out.push(`Trick Room is up (${ctx.b.trickRoom} turn${ctx.b.trickRoom === 1 ? '' : 's'} left): the slowest move first.`);
   const setsTailwind = (m) => m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
   const priorityMoves = (m) => m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0).sort((a, c) => c.priority - a.priority);
+  // Moves like Earthquake also hit our partner: skipped when they'd KO it or take 30%+ of its HP.
+  const partnerOf = (m) => ours.find((x) => x !== m && hpOf(x.tag) > 0);
+  const allyHit = (m, mv) => {
+    const p = mv.ally && partnerOf(m);
+    return p ? { p, pct: damage(m.f, p.f, mv, { weather: ctx.wctx.weather }) } : null;
+  };
+  const safeMoves = (m) => {
+    const moves = m.f.moves.filter((mv) => {
+      const a = allyHit(m, mv);
+      return !a || (a.pct < 30 && a.pct < hpOf(a.p.tag));
+    });
+    return moves.length === m.f.moves.length ? m.f : { ...m.f, moves };
+  };
   const targets = (m) => {
-    const priority = priorityMoves(m);
+    const f = safeMoves(m);
+    const priority = priorityMoves({ f });
     return theirs.map((o) => {
       const left = hpOf(o.tag);
       const c = duelCtx(ctx, m, o);
       const sash = left >= 100 && o.f.endure;
       // A priority move that finishes it beats a stronger move that might come too late.
-      const fin = sash ? null : priority.find((mv) => damage(m.f, o.f, mv, c) >= left);
-      const h = fin ? { move: fin.name, pct: damage(m.f, o.f, fin, c) } : bestMove(m.f, o.f, c);
+      const fin = sash ? null : priority.find((mv) => damage(f, o.f, mv, c) >= left);
+      const h = fin ? { move: fin.name, pct: damage(f, o.f, fin, c) } : bestMove(f, o.f, c);
       return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
     }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
   };
@@ -1642,8 +1656,12 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     const top = options.find((x) => !(claims.has(x.o.tag) && claims.get(x.o.tag) !== m)) ?? options[0];
     if (top) {
       picks.push({ by: m.tag, move: top.h.move, target: top.o.tag });
-      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${Math.round(top.left)}% left` : ''}${top.ko ? `: likely KO${top.fin ? ', and priority goes first' : ''}` : ''}).`);
-      if (m.f.moves.find((mv) => mv.name === top.h.move)?.spread) spread.push(top.h.move);
+      const mv = m.f.moves.find((x) => x.name === top.h.move);
+      const ally = mv && allyHit(m, mv);
+      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${Math.round(top.left)}% left` : ''}${top.ko ? `: likely KO${top.fin ? ', and priority goes first' : ''}` : ''}${ally?.pct > 0 ? `; also hits your ${esc(ally.p.f.name)} for ${roughPct(ally.pct)}` : ''}).`);
+      const skipped = m.f.moves.filter((x) => x.ally && allyHit(m, x)?.pct > 0 && !safeMoves(m).moves.includes(x));
+      if (skipped.length) out.push(`<span class="muted">${esc(m.f.name)}: not ${nameList(skipped.map((x) => esc(x.name)))}, it would hit your ${esc(partnerOf(m).f.name)} too hard.</span>`);
+      if (mv?.spread) spread.push(top.h.move);
     }
     for (const o of theirs) {
       const left = hpOf(o.tag);

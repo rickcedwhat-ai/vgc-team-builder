@@ -63,6 +63,8 @@ const state = {
   oppIndex: 0,
   oppTypes: [],
   btQuick: '',
+  btHistory: [],
+  btBase: null,
   weather: 'auto',
   quiz: { pool: 60, mode: 'choice', current: null, options: [], answer: null, recent: [], right: 0, total: 0, streak: 0 },
 };
@@ -661,10 +663,32 @@ async function load() {
   state.mtime = r.headers.get('x-roster-mtime');
   state.data = await r.json();
   normalize();
+  // Someone else changed the file: undoing past their edit would overwrite it.
+  if (state.data.updatedBy !== 'ui') state.btHistory = [];
+  state.btBase = battleState();
+}
+
+// Undo for the Battle page (this tab only, last 50): the battle, their team and the picked plan before each edit.
+// The note is left out of the comparison so typing it doesn't fill the history.
+function battleState() {
+  const { battle, opponent, team } = state.data;
+  const full = JSON.stringify({ battle, opponent, activePlan: team.activePlan });
+  return { full, key: JSON.stringify({ battle: { ...battle, note: '' }, opponent, activePlan: team.activePlan }), saved: state.data.battles.length };
+}
+
+function rememberBattle() {
+  const now = battleState();
+  const base = state.btBase;
+  state.btBase = now;
+  if (!base || base.key === now.key) return;
+  // Saving a battle to the log can't be undone this way (it would be saved twice).
+  if (base.saved !== now.saved) state.btHistory = [];
+  else state.btHistory = [...state.btHistory, base].slice(-50);
 }
 
 let saveTimer;
 function markEdited() {
+  rememberBattle();
   state.editSeq++;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 450);
@@ -1460,7 +1484,10 @@ function battlePage() {
   return `
     <div class="page-head">
       <div><h2>Battle</h2><p class="muted">Their team, your four, their leads, then the battle turn by turn.</p></div>
-      ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
+      <span class="step-end">
+        ${state.btHistory?.length ? `<button class="small" data-action="undo-battle" title="Undo the last change (Ctrl/⌘+Z)">↶ Undo</button>` : ''}
+        ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
+      </span>
     </div>
     <ol class="steps">${BATTLE_STEPS.map(([k, label], i) => `<li><button class="${k === step ? 'on' : i < idx ? 'done' : ''}" data-battle-step="${k}"><b>${i + 1}</b>${label}</button></li>`).join('')}</ol>
     ${body(ctx)}`;
@@ -2510,6 +2537,19 @@ function battleInput(el) {
   requestRender();
 }
 
+function undoBattle() {
+  const prev = state.btHistory.pop();
+  if (!prev) return toast('Nothing to undo');
+  const { battle, opponent, activePlan } = JSON.parse(prev.full);
+  state.data.battle = battle;
+  state.data.opponent = opponent;
+  state.data.team.activePlan = activePlan;
+  state.btMenu = null;
+  state.btBase = battleState();
+  markEdited();
+  requestRender();
+}
+
 function battleClick(t, e) {
   const b = state.data.battle;
   const d = t.dataset;
@@ -2587,6 +2627,9 @@ function battleClick(t, e) {
     endTurn(b);
   } else if (d.action === 'quick-log') {
     applyQuick();
+    return true;
+  } else if (d.action === 'undo-battle') {
+    undoBattle();
     return true;
   } else if (d.btAct) {
     const { btSide: side, btKey: key } = d;
@@ -3406,6 +3449,10 @@ document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.key === 'opp-add') return oppKey(e);
   const bd = e.target.dataset ?? {};
   if ((bd.btHpraw || bd.btHppct || bd.btMaxhp || bd.btEhp !== undefined) && e.key === 'Enter') return e.target.blur();
+  if (state.page === 'battle' && e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.target.matches?.('input, textarea, select')) {
+    e.preventDefault();
+    return undoBattle();
+  }
   if (e.key === '/' && !e.target.matches?.('input, textarea, select') && document.querySelector('[data-key="bt-quick"]')) {
     e.preventDefault();
     return document.querySelector('[data-key="bt-quick"]').focus();

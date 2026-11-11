@@ -117,6 +117,22 @@ test('their Pokémon that acts or loses HP before we saw it come out counts as o
   ]);
 });
 
+test('their 0% needs a faint message; burn and sand chip are not the last move\'s damage', () => {
+  const out = notes([
+    [line('Go! Garchomp and Arcanine!')],
+    [line('ari_16 sent out Charizard and Gengar!')],
+    [line('Garchomp used Rock Slide!')],
+    // "70%" in italics read as "0%", and no faint message follows.
+    [line('Gengar', 0.55, 0.20), line('40%', 0.61, 0.25), line('Charizard', 0.71, 0.20), line('0%', 0.79, 0.24)],
+    [line('Garchomp was hurt by its burn!')],
+    [line('Garchomp', 0.10, 0.83), line('160/185', 0.12, 0.87)],
+    [line('The opposing Gengar is buffeted by the sandstorm!')],
+    [line('Gengar', 0.55, 0.20), line('34%', 0.61, 0.25)],
+    [line('FIGHT', 0.8, 0.9)],
+  ]);
+  assert.deepEqual(out.map((n) => n.text), ['my garchomp in', 'my arcanine in', 'their charizard in', 'their gengar in', 'my garchomp rock slide their gengar 40%', 'next']);
+});
+
 test('protect, status, weather, terrain, mega', () => {
   const out = notes([
     [line('Go! Garchomp and Arcanine!')],

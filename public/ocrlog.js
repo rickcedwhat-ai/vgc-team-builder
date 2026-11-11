@@ -91,6 +91,8 @@ const MESSAGES = [
   mon(' (?:has )?mega evolved', () => ({ kind: 'mega' })),
   mon(' protected itself', () => ({ kind: 'protect' })),
   mon(' was damaged by the recoil', () => ({ kind: 'info', text: 'recoil' })),
+  // HP that changes after these isn't the last move's doing.
+  mon(' (?:was hurt by (?:its burn|poison)|is buffeted by the sandstorm|restored (?:a little HP|its health|HP) using its)', () => ({ kind: 'residual' })),
 ];
 
 // One battle message, or null. A name that isn't a species in a switch message is taken as a nickname and added to nicks.
@@ -203,12 +205,15 @@ export function createReader(names) {
   let lastKind = '';
   let ended = false;
   const full = (h) => h.value === (h.unit === '%' ? 100 : h.max);
+  // OCR drops digits ("70%" in italics reads as "0%"), so their 0% only counts once a faint message backs it.
+  const fainted = new Set();
   const flushHp = () => {
-    for (const [k, h] of hp) if (flushed.get(k) !== h.value && (flushed.has(k) || !full(h))) {
+    for (const [k, h] of hp) if (flushed.get(k) !== h.value && (flushed.has(k) || !full(h)) && (h.value > 0 || !h.them || fainted.has(k))) {
       events.push({ kind: 'hp', ...h });
       flushed.set(k, h.value);
     }
     hp.clear();
+    fainted.clear();
   };
   const add = (e) => {
     const key = JSON.stringify(e);
@@ -219,7 +224,7 @@ export function createReader(names) {
     lastKind = e.kind;
     if (e.kind === 'result') ended = true;
     // HP bars drain for a while, so a move's HP is the last reading before the next move.
-    if (['move', 'wait', 'choose', 'in', 'out', 'result', 'newbattle', 'preview'].includes(e.kind) && !e.implied) flushHp();
+    if (['move', 'wait', 'choose', 'in', 'out', 'result', 'newbattle', 'preview', 'residual'].includes(e.kind) && !e.implied) flushHp();
     // Team preview starts a battle too (in case "Get ready to battle" went by unread).
     if (e.kind === 'newbattle' || e.kind === 'preview') {
       ended = false;
@@ -231,7 +236,10 @@ export function createReader(names) {
     }
     if (e.kind === 'in') e.mons.forEach((m) => field[e.them].add(m));
     if (e.kind === 'out') e.mons.forEach((m) => field[e.them].delete(m));
-    if (e.kind === 'faint') field[e.them].delete(e.mon);
+    if (e.kind === 'faint') {
+      field[e.them].delete(e.mon);
+      fainted.add(`${e.them}:${e.mon}`);
+    }
     events.push(e);
   };
   // Their Pokémon that acts or loses HP without a switch-in message we caught (often their leads) is out there.
@@ -280,7 +288,7 @@ export function notesFrom(events, nicks = new Set()) {
   let forfeit = false;
   events.forEach((e, i) => {
     const id = i * 4;
-    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result', 'preview', 'picks'].includes(e.kind) && !e.implied) {
+    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result', 'preview', 'picks', 'residual'].includes(e.kind) && !e.implied) {
       if (lastMove) lastMove.final = true;
       lastMove = null;
     }

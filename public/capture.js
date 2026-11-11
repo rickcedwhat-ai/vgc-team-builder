@@ -32,7 +32,7 @@ async function openCamera() {
   stream?.getTracks().forEach((t) => t.stop());
   const deviceId = $('camera').value || localStorage.getItem('capture-camera');
   stream = await navigator.mediaDevices.getUserMedia({
-    video: { ...(deviceId ? { deviceId: { exact: deviceId } } : {}), width: { ideal: 1920 }, height: { ideal: 1080 } },
+    video: { ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }), width: { ideal: 1920 }, height: { ideal: 1080 } },
     audio: false,
   });
   video.srcObject = stream;

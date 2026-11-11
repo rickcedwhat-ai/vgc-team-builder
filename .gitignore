@@ -5,3 +5,4 @@ data/*.tmp
 .DS_Store
 capture-samples/
 .cache/
+data/capture/

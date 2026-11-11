@@ -1,13 +1,14 @@
 // Camera capture: another device posts frames of the TV, Apple Vision reads them, and the Battle page picks up the notes.
 // Needs macOS (Vision) and Xcode's swiftc; the OCR helper is compiled on first use into .cache/.
 import { spawn, execFile } from 'node:child_process';
-import { readFile, writeFile, stat, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, stat, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { createReader, notesFrom } from './public/ocrlog.js';
 
 const LIVE_MS = 10_000;
+const PIC_EVERY_MS = 2_000;
 
 export function createCapture({ root, dataFile }) {
   const source = path.join(root, 'scripts', 'ocr.swift');
@@ -65,8 +66,18 @@ export function createCapture({ root, dataFile }) {
     });
   }
 
+  // Each session keeps what was read (every frame's text, and a picture every few seconds) to check misreads afterwards.
   async function reset() {
-    session = { reader: createReader(await names()), frames: 0, lastAt: 0, lines: [], handled: new Set() };
+    const dir = path.join(path.dirname(dataFile), 'capture', new Date().toISOString().replace(/[:.]/g, '-'));
+    session = { reader: createReader(await names()), frames: 0, lastAt: 0, lastPicAt: 0, lines: [], handled: new Set(), dir };
+  }
+
+  async function keep(jpeg, lines) {
+    await mkdir(session.dir, { recursive: true });
+    await appendFile(path.join(session.dir, 'ocr.jsonl'), `${JSON.stringify({ frame: session.frames, at: new Date().toISOString(), lines })}\n`);
+    if (Date.now() - session.lastPicAt < PIC_EVERY_MS) return;
+    session.lastPicAt = Date.now();
+    await writeFile(path.join(session.dir, `f${String(session.frames).padStart(5, '0')}.jpg`), jpeg);
   }
 
   return {
@@ -79,6 +90,7 @@ export function createCapture({ root, dataFile }) {
         const { lines } = await read(jpeg);
         session.reader.push(lines);
         session.frames++;
+        await keep(jpeg, lines).catch((err) => console.error('capture log:', err.message));
         session.lastAt = Date.now();
         session.lines = lines.map((l) => l.text);
         return { lines: session.lines, notes: this.state().notes };

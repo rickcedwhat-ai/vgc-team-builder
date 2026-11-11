@@ -48,6 +48,13 @@ test('moves: initials, spread hits on two targets, KO and "lost" amounts', () =>
   assert.deepEqual(hv.hp.map((h) => [h.tag, h.value, h.drop]), [['you:whimsicott', 60, true], ['you:arcanine', 45, true]]);
 });
 
+test('HP from burn, sand or an item is its own change', () => {
+  const burn = parseClause('my arcanine 160hp burn', mons);
+  assert.deepEqual([burn.kind, burn.tag, burn.cause, burn.hp[0].value], ['hp', 'you:arcanine', 'burn', 160]);
+  assert.equal(parseClause('sylv 34% sand', mons).cause, 'sand');
+  assert.equal(parseClause('whim 80 lefties', mons).cause, 'item');
+});
+
 test('mirror species: side words, field and known moves pick the right one', () => {
   assert.equal(parseClause('arc flare blitz sylv', mons).by, 'you:arcanine'); // ours is on the field
   assert.equal(parseClause('their arc flare blitz whim', mons).by, 'them:Arcanine');

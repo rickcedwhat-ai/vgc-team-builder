@@ -92,7 +92,8 @@ const MESSAGES = [
   mon(' protected itself', () => ({ kind: 'protect' })),
   mon(' was damaged by the recoil', () => ({ kind: 'info', text: 'recoil' })),
   // HP that changes after these isn't the last move's doing.
-  mon(' (?:was hurt by (?:its burn|poison)|is buffeted by the sandstorm|restored (?:a little HP|its health|HP) using its)', () => ({ kind: 'residual' })),
+  mon(' (?:was hurt by (its burn|poison)|is (buffeted) by the sandstorm|(restored) (?:a little HP|its health|HP) using its)',
+    (m) => ({ kind: 'residual', cause: m[3] ? (m[3] === 'poison' ? 'poison' : 'burn') : m[4] ? 'sand' : 'item' })),
 ];
 
 // One battle message, or null. A name that isn't a species in a switch message is taken as a nickname and added to nicks.
@@ -124,16 +125,20 @@ export function readMessage(text, names, nicks = new Set()) {
   return null;
 }
 
-// Our HP "166/197". OCR often reads the slash as "-1", "7" or "1" ("1667197"), so with the max known, the max at the end settles it.
+// Our HP "166/197". OCR often reads the slash as "-1", "7" or "1" ("1667197", "0/185" as "07185"), so with the max
+// known, the max at the end settles it. options: what it could be, likeliest first ("177185" is 177 or 17; the
+// reader picks by the frames around it).
 export function ourHp(text, max) {
   const s = String(text).replace(/\s/g, '');
   const m = s.match(/^(\d{1,3})(?:\/|-1?)(\d{2,3})$/);
-  if (m && (!max || Number(m[2]) === max)) return Number(m[1]) <= Number(m[2]) ? { value: Number(m[1]), max: Number(m[2]) } : null;
+  if (m && (!max || Number(m[2]) === max)) return Number(m[1]) <= Number(m[2]) ? { value: Number(m[1]), max: Number(m[2]), options: [Number(m[1])] } : null;
   if (!max || !s.endsWith(String(max))) return null;
-  let head = s.slice(0, -String(max).length).replace(/\D+$/, '');
+  const head = s.slice(0, -String(max).length).replace(/\D+$/, '');
   if (!/^\d+$/.test(head)) return null;
-  if (Number(head) > max) head = head.slice(0, -1);
-  return head && Number(head) <= max ? { value: Number(head), max } : null;
+  const fits = (h) => h !== '' && Number(h) <= max && !(h.length > 1 && h[0] === '0');
+  const options = [head, ...(head.length > 1 && /[17]$/.test(head) ? [head.slice(0, -1)] : [])].filter(fits).map(Number);
+  if (!fits(head) && fits(head.slice(0, -1))) options.push(Number(head.slice(0, -1)));
+  return options.length ? { value: options[0], max, options: [...new Set(options)] } : null;
 }
 
 // HP readouts under a name plate: theirs "57%", ours "94/185". A readout whose plate didn't read this frame
@@ -141,7 +146,8 @@ export function ourHp(text, max) {
 export function readHp(lines, names, plates = [], nicks = new Set()) {
   const out = [];
   for (const l of lines) {
-    const pct = l.text.match(/^(100|[1-9]?[0-9O])\s*%$/);
+    // A stray mark after the % ("45%*", "100%3") still reads.
+    const pct = l.text.match(/^(100|[1-9]?[0-9O])\s*%.{0,2}$/);
     const maybeOurs = /^[\d\s\/-]{4,9}$/.test(l.text);
     if (!pct && !maybeOurs) continue;
     let plate = lines
@@ -207,13 +213,31 @@ export function createReader(names) {
   const full = (h) => h.value === (h.unit === '%' ? 100 : h.max);
   // OCR drops digits ("70%" in italics reads as "0%"), so their 0% only counts once a faint message backs it.
   const fainted = new Set();
+  // The last few readings of each, to settle an unclear one of ours ("177185": 177 or 17?) by the frames around it.
+  const reads = new Map();
+  const settle = (k, h) => {
+    if (!h.options || h.options.length < 2) return h.value;
+    const recent = reads.get(k) ?? [h];
+    const score = (v) => recent.reduce((s, r) => s + (r.options?.includes(v) ? (r.options.length === 1 ? 2 : 1) : 0), 0);
+    return [...h.options].sort((a, b) => score(b) - score(a))[0];
+  };
+  // HP read after one's end-of-turn message (burn, sandstorm, Leftovers…) is that, not a move's damage: { key: cause }.
+  const residual = new Map();
   const flushHp = () => {
-    for (const [k, h] of hp) if (flushed.get(k) !== h.value && (flushed.has(k) || !full(h)) && (h.value > 0 || !h.them || fainted.has(k))) {
-      events.push({ kind: 'hp', ...h });
-      flushed.set(k, h.value);
+    for (const [k, h] of hp) {
+      const value = settle(k, h);
+      if (flushed.get(k) === value || (!flushed.has(k) && full({ ...h, value })) || (value === 0 && h.them && !fainted.has(k))) continue;
+      const { options, ...rest } = h;
+      // An item only explains HP going up (a berry's banner can come before a hit, too).
+      const cause = residual.get(k);
+      const healed = value > (flushed.get(k) ?? (h.unit === '%' ? 100 : h.max));
+      events.push({ kind: 'hp', ...rest, value, ...(cause && (cause !== 'item' || healed) ? { cause } : {}) });
+      flushed.set(k, value);
     }
     hp.clear();
+    reads.clear();
     fainted.clear();
+    residual.clear();
   };
   const add = (e) => {
     const key = JSON.stringify(e);
@@ -225,6 +249,7 @@ export function createReader(names) {
     if (e.kind === 'result') ended = true;
     // HP bars drain for a while, so a move's HP is the last reading before the next move.
     if (['move', 'wait', 'choose', 'in', 'out', 'result', 'newbattle', 'preview', 'residual'].includes(e.kind) && !e.implied) flushHp();
+    if (e.kind === 'residual') residual.set(`${e.them}:${e.mon}`, e.cause);
     // Team preview starts a battle too (in case "Get ready to battle" went by unread).
     if (e.kind === 'newbattle' || e.kind === 'preview') {
       ended = false;
@@ -254,9 +279,24 @@ export function createReader(names) {
       const lines = frame.filter((l) => l.conf >= 0.5);
       for (const h of readHp(lines, names, plates, nicks)) {
         if (h.them && h.value < 100) implyIn(h.mon);
-        if (field[h.them].has(h.mon)) hp.set(`${h.them}:${h.mon}`, h);
+        if (field[h.them].has(h.mon)) {
+          const k = `${h.them}:${h.mon}`;
+          hp.set(k, h);
+          reads.set(k, [...(reads.get(k) ?? []), h].slice(-6));
+        }
       }
       for (const l of lines) {
+        // An item or ability banner ("Arcanine's" over "Sitrus Berry"), ours on the left.
+        const banner = l.text.trim().match(/^\W*(.+?)['’]s\W*$/);
+        const owner = banner && resolveMon(banner[1], names, nicks);
+        if (owner) {
+          const k = `${l.box[0] > 0.5}:${owner}`;
+          if (!residual.has(k)) {
+            flushHp();
+            residual.set(k, 'item');
+          }
+          continue;
+        }
         const e = readMessage(l.text, names, nicks);
         if (e) add(e);
       }
@@ -288,7 +328,7 @@ export function notesFrom(events, nicks = new Set()) {
   let forfeit = false;
   events.forEach((e, i) => {
     const id = i * 4;
-    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result', 'preview', 'picks', 'residual'].includes(e.kind) && !e.implied) {
+    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result', 'preview', 'picks'].includes(e.kind) && !e.implied) {
       if (lastMove) lastMove.final = true;
       lastMove = null;
     }
@@ -297,6 +337,9 @@ export function notesFrom(events, nicks = new Set()) {
       lastMove = { id, text: `${who(e, e.mon, refs)} ${e.move.toLowerCase()}`, final: false, refs };
       notes.push(lastMove);
       moved = true;
+    } else if (e.kind === 'hp' && e.cause) {
+      // Burn, sand or an item, on its own: "their torkoal 63% sand".
+      note(id, `${who(e, e.mon, refs)} ${e.value}${e.unit} ${e.cause}`, refs);
     } else if (e.kind === 'hp' || e.kind === 'protect') {
       const self = e.kind === 'protect' && lastMove?.refs[0].them === e.them && lastMove.refs[0].mon === e.mon;
       if (lastMove && !self) lastMove.text += ` ${who(e, e.mon, lastMove.refs)} ${e.kind === 'protect' ? 'protected' : `${e.value}${e.unit}`}`;

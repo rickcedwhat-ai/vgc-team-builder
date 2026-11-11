@@ -66,10 +66,12 @@ test('double switch-ins, our HP with a misread slash, and the result', () => {
   assert.deepEqual(readMessage('ari_16 sent out Whimsicott and Charizard!', names), { kind: 'in', them: true, mons: ['Whimsicott', 'Charizard'] });
   assert.deepEqual(readMessage('Go! Garchomp and ArcaninelN', names), { kind: 'in', them: false, mons: ['Garchomp', 'Arcanine'] });
   assert.deepEqual(readMessage('You defeated ari_16!', names), { kind: 'result', result: 'win' });
-  assert.deepEqual(ourHp('1667197', 197), { value: 166, max: 197 });
-  assert.deepEqual(ourHp('1977197', 197), { value: 197, max: 197 });
-  assert.deepEqual(ourHp('45/185', 185), { value: 45, max: 185 });
-  assert.deepEqual(ourHp('197-1197', 197), { value: 197, max: 197 });
+  assert.deepEqual(ourHp('1667197', 197), { value: 166, max: 197, options: [166] });
+  assert.deepEqual(ourHp('1977197', 197), { value: 197, max: 197, options: [197] });
+  assert.deepEqual(ourHp('45/185', 185), { value: 45, max: 185, options: [45] });
+  assert.deepEqual(ourHp('197-1197', 197), { value: 197, max: 197, options: [197] });
+  // "0/185" read as "01185": a number doesn't start with 0.
+  assert.deepEqual(ourHp('01185', 185), { value: 0, max: 185, options: [0] });
   assert.equal(ourHp('185m8s', 185), null);
   const reader = createReader(names);
   for (const f of [
@@ -130,7 +132,22 @@ test('their 0% needs a faint message; burn and sand chip are not the last move\'
     [line('Gengar', 0.55, 0.20), line('34%', 0.61, 0.25)],
     [line('FIGHT', 0.8, 0.9)],
   ]);
-  assert.deepEqual(out.map((n) => n.text), ['my garchomp in', 'my arcanine in', 'their charizard in', 'their gengar in', 'my garchomp rock slide their gengar 40%', 'next']);
+  assert.deepEqual(out.map((n) => n.text), [
+    'my garchomp in', 'my arcanine in', 'their charizard in', 'their gengar in', 'my garchomp rock slide their gengar 40%', 'my garchomp 160hp burn', 'their gengar 34% sand', 'next',
+  ]);
+});
+
+test('a berry\'s banner: HP going up after it is the berry, not the hit', () => {
+  const out = notes([
+    [line('Go! Garchomp and Arcanine!')],
+    [line('ari_16 sent out Charizard and Gengar!')],
+    [line('The opposing Gengar used Shadow Ball!')],
+    [line('Arcanine', 0.29, 0.84), line('92/197', 0.34, 0.91)],
+    [line("Arcanine's", 0.13, 0.38)],
+    [line("Arcanine's", 0.13, 0.38), line('Arcanine', 0.29, 0.84), line('141/197', 0.34, 0.91)],
+    [line('FIGHT', 0.8, 0.9)],
+  ]);
+  assert.deepEqual(out.map((n) => n.text).slice(4), ['their gengar shadow ball my arcanine 92hp', 'my arcanine 141hp item', 'next']);
 });
 
 test('protect, status, weather, terrain, mega', () => {

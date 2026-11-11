@@ -5,7 +5,7 @@
 // A clause becomes one of:
 //   { kind: 'move', by, move, known, target, hp: [{ tag, value, unit: 'pct' | 'raw' | null, drop }], miss }
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
-//   { kind: 'hp', tag, hp: [...] }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
+//   { kind: 'hp', tag, hp: [...], cause? ('sand' | 'burn' | 'poison' | 'item': not a move's damage) }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
 //   { kind: 'weather' | 'terrain', value } (value null = it ended)
 // or { error } when it can't be read. Every clause keeps its source text.
 
@@ -23,6 +23,7 @@ const STATUS = {
   psn: 'psn', poison: 'psn', poisoned: 'psn', tox: 'tox', badly: 'tox', slp: 'slp', sleep: 'slp', asleep: 'slp', frz: 'frz', frozen: 'frz',
   cured: null, cure: null, healthy: null,
 };
+const CAUSE = { sand: 'sand', sandstorm: 'sand', burn: 'burn', poison: 'poison', item: 'item', leftovers: 'item', lefties: 'item', berry: 'item', sitrus: 'item' };
 const END = new Set(['end', 'next', 'endturn', 'nextturn']);
 const PLAN = new Set(['sug', 'suggested', 'plan', 'usual']);
 const MEGA = new Set(['mega', 'megas', 'evo', 'evolves', 'evolved', 'megaevolves', 'megaevolved']);
@@ -173,6 +174,8 @@ export function parseClause(text, live) {
     if (next in STATUS) return { text, kind: 'status', tag: who.tag, status: STATUS[next], ambiguous };
     if (readHp(next)) return { text, kind: 'hp', tag: who.tag, hp: [{ tag: who.tag, ...readHp(next) }], ambiguous };
   }
+  // Not from a move: "torkoal 63% sand", "arc 150hp item" (Leftovers, a berry).
+  if (rest.length === 2 && readHp(rest[0]) && CAUSE[rest[1]]) return { text, kind: 'hp', tag: who.tag, hp: [{ tag: who.tag, ...readHp(rest[0]) }], cause: CAUSE[rest[1]], ambiguous };
 
   // A move, then targets and HP: "moonblast sylv 40", "rock slide arc 54 sylv ko", "hyper voice -60 -45".
   const found = matchMove(tokens, i, who.moves);

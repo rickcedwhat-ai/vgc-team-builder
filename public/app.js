@@ -753,11 +753,21 @@ async function save() {
   }
 }
 
+// Someone is typing: the focused box was used in the last few seconds or holds text that isn't saved yet. (A box
+// left focused with nothing changed doesn't count, or the page would stop updating.)
+let lastInput = 0;
+for (const ev of ['keydown', 'input', 'pointerdown']) document.addEventListener(ev, () => { lastInput = Date.now(); }, true);
+function editingNow() {
+  const el = document.activeElement;
+  if (!el?.matches?.('input, textarea, select')) return false;
+  return Date.now() - lastInput < 4000 || ('defaultValue' in el && el.type !== 'checkbox' && el.value !== el.defaultValue);
+}
+
 async function poll() {
   if (isDirty() || state.saving) return;
   try {
     const { mtime, app } = await fetchJson('/api/roster/mtime');
-    const editing = document.activeElement?.matches?.('input, textarea, select');
+    const editing = editingNow();
     // The app's code changed: reload so this tab doesn't keep running (and saving with) the old version.
     state.app ??= app;
     if (app && app !== state.app && !editing) return location.reload();
@@ -2363,7 +2373,7 @@ function canHit(ctx, e, tag) {
   const mv = moveOf(ctx, e.by, e.move);
   if (mv?.cls === 'status' || NO_TARGET.has(e.move)) return false;
   if (e.target) return e.target === tag;
-  if (tag.slice(0, 3) === e.by.slice(0, 3)) return false;
+  if (tag.slice(0, 3) === e.by.slice(0, 3)) return !!mv?.ally;
   return !!mv?.spread || needsTarget(ctx, e);
 }
 
@@ -2704,7 +2714,7 @@ function describeClause(ctx, c) {
     case 'out': return `${n(c.tag)} switches out`;
     case 'faint': return `${n(c.tag)} fainted`;
     case 'status': return c.status ? `${n(c.tag)} is ${STATUSES[c.status].toLowerCase()}` : `${n(c.tag)} is cured`;
-    case 'hp': return `${n(c.tag)} now ${hp(c.hp[0]).split(' ').slice(1).join(' ')}`;
+    case 'hp': return `${n(c.tag)} now ${hp(c.hp[0]).split(' ').slice(1).join(' ')}${c.cause ? ` (${esc(c.cause)})` : ''}`;
     default: {
       const spread = moveOf(ctx, c.by, c.move)?.spread;
       const target = c.target && !spread ? ` → ${n(c.target)}` : '';
@@ -2732,7 +2742,17 @@ function applyClause(b, c) {
       if (c.status) b.status[c.tag] = c.status;
       else delete b.status[c.tag];
       return null;
-    case 'hp': setHp(b, c.tag, typedHp(ctx, c.tag, c.hp[0], hpOf(c.tag))); return null;
+    case 'hp': {
+      const v = typedHp(ctx, c.tag, c.hp[0], hpOf(c.tag));
+      if (!c.cause) {
+        setHp(b, c.tag, v);
+        return null;
+      }
+      b.hp[c.tag] = v;
+      if (v === 0) faint(b, c.tag);
+      else unfaint(b, c.tag);
+      return null;
+    }
     case 'weather': b.weather = c.value ? { kind: c.value, turns: b.weather?.kind === c.value ? b.weather.turns : WEATHER_TURNS } : null; return null;
     case 'terrain': b.terrain = c.value ? { kind: c.value, turns: b.terrain?.kind === c.value ? b.terrain.turns : TERRAIN_TURNS } : null; return null;
     default: {
@@ -2744,6 +2764,11 @@ function applyClause(b, c) {
       for (const h of c.hp) {
         const tag = h.tag ?? e.target ?? (F[foe].length === 1 ? `${foe}:${F[foe][0]}` : null);
         if (!tag) return `Whose HP is ${h.value}? Put a name before the number`;
+        // HP this move can't have caused (Trick Room, or read late after a partner's hit) goes on the move that could.
+        if (tag !== e.by && !canHit(ctx, e, tag)) {
+          setHp(b, tag, typedHp(ctx, tag, h, hpOf(tag)));
+          continue;
+        }
         const before = e.dmg?.[tag] ? e.dmg[tag].left + e.dmg[tag].drop : hpOf(tag);
         setEntryHp(b, e, tag, typedHp(ctx, tag, h, before));
       }
@@ -2792,11 +2817,12 @@ async function pollCamera() {
     state.camera.notes = notes;
     // Only a tab showing the Battle page logs (any open tab could claim the notes).
     if (state.camera.auto && state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving) await autoLog(notes);
-    const changed = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before;
-    // An empty box with the cursor in it (the team preview's) isn't someone typing.
-    const el = document.activeElement;
-    const typing = el?.matches?.('select') || (el?.matches?.('input, textarea') && el.value);
-    if (changed && state.page === 'battle' && !typing) requestRender();
+    // A render held back while someone typed happens once they stop.
+    if (JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before) state.camera.stale = true;
+    if (state.camera.stale && state.page === 'battle' && !editingNow()) {
+      state.camera.stale = false;
+      requestRender();
+    }
   } catch {} finally {
     state.camera.busy = false;
   }

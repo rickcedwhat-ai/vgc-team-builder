@@ -2931,8 +2931,8 @@ function cameraNewBattle() {
   state.camera.failed = [];
 }
 
-// Team preview read off the screen: their six (the Battle page moves on to picking four, with the best fit picked
-// until ours are known), then the four we locked in (the plan that brings them is the picked one).
+// Team preview read off the screen: their six (the page stays on team preview until you move on, with the best fit
+// picked until ours are known), then the four we locked in (the plan that brings them is the picked one).
 function applyPreview(n) {
   let b = state.data.battle;
   if (b.camWait || b.step === 'play' || b.step === 'done') {
@@ -2949,7 +2949,6 @@ function applyPreview(n) {
     state.data.opponent = n.preview.map((s, i) => (i in settled ? settled[i] : s)).filter(Boolean);
     b.doubts = Object.fromEntries(Object.entries(n.doubts ?? {}).filter(([i]) => !(i in settled)));
     b.cameraTeam = true;
-    if (b.step === 'preview') b.step = 'pick';
     if (first && !b.picks?.length) {
       const infos = battleCtx().opps.map((o) => o.info).filter((o) => o.attacks);
       const best = infos.length ? rankPlans(state.data.team.plans.map((p) => planFit(p, infos)))[0] : null;

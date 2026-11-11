@@ -144,7 +144,7 @@ export function createReader(names) {
         if (key === last) continue;
         last = key;
         // HP bars drain for a while, so a move's HP is the last reading before the next move.
-        if (e.kind === 'move' || e.kind === 'wait' || e.kind === 'in') flushHp();
+        if (['move', 'wait', 'in', 'result'].includes(e.kind)) flushHp();
         events.push(e);
       }
     },

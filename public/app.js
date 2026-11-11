@@ -1650,7 +1650,9 @@ function stepLeads(ctx) {
 function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const out = [];
   const runs = (o, name, min = 30) => o.revealed.includes(name) || (o.f.moves.find((mv) => mv.name === name)?.pct ?? 0) >= min;
-  const fresh = (o) => !ctx.b.log.some((e) => e.by === o.tag);
+  // Switched in this turn: it doesn't move until the next one.
+  const newIn = new Set(ctx.b.cameIn ?? []);
+  const fresh = (o) => !ctx.b.log.some((e) => e.by === o.tag) && !newIn.has(o.tag);
   const fakeOut = theirs.filter((o) => fresh(o) && runs(o, 'Fake Out'));
   const fastOnes = ctx.tw || ctx.tr ? [] : ctx.opps.filter((o) => o.f && !ctx.b.fainted.includes(o.tag) && ctx.mine.filter((m) => theirSpe(ctx, o) > speedOf(m.f)).length >= 2);
   const spread = [];
@@ -1707,7 +1709,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
     }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
   };
-  const acting = ours.filter((m) => !moved.has(m.tag) && !setsTailwind(m)).map((m) => {
+  const acting = ours.filter((m) => !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m)).map((m) => {
     const options = targets(m);
     const w = spreadPick(m);
     return { m, options, wide: w && (!options[0] || w.score > hitScore(options[0].h.pct, options[0].left, options[0].o) + 0.1) ? w : null };
@@ -1732,6 +1734,10 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     const hp = hpOf(m.tag);
     if (moved.has(m.tag)) {
       out.push(`<span class="muted">${esc(m.f.name)} already moved this turn.</span>`);
+      continue;
+    }
+    if (newIn.has(m.tag)) {
+      out.push(`<span class="muted">${esc(m.f.name)} came in this turn; it moves next turn.</span>`);
       continue;
     }
     if (setsTailwind(m)) {
@@ -1767,7 +1773,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       const fin = priorityMoves(m).find((mv) => damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left);
       if (fin) out.push(`${esc(m.f.name)}'s ${esc(fin.name)} finishes ${esc(o.f.name)} (~${Math.round(left)}% left) before it moves.`);
     }
-    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter((x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure));
+    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag) && !newIn.has(o.tag)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter((x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure));
     const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
     const before = kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
     const after = kos.filter((x) => goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
@@ -2607,6 +2613,7 @@ function endTurn(b) {
   if (b.editing) return finishEdit(b);
   settlePlanned(b);
   b.turn += 1;
+  delete b.cameIn;
   for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
   if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
   if (b.terrain) b.terrain = b.terrain.turns > 1 ? { ...b.terrain, turns: b.terrain.turns - 1 } : null;
@@ -2694,6 +2701,9 @@ function sendIn(b, side, key, outKey = null) {
   if (live.includes(key)) return null;
   if (live.length >= 2) return 'Both spots are taken: switch one out or mark it fainted first';
   b.field[side] = [...live, key];
+  // Anything but a lead coming out on turn 1 is a switch or a replacement: it doesn't move until next turn.
+  const lead = b.turn === 1 && !outKey && (side === 'you' ? (b.lineup?.length ?? 0) <= 2 : b.leads.includes(key));
+  if (!lead) b.cameIn = [...new Set([...(b.cameIn ?? []), `${side}:${key}`])];
   for (const e of turnLog(b)) {
     if (e.planned && e.target?.startsWith(`${side}:`) && !b.field[side].includes(e.target.slice(side.length + 1))) e.target = `${side}:${key}`;
   }
@@ -3076,6 +3086,7 @@ function applyNote(n) {
   if (b.step !== 'play') {
     if (b.step === 'done') return null;
     Object.assign(b, { step: 'play', field: { you: [], them: [] }, leads: [], seen: [], lineup: [], snapshots: [] });
+    delete b.cameIn;
     takeSnapshot(b);
   }
   let text = n.text;

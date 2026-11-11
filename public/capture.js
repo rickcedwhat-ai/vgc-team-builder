@@ -42,6 +42,30 @@ async function listCameras() {
   $('camera').innerHTML = devices.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === saved ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`).join('');
 }
 
+// A silent tab's mini preview stops working once you switch tabs (Arc); one playing sound keeps going. So the camera
+// video carries a faint 40 Hz hum: too low and quiet to hear, but enough for the browser to count the tab as audible.
+// Starting it needs a click.
+let hum = null;
+const feed = () => (hum ? new MediaStream([...stream.getVideoTracks(), hum.track]) : stream);
+function startHum() {
+  if (!stream) return;
+  if (hum) return hum.ctx.resume();
+  const ctx = new AudioContext();
+  const osc = ctx.createOscillator();
+  osc.frequency.value = 40;
+  const gain = ctx.createGain();
+  gain.gain.value = 0.002;
+  const out = ctx.createMediaStreamDestination();
+  osc.connect(gain).connect(out);
+  osc.start();
+  hum = { ctx, track: out.stream.getAudioTracks()[0] };
+  video.srcObject = feed();
+  video.muted = false;
+  video.play().catch(() => {});
+  $('hum').hidden = true;
+}
+for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (running && !hum) startHum(); });
+
 async function openCamera() {
   stream?.getTracks().forEach((t) => t.stop());
   const deviceId = $('camera').value || localStorage.getItem('capture-camera');
@@ -49,7 +73,7 @@ async function openCamera() {
     video: { ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }), width: { ideal: 1920 }, height: { ideal: 1080 } },
     audio: false,
   });
-  video.srcObject = stream;
+  video.srcObject = feed();
   if (miniVideo) miniVideo.srcObject = stream;
   grabber = window.ImageCapture ? new ImageCapture(stream.getVideoTracks()[0]) : null;
   const id = stream.getVideoTracks()[0].getSettings().deviceId;
@@ -135,25 +159,25 @@ async function start() {
   } catch (err) {
     return status(`Camera error: ${err.message}`);
   }
-  const clicked = navigator.userActivation?.isActive;
   running = true;
   $('toggle').textContent = 'Stop';
   $('mini').hidden = !(window.documentPictureInPicture || document.pictureInPictureEnabled);
-  if (clicked) openMini().catch(() => {});
+  if (navigator.userActivation?.isActive) startHum();
+  else $('hum').hidden = !!hum;
   wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   loop();
 }
 $('toggle').addEventListener('click', () => {
   if (!running) return start();
   running = false;
+  hum?.ctx.suspend();
   wakeLock?.release();
   $('toggle').textContent = 'Start';
   status('Stopped');
 });
 
-// Mini preview: the camera in a small window that stays on top while you're in other tabs. Opening one needs a click
-// (Start or the Mini preview button). Chrome can also open it by itself when you leave this tab while the camera runs,
-// if its "Automatic picture-in-picture" site setting allows it; Arc only does that for videos with sound.
+// Mini preview: the camera in a small window that stays on top while you're in other tabs, opened with the button.
+// Chrome may also ask for it when you leave this tab, if its "Automatic picture-in-picture" site setting allows it.
 async function openMini() {
   if (window.documentPictureInPicture) {
     if (documentPictureInPicture.window) return;

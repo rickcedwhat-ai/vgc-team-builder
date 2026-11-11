@@ -219,8 +219,9 @@ export function createReader(names) {
     lastKind = e.kind;
     if (e.kind === 'result') ended = true;
     // HP bars drain for a while, so a move's HP is the last reading before the next move.
-    if (['move', 'wait', 'choose', 'in', 'out', 'result', 'newbattle'].includes(e.kind) && !e.implied) flushHp();
-    if (e.kind === 'newbattle') {
+    if (['move', 'wait', 'choose', 'in', 'out', 'result', 'newbattle', 'preview'].includes(e.kind) && !e.implied) flushHp();
+    // Team preview starts a battle too (in case "Get ready to battle" went by unread).
+    if (e.kind === 'newbattle' || e.kind === 'preview') {
       ended = false;
       flushed.clear();
       plates.length = 0;
@@ -255,12 +256,15 @@ export function createReader(names) {
       const result = banner(lines);
       if (result) add({ kind: 'result', result });
     },
+    // Events read some other way (the team preview, from the pictures).
+    add,
     flush: flushHp,
   };
 }
 
 // Notes for the turn card, each { id, text, final, refs: [{ them, mon, nick }] } plus:
-//   { result: 'win' | 'loss', forfeit } when the battle ends, { newBattle: true, opponent } when the next one is found.
+//   { result: 'win' | 'loss', forfeit } when the battle ends, { newBattle: true, opponent } when the next one is found,
+//   { preview: [six species] } when team preview shows their team, { picks: [four ids] } when ours are locked in.
 // ids are stable (from the event's index; a double switch-in gives two). A move's note is final once a later move,
 // switch or the move menu follows it; it ends the turn ('next') when the move menu comes back after moves.
 export function notesFrom(events, nicks = new Set()) {
@@ -276,7 +280,7 @@ export function notesFrom(events, nicks = new Set()) {
   let forfeit = false;
   events.forEach((e, i) => {
     const id = i * 4;
-    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result'].includes(e.kind) && !e.implied) {
+    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result', 'preview', 'picks'].includes(e.kind) && !e.implied) {
       if (lastMove) lastMove.final = true;
       lastMove = null;
     }
@@ -302,7 +306,13 @@ export function notesFrom(events, nicks = new Set()) {
       note(id, 'new battle', [], { newBattle: true, opponent: e.opponent });
       moved = false;
       forfeit = false;
-    } else if ((e.kind === 'wait' || e.kind === 'choose') && moved) {
+    } else if (e.kind === 'preview') {
+      note(id, `their team ${e.mons.join(', ').toLowerCase()}`, [], { preview: e.mons });
+      moved = false;
+      forfeit = false;
+    }
+    else if (e.kind === 'picks') note(id, `my four ${e.ids.join(', ')}`, [], { picks: e.ids });
+    else if ((e.kind === 'wait' || e.kind === 'choose') && moved) {
       note(id, 'next');
       moved = false;
     }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { createReader, namesFrom, notesFrom } from './public/ocrlog.js';
+import { createPreviewTracker, createSpriteMatcher, speciesIcons } from './preview.mjs';
 
 const LIVE_MS = 10_000;
 const PIC_EVERY_MS = 2_000;
@@ -19,10 +20,21 @@ export function createCapture({ root, dataFile }) {
   let buffered = '';
   let busy = false;
   let session = null;
+  const sprites = createSpriteMatcher({ root });
+  const frameFile = path.join(tmpdir(), `vgc-frame-${process.pid}.jpg`);
 
   async function names() {
     const meta = JSON.parse(await readFile(path.join(root, 'public', 'meta.json'), 'utf8'));
     return namesFrom(meta, JSON.parse(await readFile(dataFile, 'utf8')));
+  }
+
+  // Team preview: their six from the sprites, our four from Preparing for Battle (see preview.mjs).
+  async function previewTracker() {
+    const meta = JSON.parse(await readFile(path.join(root, 'public', 'meta.json'), 'utf8'));
+    const roster = JSON.parse(await readFile(dataFile, 'utf8'));
+    const team = roster.team?.members ?? [];
+    const ours = roster.pokemon.filter((p) => team.includes(p.id)).flatMap((p) => [p.species, p.nickname].filter(Boolean).map((name) => ({ id: p.id, name })));
+    return createPreviewTracker({ types: speciesIcons(meta), usage: Object.fromEntries(meta.species.map((s) => [s.name, s.usage])), ours, team });
   }
 
   async function start() {
@@ -52,18 +64,17 @@ export function createCapture({ root, dataFile }) {
 
   async function read(jpeg) {
     if (!ocr) await start();
-    const file = path.join(tmpdir(), `vgc-frame-${process.pid}.jpg`);
-    await writeFile(file, jpeg);
+    await writeFile(frameFile, jpeg);
     return new Promise((resolve) => {
       waiting = resolve;
-      ocr.stdin.write(`${file}\n`);
+      ocr.stdin.write(`${frameFile}\n`);
     });
   }
 
   // Each session keeps what was read (every frame's text, and a picture every few seconds) to check misreads afterwards.
   async function reset() {
     const dir = path.join(path.dirname(dataFile), 'capture', new Date().toISOString().replace(/[:.]/g, '-'));
-    session = { reader: createReader(await names()), frames: 0, lastAt: 0, lastPicAt: 0, lines: [], handled: new Set(), dir };
+    session = { reader: createReader(await names()), preview: await previewTracker(), frames: 0, lastAt: 0, lastPicAt: 0, lines: [], handled: new Set(), dir };
     prune().catch((err) => console.error('capture prune:', err.message));
   }
 
@@ -86,6 +97,17 @@ export function createCapture({ root, dataFile }) {
     await writeFile(path.join(session.dir, `f${String(session.frames).padStart(5, '0')}.jpg`), jpeg);
   }
 
+  // A frame's text goes to the reader; with its picture (in frameFile) the team preview is read too. Once the battle
+  // is on, the next selection screen is a new preview.
+  async function take(lines, picture) {
+    const before = session.reader.events.length;
+    session.reader.push(lines);
+    if (session.reader.events.slice(before).some((e) => ['newbattle', 'in', 'move', 'result'].includes(e.kind))) session.preview.over();
+    if (!picture) return;
+    const seen = await sprites.look(frameFile, lines).catch((err) => console.error('team preview:', err.message));
+    for (const e of session.preview.frame(lines, seen)) session.reader.add(e);
+  }
+
   return {
     // One frame at a time; a frame that arrives while the last is still being read is dropped (the sender just sends the next).
     async frame(jpeg) {
@@ -94,7 +116,7 @@ export function createCapture({ root, dataFile }) {
       try {
         if (!session) await reset();
         const { lines } = await read(jpeg);
-        session.reader.push(lines);
+        await take(lines, true);
         session.frames++;
         await keep(jpeg, lines).catch((err) => console.error('capture log:', err.message));
         session.lastAt = Date.now();
@@ -104,10 +126,12 @@ export function createCapture({ root, dataFile }) {
         busy = false;
       }
     },
-    // Text already read (a recorded session's ocr.jsonl, replayed by scripts/replay-capture.mjs).
-    async lines(lines) {
+    // Text already read (a recorded session's ocr.jsonl, replayed by scripts/replay-capture.mjs), with the frame's
+    // picture when one was kept (for the team preview).
+    async lines(lines, jpeg = null) {
       if (!session) await reset();
-      session.reader.push(lines);
+      if (jpeg) await writeFile(frameFile, jpeg);
+      await take(lines, !!jpeg);
       session.frames++;
       session.lastAt = Date.now();
       session.lines = lines.map((l) => l.text);

@@ -66,7 +66,10 @@ async function handleCapture(req, res, pathname) {
     capture.handle(JSON.parse(await readBody(req)).ids ?? []);
     return sendJson(res, 200, capture.state());
   }
-  if (pathname === '/api/capture/lines' && req.method === 'POST') return sendJson(res, 200, await capture.lines(JSON.parse(await readBody(req)).lines ?? []));
+  if (pathname === '/api/capture/lines' && req.method === 'POST') {
+    const { lines = [], picture } = JSON.parse(await readBody(req));
+    return sendJson(res, 200, await capture.lines(lines, picture ? Buffer.from(picture, 'base64') : null));
+  }
   if (pathname === '/api/capture/claim' && req.method === 'POST') {
     return sendJson(res, 200, { ids: capture.claim(JSON.parse(await readBody(req)).ids ?? []) });
   }

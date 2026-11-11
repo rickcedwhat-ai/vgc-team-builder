@@ -1386,7 +1386,7 @@ function newBattle() {
   return {
     step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, maxHp: {}, status: {}, turn: 1, log: [],
     tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, terrain: null, mega: [], snapshots: [], result: null, note: '',
-    lineup: [], nicknames: {},
+    lineup: [], picks: [], nicknames: {},
   };
 }
 
@@ -1437,8 +1437,9 @@ function setField(b, x) {
 function battleCtx() {
   const b = state.data.battle;
   const plan = activePlan();
-  // The four we brought: the ones the camera saw come out (b.lineup), then the rest of the picked plan.
-  const shown = b.lineup ?? [];
+  // The four we brought: the ones the camera saw come out (b.lineup) or picked at team preview (b.picks), then the
+  // rest of the picked plan.
+  const shown = [...new Set([...(b.lineup ?? []), ...(b.picks ?? [])])];
   const lineup = [...shown, ...(plan?.slots ?? []).filter((id) => id && !shown.includes(id))].slice(0, 4).map(byId).filter(Boolean);
   // Once the battle is on, the weather is whatever is up on the field.
   const live = b.step === 'play' || b.step === 'done';
@@ -1577,6 +1578,7 @@ function stepPick(ctx) {
       <h3>Pick your four <span class="muted">best fit first · the first two lead</span></h3>
       <a data-page="team">Edit plans on Team overview</a>
     </div>
+    ${ctx.b.picks?.length ? `<p class="hint">The camera saw you bring ${nameList(ctx.b.picks.map((id) => esc(byId(id)?.species ?? id)))}.</p>` : ''}
     <div class="plan-grid">${order.map((i) => pickCard(plans[i], i, fits[i], i === ranked[0], i === sel)).join('') || '<div class="card muted">No game plans yet: add some on Team overview.</div>'}</div>
     ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
     ${fit ? `<details class="card four-why"><summary>Why ${esc(ctx.plan.title || 'this lineup')} fits</summary>${fitWhy(fit)}</details>` : ''}
@@ -2778,7 +2780,10 @@ async function pollCamera() {
     state.camera.notes = notes;
     if (state.camera.auto && state.meta && !state.data.battle.editing && !isDirty() && !state.saving) await autoLog(notes);
     const changed = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before;
-    if (changed && state.page === 'battle' && !document.activeElement?.matches?.('input, textarea, select')) requestRender();
+    // An empty box with the cursor in it (the team preview's) isn't someone typing.
+    const el = document.activeElement;
+    const typing = el?.matches?.('select') || (el?.matches?.('input, textarea') && el.value);
+    if (changed && state.page === 'battle' && !typing) requestRender();
   } catch {} finally {
     state.camera.busy = false;
   }
@@ -2830,7 +2835,8 @@ function bringOurs(b, id) {
   if (b.lineup.includes(id) || b.lineup.length >= 4) return;
   b.lineup = [...b.lineup, id];
   const plans = state.data.team.plans;
-  const count = (plan) => b.lineup.filter((x) => plan.slots.includes(x)).length + (plan.slots[0] === b.lineup[0] || plan.slots[1] === b.lineup[0] ? 0.5 : 0);
+  const known = [...new Set([...b.lineup, ...(b.picks ?? [])])];
+  const count = (plan) => known.filter((x) => plan.slots.includes(x)).length + (plan.slots[0] === b.lineup[0] || plan.slots[1] === b.lineup[0] ? 0.5 : 0);
   const cur = activePlan();
   const best = plans.map((plan, i) => ({ i, n: count(plan) })).sort((x, y) => y.n - x.n || x.i - y.i)[0];
   if (best && best.n >= 1 && (!cur || count(cur) < best.n)) state.data.team.activePlan = best.i;
@@ -2847,21 +2853,61 @@ function bringTheirs(name) {
   return form;
 }
 
+// The camera saw the next battle start: the last one is saved if it wasn't (without a result if it was still going).
+function cameraNewBattle() {
+  const b = state.data.battle;
+  if (b.log.some((e) => !e.planned)) {
+    if (!b.result) b.note = [b.note, 'The camera missed the result.'].filter(Boolean).join(' ');
+    saveBattle();
+  }
+  state.data.battle = newBattle();
+  state.data.opponent = [];
+  state.weather = 'auto';
+  state.btView = null;
+  state.camera.failed = [];
+}
+
+// Team preview read off the screen: their six (the Battle page moves on to picking four, with the best fit picked
+// until ours are known), then the four we locked in (the plan that brings them is the picked one).
+function applyPreview(n) {
+  let b = state.data.battle;
+  if (b.camWait || b.step === 'play' || b.step === 'done') {
+    cameraNewBattle();
+    b = state.data.battle;
+  }
+  if (n.preview) {
+    // Their team as typed in stays; the camera only replaces what it filled in itself.
+    if (state.data.opponent.length && !b.cameraTeam) return null;
+    const first = !b.cameraTeam;
+    state.data.opponent = [...n.preview];
+    b.cameraTeam = true;
+    if (b.step === 'preview') b.step = 'pick';
+    if (first && !b.picks?.length) {
+      const infos = battleCtx().opps.map((o) => o.info).filter((o) => o.attacks);
+      const best = infos.length ? rankPlans(state.data.team.plans.map((p) => planFit(p, infos)))[0] : null;
+      if (best != null) state.data.team.activePlan = best;
+    }
+    return null;
+  }
+  const ids = n.picks.filter(byId);
+  if (ids.length !== 4) return `Couldn't place the four picked (${n.picks.join(', ')})`;
+  b.picks = ids;
+  const plans = state.data.team.plans;
+  const overlap = (plan) => ids.filter((id) => plan.slots.includes(id)).length;
+  const best = plans.map((plan, i) => ({ i, n: overlap(plan) })).sort((x, y) => y.n - x.n || x.i - y.i)[0];
+  const cur = activePlan();
+  if (best && (!cur || overlap(cur) < best.n)) state.data.team.activePlan = best.i;
+  return null;
+}
+
 // Apply one camera note. Returns an error (the note is dropped) or null.
 function applyNote(n) {
   let b = state.data.battle;
   if (n.newBattle) {
-    if (b.log.some((e) => !e.planned) && !b.result) {
-      b.note = [b.note, 'The camera missed the result.'].filter(Boolean).join(' ');
-      saveBattle();
-    }
-    state.data.battle = newBattle();
-    state.data.opponent = [];
-    state.weather = 'auto';
-    state.btView = null;
-    state.camera.failed = [];
+    cameraNewBattle();
     return null;
   }
+  if (n.preview || n.picks) return applyPreview(n);
   // After a battle is saved, nothing counts until the next one starts (the result screens read as noise).
   if (b.camWait) {
     if (!/ in$/.test(n.text)) return null;

@@ -198,6 +198,33 @@ export function bestMove(att, def, ctx = {}) {
   return best;
 }
 
+// Endeavor: the target drops to the user's HP. Returns the % of the target's max HP it takes (Ghosts are immune).
+// userLeft, targetLeft: HP as % left.
+export function endeavor(user, target, userLeft, targetLeft) {
+  if (!effectiveness('Normal', target.types, target.ability)) return 0;
+  const userHp = Math.max(1, Math.round((userLeft / 100) * user.stats.hp));
+  const targetHp = (targetLeft / 100) * target.stats.hp;
+  return Math.max(0, ((targetHp - userHp) / target.stats.hp) * 100);
+}
+
+// HP % lost at the end of a turn (negative: healed): sandstorm, poison (Toxic counted at its first 1/16), burn,
+// Leftovers, Black Sludge, Grassy Terrain. ctx: { weather, terrain, status }.
+export function endOfTurnLoss(mon, ctx = {}) {
+  let loss = 0;
+  if (mon.ability !== 'Magic Guard') {
+    const sandproof = mon.types.some((t) => ['Rock', 'Ground', 'Steel'].includes(t)) || ['Overcoat', 'Sand Veil', 'Sand Rush', 'Sand Force'].includes(mon.ability) || mon.item === 'Safety Goggles';
+    if (ctx.weather === 'sand' && !sandproof) loss += 100 / 16;
+    if (ctx.status === 'psn' && mon.ability !== 'Poison Heal') loss += 100 / 8;
+    if (ctx.status === 'tox' && mon.ability !== 'Poison Heal') loss += 100 / 16;
+    if (ctx.status === 'brn') loss += 100 / 16;
+    if (mon.item === 'Black Sludge' && !mon.types.includes('Poison')) loss += 100 / 8;
+  }
+  if (['psn', 'tox'].includes(ctx.status) && mon.ability === 'Poison Heal') loss -= 100 / 8;
+  if (mon.item === 'Leftovers' || (mon.item === 'Black Sludge' && mon.types.includes('Poison'))) loss -= 100 / 16;
+  if (ctx.terrain === 'grassy' && grounded(mon)) loss -= 100 / 16;
+  return loss;
+}
+
 // One-on-one: can `us` KO `them` before being KO'd, if they reply with their best move?
 // ctx: { weather, terrain, tailwind, theirTailwind, trickRoom, ourHp, theirHp } (HP as % left, default 100). Speed ties count against us.
 export function duel(us, them, ctx = {}) {

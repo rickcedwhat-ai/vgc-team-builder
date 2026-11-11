@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -230,4 +230,23 @@ test('our Mega: Garchomp holding the Garchompite counts as Mega Garchomp (more A
   const quake = mega.moves.find((m) => m.name === 'Earthquake');
   const target = theirs('Kingambit');
   assert.ok(damage(mega, target, quake, { weather: 'sand' }) > damage(mega, target, quake, {}) * 1.25);
+});
+
+test('Endeavor drops the target to the user\'s HP; Ghosts are immune', () => {
+  const whim = theirs('Whimsicott');
+  const ttar = ours('tyranitar');
+  const pct = endeavor(whim, ttar, 1, 100);
+  const hpLeft = Math.round(ttar.stats.hp * (1 - pct / 100));
+  assert.ok(hpLeft >= 1 && hpLeft <= 3, `Tyranitar left at ${hpLeft} HP`);
+  assert.equal(endeavor(whim, ttar, 100, 10), 0, 'a healthier user does nothing');
+  assert.equal(endeavor(whim, theirs('Gengar'), 1, 100), 0);
+});
+
+test('end-of-turn HP loss: sand spares Rock/Ground/Steel, poison and burn chip, Leftovers heals', () => {
+  const whim = { ...theirs('Whimsicott'), item: 'Focus Sash' };
+  assert.equal(endOfTurnLoss(whim, { weather: 'sand' }), 100 / 16);
+  assert.equal(endOfTurnLoss(ours('tyranitar'), { weather: 'sand' }) <= 0, true);
+  assert.equal(endOfTurnLoss(whim, { status: 'psn' }), 100 / 8);
+  assert.equal(endOfTurnLoss({ ...whim, item: 'Leftovers' }, { status: 'brn' }), 0);
+  assert.equal(endOfTurnLoss({ ...whim, ability: 'Magic Guard' }, { weather: 'sand', status: 'psn' }), 0);
 });

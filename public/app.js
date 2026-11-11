@@ -1,7 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded,
+  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded, endeavor, endOfTurnLoss,
 } from './battle.js';
 import { matchScore, norm as normQuery, parseClause, splitClauses } from './quicklog.js';
 
@@ -1339,8 +1339,7 @@ function speedCard() {
     const list = uses(move);
     if (list.length) notes.push(`<b>${move}:</b> ${nameList(list.map(({ o, mv }) => `${esc(o.name)} (${Math.round(mv.pct)}%)`))}. ${text}`);
   };
-  usageNote('Fake Out', 'Only works on its first turn out. Protect whichever of yours they want to stop (usually your Tailwind setter), or keep Whimsicott in the back.');
-  usageNote('Trick Room', 'If it goes up, the slowest Pokémon move first for 5 turns. Hit the setter hard or stall it out with Protect.');
+  usageNote('Fake Out', 'Only works on its first turn out. Protect whichever of yours they want to stop (usually your Tailwind setter), or keep Whimsicott in the back.');  usageNote('Trick Room', 'If it goes up, the slowest Pokémon move first for 5 turns. Hit the setter hard or stall it out with Protect.');
   usageNote('Tailwind', 'They can double their Speed too. If both sides have it up, the normal Speed order is back.');
 
   const ladder = [
@@ -1429,6 +1428,7 @@ function newBattle() {
 }
 
 const PROTECTS = new Set(['Protect', 'Detect', 'Spiky Shield', "King's Shield", 'Baneful Bunker', 'Silk Trap', 'Burning Bulwark']);
+const FIRST_TURN = new Set(['Fake Out', 'First Impression']);
 const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
 // Moves that hit themselves, their side or the whole field: the turn log doesn't ask for a target.
@@ -1663,7 +1663,19 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const protectedLast = (m) => ctx.b.log.some((e) => e.turn === ctx.b.turn - 1 && e.by === m.tag && PROTECTS.has(e.move));
   const fakedOut = (m) => fakeOut.length && !(ctx.terrain === 'psychic' && grounded(m.f));
   const guards = (m) => setsTailwind(m) && fakedOut(m) && !protectedLast(m) && m.f.moves.some((mv) => mv.name === 'Protect');
-  const shielded = new Set(ours.filter((m) => guards(m) || ctx.b.log.some((e) => e.turn === ctx.b.turn && e.by === m.tag && PROTECTS.has(e.move))).map((m) => m.tag));
+  // Endeavor from a worn-down Pokémon drops one of ours to its HP for its partner to finish. If it faints at the end
+  // of the turn anyway (sand, poison, burn), Protect and let it.
+  const endeavors = theirs.filter((o) => !moved.has(o.tag) && !newIn.has(o.tag) && hpOf(o.tag) > 0 && hpOf(o.tag) <= 50 && runs(o, 'Endeavor', 10)).map((o) => {
+    const left = hpOf(o.tag);
+    const hits = ours.filter((m) => !moved.has(m.tag) && hpOf(m.tag) > 0).map((m) => ({ m, pct: endeavor(o.f, m.f, left, hpOf(m.tag)) })).filter((x) => x.pct >= 25);
+    const loss = endOfTurnLoss(o.f, { weather: ctx.wctx.weather, terrain: ctx.terrain, status: ctx.b.status[o.tag] });
+    return { o, left, hits, doomed: loss >= left, to: Math.max(1, Math.round((left / 100) * o.f.stats.hp)) };
+  }).filter((x) => x.hits.length);
+  const waitOut = new Map();
+  for (const x of endeavors.filter((e) => e.doomed)) {
+    for (const { m } of x.hits) if (!protectedLast(m) && m.f.moves.some((mv) => mv.name === 'Protect')) waitOut.set(m.tag, x);
+  }
+  const shielded = new Set(ours.filter((m) => guards(m) || waitOut.has(m.tag) || ctx.b.log.some((e) => e.turn === ctx.b.turn && e.by === m.tag && PROTECTS.has(e.move))).map((m) => m.tag));
   const priorityMoves = (m) => m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0).sort((a, c) => c.priority - a.priority);
   // Moves like Earthquake also hit our partner: skipped when they'd KO it or take 30%+ of its HP.
   const partnerOf = (m) => ours.find((x) => x !== m && hpOf(x.tag) > 0);
@@ -1709,7 +1721,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
     }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
   };
-  const acting = ours.filter((m) => !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m)).map((m) => {
+  const acting = ours.filter((m) => !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag)).map((m) => {
     const options = targets(m);
     const w = spreadPick(m);
     return { m, options, wide: w && (!options[0] || w.score > hitScore(options[0].h.pct, options[0].left, options[0].o) + 0.1) ? w : null };
@@ -1738,6 +1750,12 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     }
     if (newIn.has(m.tag)) {
       out.push(`<span class="muted">${esc(m.f.name)} came in this turn; it moves next turn.</span>`);
+      continue;
+    }
+    if (waitOut.has(m.tag)) {
+      const x = waitOut.get(m.tag);
+      picks.push({ by: m.tag, move: 'Protect' });
+      out.push(`<b>${esc(m.f.name)}: Protect.</b> ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) faints at the end of the turn anyway; its Endeavor would drop ${esc(m.f.name)} to ~${x.to} HP.`);
       continue;
     }
     if (setsTailwind(m)) {
@@ -1773,12 +1791,33 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       const fin = priorityMoves(m).find((mv) => damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left);
       if (fin) out.push(`${esc(m.f.name)}'s ${esc(fin.name)} finishes ${esc(o.f.name)} (~${Math.round(left)}% left) before it moves.`);
     }
-    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag) && !newIn.has(o.tag)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter((x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure));
-    const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
-    const before = kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
+    const kills = (x) => x.h && x.h.pct >= hp && !(hp >= 100 && m.f.endure);
+    // Fake Out and First Impression: only on its first turn out, and they go first.
+    const firstHits = theirs.filter((o) => fresh(o) && !gone.has(o.tag)).flatMap((o) => {
+      const known = o.revealed.length >= 4 ? o.f.moves : [...o.f.moves, ...(o.info.meta?.moves ?? []).filter((mv) => !o.f.moves.some((x) => x.name === mv.name)).map(metaMove)];
+      return known
+        .filter((mv) => FIRST_TURN.has(mv.name) && (o.revealed.includes(mv.name) || (mv.pct ?? 0) >= 5))
+        .map((mv) => ({ o, mv, likely: o.revealed.includes(mv.name) || mv.pct >= 30, h: { move: mv.name, pct: damage(o.f, m.f, mv, duelCtx(ctx, m, o)) } }));
+    });
+    const firstKos = firstHits.filter((x) => x.likely && kills(x));
+    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag) && !newIn.has(o.tag) && !firstKos.some((x) => x.o === o)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter(kills);
+    const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}${x.mv ? ' (first turn out: it goes first)' : ''}`).join(', ');
+    const before = [...firstKos, ...kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)))];
+    for (const x of firstHits.filter((y) => !y.likely && kills(y))) {
+      out.push(`<span class="muted">${esc(x.o.f.name)} may carry ${esc(x.mv.name)} (${Math.round(x.mv.pct)}% of sets): it goes first on its first turn out and would knock out ${esc(m.f.name)}.</span>`);
+    }
+    for (const x of firstHits.filter((y) => y.likely && y.mv.name !== 'Fake Out' && !kills(y) && y.h.pct >= 30)) {
+      out.push(`${esc(x.o.f.name)}'s ${esc(x.mv.name)} goes first on its first turn out: ${roughPct(x.h.pct)} to ${esc(m.f.name)}.`);
+    }
     const after = kos.filter((x) => goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
     if (before.length) out.push(`${esc(m.f.name)}${hp < 100 ? ` (~${hp}% left)` : ''} can be knocked out before it moves (${list(before)}): consider ${protectedLast(m) ? 'switching (a second Protect in a row usually fails)' : 'Protect or switching'}.`);
     else if (after.length) out.push(`${esc(m.f.name)} moves first but can then be knocked out (${list(after)}).`);
+  }
+  for (const x of endeavors) {
+    const open = x.hits.filter(({ m }) => !waitOut.has(m.tag));
+    if (!open.length) continue;
+    const first = ours.filter((m) => !moved.has(m.tag) && goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)) && claims.get(x.o.tag) === m);
+    out.push(`<b>Endeavor:</b> ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) can drop ${nameList(open.map(({ m }) => esc(m.f.name)))} to ~${x.to} HP for its partner to finish${first.length ? `; ${esc(first[0].f.name)} knocks it out before it moves` : x.doomed ? '' : '. Knock it out first, or Protect the one it will likely aim at'}.`);
   }
   if (!ctx.tw && !ctx.tr && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
   const wide = theirs.filter((o) => runs(o, 'Wide Guard'));

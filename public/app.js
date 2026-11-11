@@ -1,7 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus, typeHoles,
+  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded,
 } from './battle.js';
 import { matchScore, norm as normQuery, parseClause, splitClauses } from './quicklog.js';
 
@@ -1428,6 +1428,7 @@ function newBattle() {
   };
 }
 
+const PROTECTS = new Set(['Protect', 'Detect', 'Spiky Shield', "King's Shield", 'Baneful Bunker', 'Silk Trap', 'Burning Bulwark']);
 const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
 // Moves that hit themselves, their side or the whole field: the turn log doesn't ask for a target.
@@ -1656,12 +1657,17 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const moved = new Set(ctx.b.log.filter((e) => e.turn === ctx.b.turn && !e.planned).map((e) => e.by));
   if (ctx.tr) out.push(`Trick Room is up (${ctx.b.trickRoom} turn${ctx.b.trickRoom === 1 ? '' : 's'} left): the slowest move first.`);
   const setsTailwind = (m) => m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
+  // A second Protect in a row usually fails; Psychic Terrain already stops Fake Out on a grounded Pokémon.
+  const protectedLast = (m) => ctx.b.log.some((e) => e.turn === ctx.b.turn - 1 && e.by === m.tag && PROTECTS.has(e.move));
+  const fakedOut = (m) => fakeOut.length && !(ctx.terrain === 'psychic' && grounded(m.f));
+  const guards = (m) => setsTailwind(m) && fakedOut(m) && !protectedLast(m) && m.f.moves.some((mv) => mv.name === 'Protect');
+  const shielded = new Set(ours.filter((m) => guards(m) || ctx.b.log.some((e) => e.turn === ctx.b.turn && e.by === m.tag && PROTECTS.has(e.move))).map((m) => m.tag));
   const priorityMoves = (m) => m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0).sort((a, c) => c.priority - a.priority);
   // Moves like Earthquake also hit our partner: skipped when they'd KO it or take 30%+ of its HP.
   const partnerOf = (m) => ours.find((x) => x !== m && hpOf(x.tag) > 0);
   const allyHit = (m, mv) => {
     const p = mv.ally && partnerOf(m);
-    return p ? { p, pct: damage(m.f, p.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain }) } : null;
+    return p && !shielded.has(p.tag) ? { p, pct: damage(m.f, p.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain }) } : null;
   };
   const safeMoves = (m) => {
     const moves = m.f.moves.filter((mv) => {
@@ -1729,9 +1735,9 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       continue;
     }
     if (setsTailwind(m)) {
-      const guard = fakeOut.length && m.f.moves.some((mv) => mv.name === 'Protect');
+      const guard = guards(m);
       picks.push({ by: m.tag, move: guard ? 'Protect' : 'Tailwind' });
-      out.push(fakeOut.length
+      out.push(guard
         ? `<b>${esc(m.f.name)}: Protect.</b> ${nameList(fakeOut.map((o) => esc(o.f.name)))} can Fake Out it. Set Tailwind next turn, once Fake Out stops working.`
         : `<b>${esc(m.f.name)}: Tailwind.</b> ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
       continue;
@@ -1765,7 +1771,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}`).join(', ');
     const before = kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
     const after = kos.filter((x) => goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)));
-    if (before.length) out.push(`${esc(m.f.name)}${hp < 100 ? ` (~${hp}% left)` : ''} can be knocked out before it moves (${list(before)}): consider Protect or switching.`);
+    if (before.length) out.push(`${esc(m.f.name)}${hp < 100 ? ` (~${hp}% left)` : ''} can be knocked out before it moves (${list(before)}): consider ${protectedLast(m) ? 'switching (a second Protect in a row usually fails)' : 'Protect or switching'}.`);
     else if (after.length) out.push(`${esc(m.f.name)} moves first but can then be knocked out (${list(after)}).`);
   }
   if (!ctx.tw && !ctx.tr && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');

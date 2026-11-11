@@ -358,7 +358,7 @@ export function notesFrom(events, nicks = new Set()) {
       moved = false;
       forfeit = false;
     } else if (e.kind === 'preview') {
-      note(id, `their team ${e.mons.join(', ').toLowerCase()}`, [], { preview: e.mons });
+      note(id, `their team ${e.mons.join(', ').toLowerCase()}`, [], { preview: e.mons, doubts: e.doubts ?? {} });
       moved = false;
       forfeit = false;
     }

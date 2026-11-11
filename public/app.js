@@ -405,6 +405,9 @@ function addOpponent(name) {
   const list = state.data.opponent;
   if (list.length >= 6) return toast('They only bring six. Remove one first.');
   list.push(name);
+  const b = state.data.battle;
+  if (b.fixSlot != null && b.cameraTeam) settleSlot(b.fixSlot, name);
+  delete b.fixSlot;
   state.oppQuery = '';
   state.oppIndex = 0;
   markEdited();
@@ -1555,6 +1558,7 @@ function battlePage() {
       </span>
     </div>
     <ol class="steps">${BATTLE_STEPS.map(([k, label], i) => `<li><button class="${k === step ? 'on' : i < idx ? 'done' : ''}" data-battle-step="${k}"><b>${i + 1}</b>${label}</button></li>`).join('')}</ol>
+    ${doubtBox()}
     ${body(ctx)}`;
 }
 
@@ -2816,9 +2820,9 @@ async function pollCamera() {
     state.camera.live = live;
     state.camera.notes = notes;
     // Only a tab showing the Battle page logs (any open tab could claim the notes).
-    if (state.camera.auto && state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving) await autoLog(notes);
+    const logged = state.camera.auto && state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving && (await autoLog(notes));
     // A render held back while someone typed happens once they stop.
-    if (JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before) state.camera.stale = true;
+    if (logged || JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before) state.camera.stale = true;
     if (state.camera.stale && state.page === 'battle' && !editingNow()) {
       state.camera.stale = false;
       requestRender();
@@ -2861,6 +2865,7 @@ async function autoLog(notes) {
   }
   state.camera.notes = state.camera.notes.filter((n) => !mine.has(n.id));
   if (changed) markEdited();
+  return changed;
 }
 
 // Ours by species or nickname, from the team first.
@@ -2886,9 +2891,20 @@ function bringOurs(b, id) {
 // regional forms is the form most players use.
 function bringTheirs(name) {
   const same = (k) => toId(k) === toId(name) || toId(k.split('-')[0]) === toId(name);
+  const b = state.data.battle;
   const key = state.data.opponent.find(same);
+  const form = key ?? (state.meta?.species ?? []).find((s) => same(s.name))?.name ?? name;
+  // One the camera wasn't sure about settles it (a runner-up takes its guess's place).
+  const doubt = Object.entries(b.doubts ?? {}).find(([, options]) => options.includes(form));
+  if (doubt) {
+    const [slot, options] = doubt;
+    const at = state.data.opponent.indexOf(options[0]);
+    if (!key && at >= 0) state.data.opponent[at] = form;
+    else if (!key) state.data.opponent.push(form);
+    settleSlot(Number(slot), form);
+    return form;
+  }
   if (key) return key;
-  const form = (state.meta?.species ?? []).find((s) => same(s.name))?.name ?? name;
   state.data.opponent.push(form);
   return form;
 }
@@ -2919,7 +2935,11 @@ function applyPreview(n) {
     // Their team as typed in stays; the camera only replaces what it filled in itself.
     if (state.data.opponent.length && !b.cameraTeam) return null;
     const first = !b.cameraTeam;
-    state.data.opponent = [...n.preview];
+    // Slots someone answered or fixed by hand keep their answer when the camera changes its mind.
+    const settled = b.settled ?? {};
+    b.cameraSix = [...n.preview];
+    state.data.opponent = n.preview.map((s, i) => (i in settled ? settled[i] : s)).filter(Boolean);
+    b.doubts = Object.fromEntries(Object.entries(n.doubts ?? {}).filter(([i]) => !(i in settled)));
     b.cameraTeam = true;
     if (b.step === 'preview') b.step = 'pick';
     if (first && !b.picks?.length) {
@@ -2938,6 +2958,48 @@ function applyPreview(n) {
   const cur = activePlan();
   if (best && (!cur || overlap(cur) < best.n)) state.data.team.activePlan = best.i;
   return null;
+}
+
+// Their Pokémon in camera slot `slot` is `name` (an answer, or a fix by hand): it stays, and the server keeps its sprite.
+function settleSlot(slot, name) {
+  const b = state.data.battle;
+  b.settled = { ...b.settled, [slot]: name };
+  if (b.doubts) delete b.doubts[slot];
+  if (name) fetch('/api/capture/learn', { method: 'POST', body: JSON.stringify({ slot, species: name }) }).catch(() => {});
+}
+
+// The camera's slot for one of their team as it shows now (null if the camera didn't fill it in).
+function cameraSlot(name) {
+  const b = state.data.battle;
+  if (!b.cameraTeam || !b.cameraSix) return null;
+  const i = b.cameraSix.findIndex((s, k) => (k in (b.settled ?? {}) ? b.settled[k] : s) === name);
+  return i < 0 ? null : i;
+}
+
+function answerDoubt(slot, name) {
+  const b = state.data.battle;
+  const options = b.doubts?.[slot];
+  if (!options) return;
+  const list = state.data.opponent;
+  const at = list.indexOf(options[0]);
+  if (name !== options[0] && !list.includes(name)) {
+    if (at >= 0) list[at] = name;
+    else list.push(name);
+  }
+  settleSlot(slot, name);
+  markEdited();
+  requestRender();
+}
+
+function doubtBox() {
+  const doubts = Object.entries(state.data.battle.doubts ?? {});
+  if (!doubts.length) return '';
+  return `
+    <div class="cam-ask">
+      <b>The camera isn't sure about ${doubts.length === 1 ? 'one of their team' : `${doubts.length} of their team`}.</b>
+      <span class="muted">Its guess is in already; tap the right one (it learns the sprite).</span>
+      ${doubts.map(([slot, options]) => `<span class="cam-ask-row"><span class="muted">Slot ${Number(slot) + 1}:</span>${options.map((name, i) => `<button class="small ${i ? '' : 'on'}" data-cam-doubt="${slot}" data-name="${esc(name)}">${esc(name)}</button>`).join('')}</span>`).join('')}
+    </div>`;
 }
 
 // Apply one camera note. Returns an error (the note is dropped) or null.
@@ -3297,6 +3359,9 @@ function battleClick(t, e) {
     return true;
   } else if (d.camNick !== undefined) {
     nameNick(d.camNick || document.querySelector('[data-key="cam-nick"]')?.value.trim());
+    return true;
+  } else if (d.camDoubt !== undefined) {
+    answerDoubt(Number(d.camDoubt), d.name);
     return true;
   } else return false;
   markEdited();
@@ -3918,7 +3983,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick], [data-cam-doubt]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -3975,7 +4040,13 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.oppAdd) {
     addOpponent(t.dataset.oppAdd);
   } else if (t.dataset.oppRemove !== undefined) {
-    state.data.opponent.splice(Number(t.dataset.oppRemove), 1);
+    const [name] = state.data.opponent.splice(Number(t.dataset.oppRemove), 1);
+    // Swapping out one the camera read: the one added next is what that slot really was.
+    const slot = cameraSlot(name);
+    if (slot != null) {
+      settleSlot(slot, null);
+      state.data.battle.fixSlot = slot;
+    }
     markEdited();
   } else if (t.dataset.confirm) {
     const k = t.dataset.confirm;

@@ -177,10 +177,14 @@ $('toggle').addEventListener('click', () => {
 });
 
 // Mini preview: the camera in a small window that stays on top while you're in other tabs, opened with the button.
-// Chrome may also ask for it when you leave this tab, if its "Automatic picture-in-picture" site setting allows it.
-async function openMini() {
+// Chrome may also ask for it when you leave this tab, if its "Automatic picture-in-picture" site setting allows it; the
+// browser closes one it opened that way when you come back. The button always starts over with a fresh window, since
+// a window the browser closed can still look open.
+async function openMini({ fresh = true } = {}) {
   if (window.documentPictureInPicture) {
-    if (documentPictureInPicture.window) return;
+    const open = documentPictureInPicture.window;
+    if (open && !fresh && miniVideo) return;
+    open?.close();
     const pip = await documentPictureInPicture.requestWindow({ width: 420, height: 260 });
     pip.document.head.innerHTML = `<style>
       body { margin: 0; background: #000; color: #e6e9ee; font: 12px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
@@ -193,15 +197,22 @@ async function openMini() {
     miniStatus.textContent = $('status').textContent;
     pip.document.body.append(miniVideo, miniStatus);
     miniVideo.play().catch(() => {});
-    pip.addEventListener('pagehide', () => { miniVideo = miniStatus = null; });
-  } else if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
+    pip.addEventListener('pagehide', () => {
+      if (miniVideo?.ownerDocument === pip.document) miniVideo = miniStatus = null;
+    });
+  } else if (document.pictureInPictureEnabled) {
+    if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});
     await video.requestPictureInPicture();
   }
 }
-$('mini').addEventListener('click', () => openMini().catch((err) => status(`Mini preview: ${err.message}`)));
+const miniError = (err) => {
+  $('mini-error').hidden = !err;
+  $('mini-error').textContent = err ? `Mini preview didn't open: ${err.message}` : '';
+};
+$('mini').addEventListener('click', () => openMini().then(() => miniError(null), miniError));
 try {
   navigator.mediaSession.setActionHandler('enterpictureinpicture', () => {
-    if (running) openMini().catch(() => {});
+    if (running) openMini({ fresh: false }).then(() => miniError(null), miniError);
   });
 } catch {}
 

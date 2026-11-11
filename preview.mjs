@@ -1,9 +1,10 @@
 // Team preview from the camera: their six from the sprites on the selection screen ("Select 4 Pokémon") and our four
 // from the panels that light up on "Preparing for Battle". Where things are is measured on one recorded frame of each
 // screen and moved onto each new frame by fitting the screen's fixed text (the camera shifts a little between sessions).
-// Sprites are matched by scripts/sprites.swift (Apple Vision feature prints) against Showdown's HOME sprites.
+// Sprites are matched by scripts/sprites.swift (Apple Vision feature prints) against Showdown's HOME sprites, and the
+// in-game sprites kept from previews someone corrected (scripts/sprites/).
 import { spawn, execFile } from 'node:child_process';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -163,13 +164,30 @@ export function createVotes(types, { color = WEIGHTS.color, usage = {}, prior = 
       }
       return out;
     },
+    // Slots whose pick isn't clear: { slot: [pick, runner-ups…] } for runner-ups within `margin` of it (per frame).
+    doubts(margin = DOUBT_MARGIN, most = 3) {
+      const six = this.six();
+      if (!six) return {};
+      const out = {};
+      six.forEach((pick, i) => {
+        const best = sums[i].get(pick);
+        const close = [...sums[i]].filter(([name, d]) => name !== pick && !six.includes(name) && (d - best) / frames < margin)
+          .sort((a, b) => a[1] - b[1]).slice(0, most - 1).map(([name]) => name);
+        if (close.length) out[i] = [pick, ...close];
+      });
+      return out;
+    },
   };
 }
+
+// A runner-up this close to the pick (score per frame) gets asked about: the misreads so far were 0.054-0.068 behind,
+// though plenty of right picks are that close too.
+export const DOUBT_MARGIN = 0.08;
 
 // Their six read the same over this many selection frames before they're sent (one frame gets about 6 in 7 right).
 const STEADY_FRAMES = 3;
 
-// Turns what the preview screens showed into reader events: { kind: 'preview', mons } (their six, top to bottom) once
+// Turns what the preview screens showed into reader events: { kind: 'preview', mons, doubts } (their six, top to bottom) once
 // a few frames agree, again whenever the guess changes, and { kind: 'picks', ids } (our four) from Preparing for Battle.
 // ours: [{ id, name }] for our team's species and nicknames; team: our six ids in team order (in case the selection
 // screen wasn't seen to read the order from). Call over() when a battle is on: the next selection screen is a new one.
@@ -197,7 +215,7 @@ export function createPreviewTracker({ types, usage, ours, team }) {
         const six = votes.six();
         if (votes.frames >= STEADY_FRAMES && six.join() !== sent) {
           sent = six.join();
-          out.push({ kind: 'preview', mons: six });
+          out.push({ kind: 'preview', mons: six, doubts: votes.doubts() });
         }
       } else if (seen?.screen === 'prepare' && !picksSent) {
         const order = rows ?? (team.length === 6 ? team : null);
@@ -269,10 +287,30 @@ export function createSpriteMatcher({ root }) {
     // The panels behind their sprites are magenta.
     await send({ cmd: 'refs', dir, bg: [190, 22, 110] });
     await send({ cmd: 'refs', set: 'types', dir: path.join(root, 'scripts', 'type-icons'), bg: [190, 22, 110] });
+    await loadLearned();
   }
 
+  // Sprites cut from previews someone corrected (scripts/sprites/<Species>~<time>-<slot>.png).
+  const learnedDir = path.join(root, 'scripts', 'sprites');
+  let learned = 0;
+  async function loadLearned() {
+    await mkdir(learnedDir, { recursive: true });
+    ({ refs: learned = 0 } = await send({ cmd: 'refs', set: 'learned', dir: learnedDir, bg: [190, 22, 110], framed: true }));
+  }
+
+  // Each slot's matches with the learned sprites mixed in, one entry per species (its closest).
+  const merge = (matches, extra, color = WEIGHTS.color) => matches.map((list, i) => {
+    const best = new Map();
+    for (const [name, shape, colors = 0] of [...list, ...(extra[i] ?? [])]) {
+      const species = name.split('~')[0];
+      const prev = best.get(species);
+      if (!prev || shape + color * colors < prev[1] + color * prev[2]) best.set(species, [species, shape, colors]);
+    }
+    return [...best.values()].sort((a, b) => a[1] - b[1]);
+  });
+
   return {
-    async look(file, lines) {
+    async look(file, lines, { skipLearned = () => false } = {}) {
       const screen = previewScreen(lines);
       if (!screen) return null;
       if (!proc) await (starting ??= start());
@@ -281,10 +319,25 @@ export function createSpriteMatcher({ root }) {
         const { colors = [] } = await send({ cmd: 'color', file, boxes: boxes(screen, S.ours, S.panel) });
         return { screen: 'prepare', colors };
       }
-      const { matches = [] } = await send({ cmd: 'match', file, top: 1000, boxes: boxes(screen, S.their, S.size) });
+      const sprites = boxes(screen, S.their, S.size);
+      let { matches = [] } = await send({ cmd: 'match', file, top: 1000, boxes: sprites });
+      if (learned) {
+        const { matches: extra = [] } = await send({ cmd: 'match', set: 'learned', file, top: 50, boxes: sprites });
+        matches = merge(matches, extra.map((list) => list.filter(([name]) => !skipLearned(name))));
+      }
       const { matches: icons = [] } = await send({ cmd: 'match', set: 'types', file, top: 1000, boxes: boxes(screen, S.icons.flat(), S.icon) });
       const { colors = [] } = await send({ cmd: 'color', file, boxes: boxes(screen, S.gender, S.symbol) });
-      return { screen: 'select', matches, icons, genders: colors.map(gender) };
+      return { screen: 'select', matches, icons, genders: colors.map(gender), sprites };
+    },
+    // Keeps slot `slot`'s sprite from a selection frame as `species` (someone said that's what it is).
+    async learn(file, box, species, label) {
+      if (!proc) await (starting ??= start());
+      const out = await mkdtemp(path.join(root, '.cache', 'crop-'));
+      await send({ cmd: 'crop', file, boxes: [box], out });
+      await mkdir(learnedDir, { recursive: true });
+      await rename(path.join(out, '0.png'), path.join(learnedDir, `${species}~${label}.png`));
+      await rm(out, { recursive: true, force: true });
+      await loadLearned();
     },
     stop() {
       proc?.kill();

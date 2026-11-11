@@ -1,7 +1,7 @@
 // Camera capture: another device posts frames of the TV, Apple Vision reads them, and the Battle page picks up the notes.
 // Needs macOS (Vision) and Xcode's swiftc; the OCR helper is compiled on first use into .cache/.
 import { spawn, execFile } from 'node:child_process';
-import { readFile, writeFile, appendFile, stat, mkdir, readdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, appendFile, copyFile, stat, mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -22,6 +22,7 @@ export function createCapture({ root, dataFile }) {
   let session = null;
   const sprites = createSpriteMatcher({ root });
   const frameFile = path.join(tmpdir(), `vgc-frame-${process.pid}.jpg`);
+  const selectFile = path.join(tmpdir(), `vgc-select-${process.pid}.jpg`);
 
   async function names() {
     const meta = JSON.parse(await readFile(path.join(root, 'public', 'meta.json'), 'utf8'));
@@ -105,6 +106,11 @@ export function createCapture({ root, dataFile }) {
     if (session.reader.events.slice(before).some((e) => ['newbattle', 'in', 'move', 'result'].includes(e.kind))) session.preview.over();
     if (!picture) return;
     const seen = await sprites.look(frameFile, lines).catch((err) => console.error('team preview:', err.message));
+    // The last selection screen, to keep a sprite from if someone corrects what it read.
+    if (seen?.screen === 'select') {
+      await copyFile(frameFile, selectFile);
+      session.select = { sprites: seen.sprites, frame: session.frames };
+    }
     for (const e of session.preview.frame(lines, seen)) session.reader.add(e);
   }
 
@@ -158,6 +164,13 @@ export function createCapture({ root, dataFile }) {
     },
     release(ids) {
       for (const id of ids) session?.handled.delete(id);
+    },
+    // Their Pokémon in `slot` (0-5, top to bottom) on the last team preview was `species`: its sprite becomes a reference.
+    async learn(slot, species) {
+      const box = session?.select?.sprites[slot];
+      if (!box || !/^[\w .'-]+$/.test(species)) return { error: 'no team preview to learn from' };
+      await sprites.learn(selectFile, box, species, `${path.basename(session.dir).slice(11, 19)}-${session.select.frame}-${slot}`);
+      return { ok: true };
     },
     reset,
   };

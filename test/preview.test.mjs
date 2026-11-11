@@ -73,6 +73,13 @@ test('one species per slot, and none twice', () => {
   assert.deepEqual(votes.six().slice(0, 2), ['Gengar', 'Gyarados']);
 });
 
+test('a slot whose runner-up is close gets asked about', () => {
+  const votes = createVotes({});
+  const m = (pairs) => pairs.map(([n, d]) => [n, d, 0]);
+  votes.add([m([['Flapple', 0.8], ['Hydrapple', 0.83], ['Appletun', 0.86], ['Dragonite', 0.9]]), ...Array.from({ length: 5 }, (_, i) => m([[`F${i}`, 1], ['Gengar', 1.5]]))]);
+  assert.deepEqual(votes.doubts(), { 0: ['Flapple', 'Hydrapple', 'Appletun'] });
+});
+
 test('gender symbols and one-gender forms', () => {
   assert.equal(gender([174, 71, 103]), 'f');
   assert.equal(gender([104, 77, 173]), 'm');
@@ -88,7 +95,7 @@ test('the tracker sends their six once a few frames agree, then our four from Pr
   const seen = { screen: 'select', matches: six.map((n) => [[n, 0.9, 0.3]]), icons: [], genders: [] };
   assert.deepEqual(tracker.frame(SELECT, seen), []);
   assert.deepEqual(tracker.frame(SELECT, seen), []);
-  assert.deepEqual(tracker.frame(SELECT, seen), [{ kind: 'preview', mons: six }]);
+  assert.deepEqual(tracker.frame(SELECT, seen), [{ kind: 'preview', mons: six, doubts: {} }]);
   assert.deepEqual(tracker.frame(SELECT, seen), []);
   // Rows 1, 2, 3 and 6 lit up.
   const blue = [82, 101, 192];
@@ -97,10 +104,10 @@ test('the tracker sends their six once a few frames agree, then our four from Pr
   assert.deepEqual(tracker.frame(PREPARE, prepare), [{ kind: 'picks', ids: ['garchomp', 'sylveon', 'whimsicott', 'arcanine'] }]);
   assert.deepEqual(tracker.frame(PREPARE, prepare), []);
   // The next battle's preview starts over (after a battle, or straight after Preparing for Battle).
-  assert.deepEqual([1, 2, 3].flatMap(() => tracker.frame(SELECT, seen)), [{ kind: 'preview', mons: six }]);
+  assert.deepEqual([1, 2, 3].flatMap(() => tracker.frame(SELECT, seen)), [{ kind: 'preview', mons: six, doubts: {} }]);
   tracker.over();
   const other = { ...seen, matches: [...seen.matches.slice(0, 5), [['Sylveon', 0.9, 0.3]]] };
-  assert.deepEqual([1, 2, 3].flatMap(() => tracker.frame(SELECT, other)), [{ kind: 'preview', mons: [...six.slice(0, 5), 'Sylveon'] }]);
+  assert.deepEqual([1, 2, 3].flatMap(() => tracker.frame(SELECT, other)), [{ kind: 'preview', mons: [...six.slice(0, 5), 'Sylveon'], doubts: {} }]);
 });
 
 test('preview notes start the battle and carry their six and our four', () => {

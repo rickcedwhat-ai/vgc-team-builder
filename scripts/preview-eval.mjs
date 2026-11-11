@@ -1,7 +1,7 @@
 // Reads every recorded team preview (data/capture/*/ with pictures) and prints their six and our picked rows.
 // Usage: node scripts/preview-eval.mjs [session-dir-prefix]
-// Type icons cut from the same preview (scripts/type-icons/<Type>~<session time>-<frame>-<spot>.png) are left out,
-// so the result shows how a new opponent would read.
+// Type icons and learned sprites cut from the same preview (scripts/type-icons/<Type>~<session time>-<frame>-<spot>.png,
+// scripts/sprites/<Species>~…) are left out, so the result shows how a new opponent would read.
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,14 +20,14 @@ for (const name of (await readdir(base)).filter((n) => n.startsWith(only)).sort(
     .map((l) => JSON.parse(l)).map((r) => [r.frame, r.lines]));
   const sameGame = (n) => (icon) => {
     const m = icon.match(/~(\d\d-\d\d-\d\d)-(\d+)-/);
-    return m && name.slice(11, 19) === m[1] && Math.abs(Number(m[2]) - n) < 100;
+    return m && name.slice(11, 19) === m[1] && Math.abs(Number(m[2]) - n) < 400;
   };
   let votes = null;
   let last = -99;
-  const done = () => votes?.frames && console.log(`  six: ${votes.six().join(', ')} (${votes.frames} frames)`);
+  const done = () => votes?.frames && console.log(`  six: ${votes.six().join(', ')} (${votes.frames} frames)${Object.values(votes.doubts()).map((d) => `\n  asks: ${d.join(' / ')}`).join('')}`);
   for (const f of files.filter((f) => f.endsWith('.jpg')).sort()) {
     const n = Number(f.slice(1, 6));
-    const seen = await matcher.look(path.join(dir, f), frames.get(n) ?? []);
+    const seen = await matcher.look(path.join(dir, f), frames.get(n) ?? [], { skipLearned: sameGame(n) });
     if (!seen) continue;
     if (n - last > 30) {
       done();

@@ -1,8 +1,9 @@
 // Apple Vision image matching for team preview. Reads one JSON command per line on stdin, prints one JSON line each:
-//   { cmd: "refs", set, dir, bg: [r, g, b] }   load every <name>.png in dir into a named set (default "sprites"), flattened onto bg -> { refs: n }
+//   { cmd: "refs", set, dir, bg: [r, g, b], framed }   load every <name>.png in dir into a named set (default "sprites"),
+//                                              flattened onto bg (framed: cut from frames, background left in) -> { refs: n }
 //   { cmd: "match", set, file, boxes, top }    each box's closest refs -> { matches: [[[name, shape, colors], ...], ...] }
 //   { cmd: "color", file, boxes }              each box's mean color 0-255 -> { colors: [[r, g, b], ...] }
-//   { cmd: "crop", file, boxes, out }          writes out/<i>.png (for checking box positions)
+//   { cmd: "crop", file, boxes, out }          writes out/<i>.png (learned sprites, checking box positions)
 // Boxes are [x, y, w, h] in 0-1 image coordinates, origin top-left. shape is the Vision feature print distance;
 // colors compares the colors of the Pokémon itself (the reference's opaque pixels, the box's pixels unlike its edges),
 // 0 (same) to 1, since the game's sprites are posed differently from the references.
@@ -109,10 +110,11 @@ func run(_ cmd: [String: Any]) -> [String: Any] {
   if name == "refs" {
     let dir = cmd["dir"] as? String ?? ""
     let bg = cmd["bg"] as? [Double] ?? [128, 128, 128]
+    let framed = cmd["framed"] as? Bool ?? false
     refs[set] = []
     for f in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where f.hasSuffix(".png") {
       if let img = load("\(dir)/\(f)"), let flat = flatten(img, bg), let p = featurePrint(flat) {
-        refs[set]!.append(Ref(name: String(f.dropLast(4)), print: p, hist: hist(img, opaque: true)))
+        refs[set]!.append(Ref(name: String(f.dropLast(4)), print: p, hist: hist(img, opaque: !framed)))
       }
     }
     return ["refs": refs[set]!.count]

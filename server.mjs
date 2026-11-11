@@ -77,6 +77,10 @@ async function handleCapture(req, res, pathname) {
     capture.release(JSON.parse(await readBody(req)).ids ?? []);
     return sendJson(res, 200, capture.state());
   }
+  if (pathname === '/api/capture/learn' && req.method === 'POST') {
+    const { slot, species } = JSON.parse(await readBody(req));
+    return sendJson(res, 200, await capture.learn(Number(slot), String(species ?? '')));
+  }
   if (pathname === '/api/capture/reset' && req.method === 'POST') {
     await capture.reset();
     return sendJson(res, 200, capture.state());

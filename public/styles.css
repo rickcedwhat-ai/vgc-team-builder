@@ -402,6 +402,8 @@ button.st.on { color: #10141b; background: var(--c); }
 .cam-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .cam-head .step-end { margin-left: auto; }
 .cam-live { color: var(--pos, #4caf7a); }
+.cam-ask { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 8px; font-size: 13px; }
+.cam-ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cam-notes { flex-direction: column; }
 .cam-notes li { display: flex; align-items: center; gap: 6px; }
 .cam-notes li > span { flex: 1; }

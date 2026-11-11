@@ -1,5 +1,6 @@
 // A throwaway copy of the roster with a mocked, finished battle, served on its own port so the real roster is never touched.
 // Usage: npm run demo  (http://localhost:5189, override with PORT). Each run rebuilds the mock from data/roster.json.
+// npm run demo -- --live stops at the start of turn 3 instead, to try logging a turn.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'data', 'demo', 'roster.json');
 const roster = JSON.parse(await readFile(path.join(root, 'data', 'roster.json'), 'utf8'));
+const live = process.argv.includes('--live');
 
 const planIndex = roster.team.plans.findIndex((p) => p.title === 'Default');
 if (planIndex < 0) throw new Error('The mock battle is built around the "Default" game plan');
@@ -79,35 +81,39 @@ move(RIL, 'Grassy Glide', T, { [T]: 0 });
 move(INC, 'Darkest Lariat', W, { [W]: 61 });
 comeIn('you', 'arcanine');
 endTurn();
-// Turn 3: Encore locks Incineroar into Darkest Lariat, Flare Blitz takes Rillaboom (recoil), Garchomp comes in.
-move(W, 'Encore', INC);
-move(A, 'Flare Blitz', RIL, { [RIL]: 0 });
-setHp(A, 148);
-move(INC, 'Darkest Lariat', A, { [A]: 110 });
-comeIn('them', 'Garchomp');
-endTurn();
-// Turn 4: Extreme Speed chips Garchomp first, Moonblast finishes it, Kingambit comes in.
-move(A, 'Extreme Speed', CHOMP, { [CHOMP]: 72 });
-move(W, 'Moonblast', CHOMP, { [CHOMP]: 0 });
-move(INC, 'Darkest Lariat', A, { [A]: 72 });
-comeIn('them', 'Kingambit');
-endTurn();
-// Turn 5: Sucker Punch takes Whimsicott, Flare Blitz burns Kingambit (heavy recoil), Parting Shot has no one to switch to.
-// Sylveon replaces Whimsicott; Tailwind and sand both run out.
-move(GAMBIT, 'Sucker Punch', W, { [W]: 0 });
-move(A, 'Flare Blitz', GAMBIT, { [GAMBIT]: 10 });
-b.status[GAMBIT] = 'brn';
-setHp(A, 10);
-move(INC, 'Parting Shot', A);
-comeIn('you', 'sylveon');
-endTurn();
-// Turn 6: Extreme Speed finishes Kingambit, Hyper Voice finishes Incineroar before it moves.
-move(A, 'Extreme Speed', GAMBIT, { [GAMBIT]: 0 });
-delete b.status[GAMBIT];
-move(S, 'Hyper Voice', null, { [INC]: 0 });
-b.result = 'win';
-b.step = 'done';
-b.note = 'Mock battle (demo data): Fake Out + Grassy Glide took Tyranitar early; Tailwind, Encore and Extreme Speed carried the rest. Flare Blitz recoil left Arcanine on 10 HP.';
+
+function playToTheEnd() {
+  // Turn 3: Encore locks Incineroar into Darkest Lariat, Flare Blitz takes Rillaboom (recoil), Garchomp comes in.
+  move(W, 'Encore', INC);
+  move(A, 'Flare Blitz', RIL, { [RIL]: 0 });
+  setHp(A, 148);
+  move(INC, 'Darkest Lariat', A, { [A]: 110 });
+  comeIn('them', 'Garchomp');
+  endTurn();
+  // Turn 4: Extreme Speed chips Garchomp first, Moonblast finishes it, Kingambit comes in.
+  move(A, 'Extreme Speed', CHOMP, { [CHOMP]: 72 });
+  move(W, 'Moonblast', CHOMP, { [CHOMP]: 0 });
+  move(INC, 'Darkest Lariat', A, { [A]: 72 });
+  comeIn('them', 'Kingambit');
+  endTurn();
+  // Turn 5: Sucker Punch takes Whimsicott, Flare Blitz burns Kingambit (heavy recoil), Parting Shot has no one to switch to.
+  // Sylveon replaces Whimsicott; Tailwind and sand both run out.
+  move(GAMBIT, 'Sucker Punch', W, { [W]: 0 });
+  move(A, 'Flare Blitz', GAMBIT, { [GAMBIT]: 10 });
+  b.status[GAMBIT] = 'brn';
+  setHp(A, 10);
+  move(INC, 'Parting Shot', A);
+  comeIn('you', 'sylveon');
+  endTurn();
+  // Turn 6: Extreme Speed finishes Kingambit, Hyper Voice finishes Incineroar before it moves.
+  move(A, 'Extreme Speed', GAMBIT, { [GAMBIT]: 0 });
+  delete b.status[GAMBIT];
+  move(S, 'Hyper Voice', null, { [INC]: 0 });
+  b.result = 'win';
+  b.step = 'done';
+  b.note = 'Mock battle (demo data): Fake Out + Grassy Glide took Tyranitar early; Tailwind, Encore and Extreme Speed carried the rest. Flare Blitz recoil left Arcanine on 10 HP.';
+}
+if (!live) playToTheEnd();
 
 roster.opponent = ['Incineroar', 'Rillaboom', 'Garchomp', 'Kingambit', 'Sneasler', 'Gholdengo'];
 roster.team.activePlan = planIndex;

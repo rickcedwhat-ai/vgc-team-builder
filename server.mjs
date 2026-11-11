@@ -26,6 +26,13 @@ async function mtimeOf(file) {
   return String((await stat(file)).mtimeMs);
 }
 
+// Newest change to the app's own files, so open tabs can reload instead of running old code.
+async function appVersion() {
+  const files = (await readdir(publicDir)).filter((f) => /\.(js|css|html)$/.test(f));
+  const times = await Promise.all(files.map(async (f) => (await stat(path.join(publicDir, f))).mtimeMs));
+  return String(Math.max(0, ...times));
+}
+
 async function snapshot(raw) {
   const now = Date.now();
   if (now - lastSnapshotAt < SNAPSHOT_INTERVAL_MS) return;
@@ -107,7 +114,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const { pathname } = new URL(req.url, 'http://x');
     if (pathname === '/api/roster') return await handleRoster(req, res);
-    if (pathname === '/api/roster/mtime') return sendJson(res, 200, { mtime: await mtimeOf(dataFile) });
+    if (pathname === '/api/roster/mtime') return sendJson(res, 200, { mtime: await mtimeOf(dataFile), app: await appVersion() });
     return await serveStatic(req, res);
   } catch (err) {
     console.error(err);

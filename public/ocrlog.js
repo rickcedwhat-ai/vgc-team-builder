@@ -216,8 +216,13 @@ export function createReader(names) {
   // The last few readings of each, to settle an unclear one of ours ("177185": 177 or 17?) by the frames around it.
   const reads = new Map();
   const settle = (k, h) => {
-    if (!h.options || h.options.length < 2) return h.value;
     const recent = reads.get(k) ?? [h];
+    // One odd last reading after the bar had settled on a new value is a misread ("61%" read as "1%"). A settled
+    // value that's still the old one isn't: the bar may just have started draining.
+    const prev = recent.at(-2)?.value;
+    const old = flushed.get(k) ?? (h.unit === '%' ? 100 : h.max);
+    if (recent.length >= 4 && h.value !== prev && prev !== old && recent.slice(-4, -1).every((r) => r.value === prev)) return prev;
+    if (!h.options || h.options.length < 2) return h.value;
     const score = (v) => recent.reduce((s, r) => s + (r.options?.includes(v) ? (r.options.length === 1 ? 2 : 1) : 0), 0);
     return [...h.options].sort((a, b) => score(b) - score(a))[0];
   };

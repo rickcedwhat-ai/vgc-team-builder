@@ -137,6 +137,19 @@ test('their 0% needs a faint message; burn and sand chip are not the last move\'
   ]);
 });
 
+test('one odd last reading after the bar settled is a misread; one while it may be draining is not', () => {
+  const pct = (v) => [line('Gengar', 0.61, 0.09), line(`${v}%`, 0.68, 0.14)];
+  const out = notes([
+    [line('ari_16 sent out Gengar!')],
+    [line('Garchomp used Rock Slide!')],
+    pct(63), pct(63), pct(63), pct(63), pct(1),
+    [line('Garchomp used Earthquake!')],
+    pct(63), pct(63), pct(63), pct(40),
+    [line('FIGHT', 0.8, 0.9)],
+  ]);
+  assert.deepEqual(out.map((n) => n.text).slice(1), ['my garchomp rock slide their gengar 63%', 'my garchomp earthquake their gengar 40%', 'next']);
+});
+
 test('a berry\'s banner: HP going up after it is the berry, not the hit', () => {
   const out = notes([
     [line('Go! Garchomp and Arcanine!')],

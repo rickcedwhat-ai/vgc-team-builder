@@ -1847,7 +1847,7 @@ function turnClues(ctx, all) {
       const weather = a.side === 'you' ? duelWeather(a.f, def.f, ctx.wctx) : duelWeather(def.f, a.f, ctx.wctx);
       const c = damageClue(a.f, def.f, a.move, v.drop, v.left, { weather, terrain: ctx.terrain });
       if (!c) continue;
-      const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${Math.round(v.drop)}% to ${esc(def.f.name)}, expected ~${Math.round(c.expected)}%`;
+      const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${Math.round(v.drop)}% to ${esc(def.f.name)}, expected ${c.expected >= 100 ? 'a KO' : `~${Math.round(c.expected)}%`}`;
       if (c.kind === 'less' && v.left + v.drop >= 100 && v.left <= 10 && c.expected >= 100) out.add(`${head}: it hung on, so likely a Focus Sash or Sturdy (gone now).`);
       else if (a.side === 'them') out.add(`${head}: ${c.kind === 'more' ? 'likely a Choice Band/Specs, Life Orb, a stat boost or a crit.' : 'a weaker set than usual, or your Intimidate, screens or a resist berry.'}`);
       else out.add(`${head}: ${c.kind === 'more' ? 'less bulky than the usual set (or a crit).' : 'a bulkier spread, Assault Vest, a resist berry, or Intimidate/screens on their side.'}`);
@@ -2741,7 +2741,13 @@ function applyClause(b, c) {
       return null;
     case 'in': return sendIn(b, side(c.tag), key(c.tag), c.out ? key(c.out) : null);
     case 'out': b.field[side(c.tag)] = b.field[side(c.tag)].filter((k) => k !== key(c.tag)); return null;
-    case 'faint': faint(b, c.tag); return null;
+    case 'faint': {
+      // Fainting right after a hit: that hit took the rest (its HP may have been read while the bar was still draining).
+      const last = [...turnLog(b)].reverse().find((e) => !e.planned);
+      if (last && hpOf(c.tag) > 0 && (canHit(ctx, last, c.tag) || (last.by === c.tag && last.dmg?.[c.tag]))) setEntryHp(b, last, c.tag, 0);
+      faint(b, c.tag);
+      return null;
+    }
     case 'status':
       if (c.status) b.status[c.tag] = c.status;
       else delete b.status[c.tag];
@@ -2769,7 +2775,9 @@ function applyClause(b, c) {
         const tag = h.tag ?? e.target ?? (F[foe].length === 1 ? `${foe}:${F[foe][0]}` : null);
         if (!tag) return `Whose HP is ${h.value}? Put a name before the number`;
         // HP this move can't have caused (Trick Room, or read late after a partner's hit) goes on the move that could.
-        if (tag !== e.by && !canHit(ctx, e, tag)) {
+        // Its own HP only stays on a damaging move (recoil).
+        const recoil = tag === e.by && moveOf(ctx, e.by, e.move)?.cls !== 'status';
+        if (!recoil && !canHit(ctx, e, tag)) {
           setHp(b, tag, typedHp(ctx, tag, h, hpOf(tag)));
           continue;
         }

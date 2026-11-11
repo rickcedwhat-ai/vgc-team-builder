@@ -3,7 +3,7 @@ import {
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, typeHoles,
 } from './battle.js';
-import { parseClause, splitClauses } from './quicklog.js';
+import { matchScore, norm as normQuery, parseClause, splitClauses } from './quicklog.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
 const MAX_SP_TOTAL = 66;
@@ -1616,6 +1616,24 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     });
     return moves.length === m.f.moves.length ? m.f : { ...m.f, moves };
   };
+  // A hit's worth: the share of its remaining HP it takes, plus 1 for a likely KO (not through a Focus Sash or Sturdy).
+  const hitScore = (pct, left, o) => Math.min(1, pct / Math.max(left, 1)) + (pct >= left && !(left >= 100 && o.f.endure) ? 1 : 0);
+  // The best move that hits both of theirs, scored on both targets together.
+  const spreadPick = (m) => {
+    const foes = theirs.filter((o) => hpOf(o.tag) > 0);
+    if (foes.length < 2) return null;
+    let best = null;
+    for (const mv of safeMoves(m).moves.filter((x) => x.spread && x.cls !== 'status')) {
+      const hits = foes.map((o) => {
+        const pct = damage(m.f, o.f, mv, duelCtx(ctx, m, o));
+        const left = hpOf(o.tag);
+        return { o, pct, ko: pct >= left && !(left >= 100 && o.f.endure) };
+      });
+      const score = hits.reduce((s, x) => s + hitScore(x.pct, hpOf(x.o.tag), x.o), 0);
+      if (!best || score > best.score) best = { mv, hits, score };
+    }
+    return best;
+  };
   const targets = (m) => {
     const f = safeMoves(m);
     const priority = priorityMoves({ f });
@@ -1629,11 +1647,23 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
     }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
   };
-  const acting = ours.filter((m) => !moved.has(m.tag) && !setsTailwind(m)).map((m) => ({ m, options: targets(m) }));
+  const acting = ours.filter((m) => !moved.has(m.tag) && !setsTailwind(m)).map((m) => {
+    const options = targets(m);
+    const w = spreadPick(m);
+    return { m, options, wide: w && (!options[0] || w.score > hitScore(options[0].h.pct, options[0].left, options[0].o) + 0.1) ? w : null };
+  });
   // One KO per target: priority finishers first, then the faster attacker; the other one aims elsewhere.
   const claims = new Map();
   const gone = new Set(); // knocked out by priority before they move
-  for (const a of [...acting].sort((x, y) => !!y.options[0]?.fin - !!x.options[0]?.fin || ourSpe(ctx, y.m) - ourSpe(ctx, x.m))) {
+  const margin = new Map(); // how sure each claimed KO is: damage over HP left
+  for (const a of acting) {
+    for (const x of a.wide?.hits ?? []) {
+      if (!x.ko || claims.has(x.o.tag)) continue;
+      claims.set(x.o.tag, a.m);
+      margin.set(x.o.tag, x.pct / Math.max(hpOf(x.o.tag), 1));
+    }
+  }
+  for (const a of [...acting].filter((x) => !x.wide).sort((x, y) => !!y.options[0]?.fin - !!x.options[0]?.fin || ourSpe(ctx, y.m) - ourSpe(ctx, x.m))) {
     const k = a.options.find((x) => x.ko && !claims.has(x.o.tag));
     if (k) claims.set(k.o.tag, a.m);
     if (k?.fin) gone.add(k.o.tag);
@@ -1652,17 +1682,25 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
         : `<b>${esc(m.f.name)}: Tailwind.</b> ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
       continue;
     }
-    const options = acting.find((a) => a.m === m).options;
-    const top = options.find((x) => !(claims.has(x.o.tag) && claims.get(x.o.tag) !== m)) ?? options[0];
-    if (top) {
+    const { options, wide } = acting.find((a) => a.m === m);
+    // Everything already claimed: back up the shakiest KO.
+    const top = options.find((x) => !(claims.has(x.o.tag) && claims.get(x.o.tag) !== m))
+      ?? [...options].sort((x, y) => y.ko - x.ko || (margin.get(x.o.tag) ?? 9) - (margin.get(y.o.tag) ?? 9))[0];
+    const backup = top && claims.has(top.o.tag) && claims.get(top.o.tag) !== m ? claims.get(top.o.tag) : null;
+    if (wide) {
+      picks.push({ by: m.tag, move: wide.mv.name });
+      const ally = allyHit(m, wide.mv);
+      out.push(`<b>${esc(m.f.name)}: ${esc(wide.mv.name)}</b>, hitting both (${wide.hits.map((x) => `${esc(x.o.f.name)} ${roughPct(x.pct)}${x.ko ? ': likely KO' : ''}`).join(', ')}${ally?.pct > 0 ? `; also your ${esc(ally.p.f.name)} ${roughPct(ally.pct)}` : ''}).`);
+      spread.push(wide.mv.name);
+    } else if (top) {
       picks.push({ by: m.tag, move: top.h.move, target: top.o.tag });
       const mv = m.f.moves.find((x) => x.name === top.h.move);
       const ally = mv && allyHit(m, mv);
-      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${Math.round(top.left)}% left` : ''}${top.ko ? `: likely KO${top.fin ? ', and priority goes first' : ''}` : ''}${ally?.pct > 0 ? `; also hits your ${esc(ally.p.f.name)} for ${roughPct(ally.pct)}` : ''}).`);
-      const skipped = m.f.moves.filter((x) => x.ally && allyHit(m, x)?.pct > 0 && !safeMoves(m).moves.includes(x));
-      if (skipped.length) out.push(`<span class="muted">${esc(m.f.name)}: not ${nameList(skipped.map((x) => esc(x.name)))}, it would hit your ${esc(partnerOf(m).f.name)} too hard.</span>`);
+      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${Math.round(top.left)}% left` : ''}${top.ko ? `: likely KO${top.fin ? ', and priority goes first' : ''}` : ''}${ally?.pct > 0 ? `; also hits your ${esc(ally.p.f.name)} for ${roughPct(ally.pct)}` : ''})${backup ? `, as backup in case ${esc(backup.f.name)}'s hit falls short` : ''}.`);
       if (mv?.spread) spread.push(top.h.move);
     }
+    const skipped = m.f.moves.filter((x) => x.ally && allyHit(m, x)?.pct > 0 && !safeMoves(m).moves.includes(x));
+    if (skipped.length) out.push(`<span class="muted">${esc(m.f.name)}: not ${nameList(skipped.map((x) => esc(x.name)))}, it would hit your ${esc(partnerOf(m).f.name)} too hard.</span>`);
     for (const o of theirs) {
       const left = hpOf(o.tag);
       if (left >= 100 || (top?.ko && top.o === o)) continue;
@@ -1948,7 +1986,10 @@ function addTypedMove(form) {
   const typed = form.querySelector('input').value.trim();
   const o = battleCtx().opps.find((x) => x.tag === tag);
   if (!typed || !o) return;
-  const move = learnableMoves(o).find((n) => toId(n) === toId(typed)) ?? typed;
+  // A partly typed name ("avalan", "air sla") becomes the closest move it can learn.
+  const q = normQuery(typed);
+  const best = learnableMoves(o).map((n) => ({ n, s: matchScore(q, n) })).filter((x) => x.s >= 45).sort((a, c) => c.s - a.s)[0];
+  const move = best?.n ?? typed;
   state.btAdding = null;
   state.btAddText = '';
   logMove(state.data.battle, tag, move);

@@ -38,7 +38,8 @@ if (!window.isSecureContext) {
 
 async function listCameras() {
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-  const saved = localStorage.getItem('capture-camera');
+  const live = stream?.getVideoTracks()[0];
+  const saved = (live?.readyState === 'live' && live.getSettings().deviceId) || localStorage.getItem('capture-camera');
   $('camera').innerHTML = devices.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === saved ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`).join('');
 }
 
@@ -256,6 +257,8 @@ $('stage').addEventListener('pointerup', (ev) => {
 drawCrop();
 if (navigator.mediaDevices) {
   listCameras().catch(() => {});
+  // An iPhone (Continuity Camera) comes and goes as it's picked up and set down.
+  navigator.mediaDevices.addEventListener('devicechange', () => listCameras().catch(() => {}));
   // Opened from the Battle page: start right away (works once the camera has been allowed for this page).
   if (new URLSearchParams(location.search).has('start')) start();
 } else status('No camera access on this page (see above).');

@@ -398,6 +398,13 @@ button.st.on { color: #10141b; background: var(--c); }
 .quick-preview li.you { background: rgba(90,169,255,.1); border-color: rgba(90,169,255,.35); }
 .quick-preview li.them { background: rgba(255,107,107,.08); border-color: rgba(255,107,107,.35); }
 .quick-preview li.err { color: var(--neg); border-color: rgba(255,107,107,.5); border-style: dashed; }
+.cam { margin-bottom: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.cam-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.cam-head .step-end { margin-left: auto; }
+.cam-live { color: var(--pos, #4caf7a); }
+.cam-notes { flex-direction: column; }
+.cam-notes li { display: flex; align-items: center; gap: 6px; }
+.cam-notes li > span { flex: 1; }
 .quick .hint code { font-size: 11.5px; padding: 0 3px; border-radius: 4px; background: rgba(255,255,255,.06); }
 
 .timeline { padding-left: 0; list-style: none; counter-reset: tl; }

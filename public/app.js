@@ -63,6 +63,7 @@ const state = {
   oppIndex: 0,
   oppTypes: [],
   btQuick: '',
+  camera: { live: false, notes: [] },
   btHistory: [],
   btBase: null,
   weather: 'auto',
@@ -2163,6 +2164,7 @@ function stepPlay(ctx) {
             : `<button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>`}
         </span>
       </div>
+      ${cameraBox(ctx)}
       ${quickBox(ctx)}
       <div class="turn-grid">
         <div>
@@ -2733,6 +2735,80 @@ function applyQuick() {
   requestRender();
 }
 
+// ---------- camera: notes read off the TV by another device (capture.html) ----------
+
+async function pollCamera() {
+  if (state.page !== 'battle') return;
+  try {
+    const { live, notes } = await fetchJson('/api/capture');
+    const next = { live, notes };
+    if (JSON.stringify(next) === JSON.stringify(state.camera)) return;
+    state.camera = next;
+    if (!document.activeElement?.matches?.('input, textarea, select')) requestRender();
+  } catch {}
+}
+
+function cameraHandled(ids) {
+  const gone = new Set(ids);
+  state.camera.notes = state.camera.notes.filter((n) => !gone.has(n.id));
+  fetch('/api/capture/handled', { method: 'POST', body: JSON.stringify({ ids }) }).catch(() => {});
+}
+
+// "their charizard ko" after a move already took it to 0%.
+function alreadyFainted(ctx, text) {
+  const m = text.match(/^(my|their) (.+) ko$/);
+  if (!m) return false;
+  const side = m[1] === 'my' ? 'you:' : 'them:';
+  return [...battleField(ctx).fainted].some((tag) => tag.startsWith(side) && norm(tagName(ctx, tag)) === norm(m[2]));
+}
+
+// Log camera notes in order like typed ones; stops at the first that can't be read so nothing lands out of order.
+function logCamera(ids) {
+  const b = state.data.battle;
+  const done = [];
+  for (const n of state.camera.notes.filter((x) => ids.includes(x.id))) {
+    if (alreadyFainted(battleCtx(), n.text)) {
+      done.push(n.id);
+      continue;
+    }
+    const c = parseClause(n.text, quickMons(battleCtx()));
+    const err = c.error ?? applyClause(b, c);
+    if (err) {
+      toast(`Camera: ${err}`);
+      break;
+    }
+    done.push(n.id);
+  }
+  if (!done.length) return requestRender();
+  cameraHandled(done);
+  markEdited();
+  requestRender();
+}
+
+function cameraBox(ctx) {
+  const { live, notes } = state.camera;
+  if (!live && !notes.length) return '';
+  const mons = quickMons(ctx);
+  const rows = notes.map((n) => {
+    if (alreadyFainted(ctx, n.text)) return `<li class="muted"><span>${esc(n.text.replace(/^(my|their) /, ''))}: already fainted</span><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
+    const c = parseClause(n.text, mons);
+    const cls = c.error ? 'err' : c.kind === 'move' ? (c.by.startsWith('you:') ? 'you' : 'them') : !c.tag ? '' : c.tag.startsWith('you:') ? 'you' : 'them';
+    return `<li class="${cls}">
+      <span>${describeClause(ctx, c)}${n.final ? '' : ' <small class="muted">still reading HP…</small>'}</span>
+      <button class="small" data-cam-log="${n.id}">Log</button>
+      <button class="x" data-cam-skip="${n.id}" title="Ignore">×</button>
+    </li>`;
+  }).join('');
+  return `
+    <div class="cam">
+      <div class="cam-head">
+        <b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small>
+        ${notes.length ? `<span class="step-end"><button class="small" data-action="cam-log-all">Log all</button> <button class="small" data-action="cam-clear">Clear</button></span>` : ''}
+      </div>
+      ${rows ? `<ul class="quick-preview cam-notes">${rows}</ul>` : '<p class="hint">Nothing read yet. Moves show up here as the game shows them.</p>'}
+    </div>`;
+}
+
 // HP left after one logged move (ours in real HP, theirs in %; "-40" = lost 40, blank = it wasn't hit).
 function entryHpInput(el) {
   const b = state.data.battle;
@@ -2894,6 +2970,14 @@ function battleClick(t, e) {
     state.data.battle = newBattle();
     state.data.opponent = [];
     state.weather = 'auto';
+    fetch('/api/capture/reset', { method: 'POST' }).then(pollCamera).catch(() => {});
+  } else if (d.camLog !== undefined || d.action === 'cam-log-all') {
+    logCamera(d.camLog !== undefined ? [Number(d.camLog)] : state.camera.notes.map((n) => n.id));
+    return true;
+  } else if (d.camSkip !== undefined || d.action === 'cam-clear') {
+    cameraHandled(d.camSkip !== undefined ? [Number(d.camSkip)] : state.camera.notes.map((n) => n.id));
+    requestRender();
+    return true;
   } else return false;
   markEdited();
   return true;
@@ -3725,4 +3809,5 @@ readHash();
 render();
 loadMeta();
 setInterval(poll, 1500);
+setInterval(pollCamera, 1500);
 setInterval(renderSync, 15000);

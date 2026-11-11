@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Camera · VGC Team Builder</title>
+  <style>
+    body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: 16px; background: #111418; color: #e6e9ee; }
+    h1 { font-size: 18px; margin: 0 0 12px; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    button, select { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid #3a414c; background: #232831; color: inherit; cursor: pointer; }
+    button.primary { background: #2f6fde; border-color: #2f6fde; }
+    button:disabled { opacity: .5; cursor: default; }
+    .stage { position: relative; display: inline-block; max-width: 100%; user-select: none; touch-action: none; }
+    video { display: block; max-width: 100%; max-height: 70vh; background: #000; border-radius: 6px; }
+    .crop { position: absolute; border: 2px solid #ffd23f; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .45); pointer-events: none; }
+    .warn { background: #3a2a10; border: 1px solid #8a6420; padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; }
+    code { background: #232831; padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+    .muted { color: #8b93a1; }
+    .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+    ul { margin: 4px 0; padding-left: 18px; }
+    @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>Camera → VGC Team Builder</h1>
+  <div id="secure" class="warn" hidden></div>
+  <div class="row">
+    <select id="camera"><option value="">Camera…</option></select>
+    <button id="toggle" class="primary">Start</button>
+    <button id="clear-crop">Clear crop</button>
+    <span id="status" class="muted"></span>
+  </div>
+  <p class="muted">Point the camera at the TV, then drag a box around the TV screen on the video so only the game gets read.
+    Notes show up on the Battle page of the team builder for you to log.</p>
+  <div class="stage" id="stage">
+    <video id="video" autoplay muted playsinline></video>
+    <div class="crop" id="crop" hidden></div>
+  </div>
+  <div class="cols">
+    <div><b>Last frame read</b><ul id="lines" class="muted"></ul></div>
+    <div><b>Notes so far</b><ul id="notes"></ul></div>
+  </div>
+  <script type="module" src="/capture.js"></script>
+</body>
+</html>

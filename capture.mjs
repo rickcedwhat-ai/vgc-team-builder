@@ -1,0 +1,103 @@
+// Camera capture: another device posts frames of the TV, Apple Vision reads them, and the Battle page picks up the notes.
+// Needs macOS (Vision) and Xcode's swiftc; the OCR helper is compiled on first use into .cache/.
+import { spawn, execFile } from 'node:child_process';
+import { readFile, writeFile, stat, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { createReader, notesFrom } from './public/ocrlog.js';
+
+const LIVE_MS = 10_000;
+
+export function createCapture({ root, dataFile }) {
+  const source = path.join(root, 'scripts', 'ocr.swift');
+  const binary = path.join(root, '.cache', 'ocr');
+  let ocr = null;
+  let waiting = null;
+  let buffered = '';
+  let busy = false;
+  let session = null;
+
+  async function names() {
+    const meta = JSON.parse(await readFile(path.join(root, 'public', 'meta.json'), 'utf8'));
+    const roster = JSON.parse(await readFile(dataFile, 'utf8'));
+    return {
+      species: [...new Set([...meta.species.map((s) => s.name), ...roster.pokemon.map((p) => p.species)])],
+      moves: [...new Set([
+        ...meta.species.flatMap((s) => s.moves.map((m) => m.name)),
+        ...roster.pokemon.flatMap((p) => [...(p.current?.moves ?? []), ...(p.target?.moves ?? [])]),
+      ])],
+    };
+  }
+
+  async function start() {
+    const fresh = await stat(binary).then((b) => stat(source).then((s) => b.mtimeMs >= s.mtimeMs)).catch(() => false);
+    if (!fresh) {
+      await mkdir(path.dirname(binary), { recursive: true });
+      await promisify(execFile)('swiftc', ['-O', source, '-o', binary]);
+    }
+    ocr = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+    ocr.stdout.setEncoding('utf8');
+    ocr.stdout.on('data', (chunk) => {
+      buffered += chunk;
+      let nl;
+      while ((nl = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, nl);
+        buffered = buffered.slice(nl + 1);
+        waiting?.(JSON.parse(line));
+        waiting = null;
+      }
+    });
+    ocr.on('exit', () => {
+      ocr = null;
+      waiting?.({ lines: [] });
+      waiting = null;
+    });
+  }
+
+  async function read(jpeg) {
+    if (!ocr) await start();
+    const file = path.join(tmpdir(), `vgc-frame-${process.pid}.jpg`);
+    await writeFile(file, jpeg);
+    return new Promise((resolve) => {
+      waiting = resolve;
+      ocr.stdin.write(`${file}\n`);
+    });
+  }
+
+  async function reset() {
+    session = { reader: createReader(await names()), frames: 0, lastAt: 0, lines: [], handled: new Set() };
+  }
+
+  return {
+    // One frame at a time; a frame that arrives while the last is still being read is dropped (the sender just sends the next).
+    async frame(jpeg) {
+      if (busy) return { skipped: true };
+      busy = true;
+      try {
+        if (!session) await reset();
+        const { lines } = await read(jpeg);
+        session.reader.push(lines);
+        session.frames++;
+        session.lastAt = Date.now();
+        session.lines = lines.map((l) => l.text);
+        return { lines: session.lines, notes: this.state().notes };
+      } finally {
+        busy = false;
+      }
+    },
+    state() {
+      if (!session) return { live: false, frames: 0, lines: [], notes: [] };
+      return {
+        live: Date.now() - session.lastAt < LIVE_MS,
+        frames: session.frames,
+        lines: session.lines,
+        notes: notesFrom(session.reader.events).filter((n) => !session.handled.has(n.id)),
+      };
+    },
+    handle(ids) {
+      for (const id of ids) session?.handled.add(id);
+    },
+    reset,
+  };
+}

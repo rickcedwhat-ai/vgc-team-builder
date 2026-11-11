@@ -2,6 +2,8 @@ import http from 'node:http';
 import { readFile, writeFile, stat, mkdir, readdir, unlink, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { networkInterfaces } from 'node:os';
+import { createCapture } from './capture.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 5188;
@@ -45,13 +47,31 @@ async function snapshot(raw) {
   await Promise.all(stale.map((f) => unlink(path.join(historyDir, f))));
 }
 
-function readBody(req) {
+function readRaw(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
+}
+
+const readBody = async (req) => (await readRaw(req)).toString('utf8');
+
+const capture = createCapture({ root, dataFile });
+
+async function handleCapture(req, res, pathname) {
+  if (pathname === '/api/capture/frame' && req.method === 'POST') return sendJson(res, 200, await capture.frame(await readRaw(req)));
+  if (pathname === '/api/capture/handled' && req.method === 'POST') {
+    capture.handle(JSON.parse(await readBody(req)).ids ?? []);
+    return sendJson(res, 200, capture.state());
+  }
+  if (pathname === '/api/capture/reset' && req.method === 'POST') {
+    await capture.reset();
+    return sendJson(res, 200, capture.state());
+  }
+  if (pathname === '/api/capture' && req.method === 'GET') return sendJson(res, 200, capture.state());
+  return sendJson(res, 405, { error: 'method not allowed' });
 }
 
 function sendJson(res, status, body, headers = {}) {
@@ -115,6 +135,7 @@ const server = http.createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://x');
     if (pathname === '/api/roster') return await handleRoster(req, res);
     if (pathname === '/api/roster/mtime') return sendJson(res, 200, { mtime: await mtimeOf(dataFile), app: await appVersion() });
+    if (pathname.startsWith('/api/capture')) return await handleCapture(req, res, pathname);
     return await serveStatic(req, res);
   } catch (err) {
     console.error(err);
@@ -124,4 +145,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`VGC Team Builder running at http://localhost:${PORT}`);
+  const lan = Object.values(networkInterfaces()).flat().find((i) => i?.family === 'IPv4' && !i.internal);
+  if (lan) console.log(`Camera page for another device: http://${lan.address}:${PORT}/capture.html`);
 });

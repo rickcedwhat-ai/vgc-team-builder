@@ -3075,12 +3075,7 @@ function applyNote(n) {
     // A misread banner mid-battle would save it: unless a side is down all four (or someone forfeited), it's yours to log.
     const down = (side) => b.fainted.filter((t) => t.startsWith(side)).length;
     if (!n.forfeit && down('you:') < 4 && down('them:') < 4) return `The camera read "${n.result === 'win' ? 'won' : 'lost'}" with Pokémon still standing; if the battle is over, log the result yourself`;
-    b.log = b.log.filter((e) => !e.planned);
-    b.result = n.result;
-    b.step = 'done';
-    if (n.forfeit) b.note = [b.note, n.result === 'win' ? 'They forfeited.' : 'We forfeited.'].filter(Boolean).join(' ');
-    saveBattle();
-    state.data.battle.camWait = true;
+    endBattle(n.result, n.forfeit);
     return null;
   }
   if (b.step !== 'play') {
@@ -3131,7 +3126,23 @@ function applyNote(n) {
   }
   // Something that moves is out there, even if we missed it coming in.
   if (c.kind === 'move' && !b.field[side].includes(key)) sendIn(b, side, key);
-  return applyClause(b, c);
+  const err = applyClause(b, c);
+  // A side down all four ends it (the WON/LOST banner is the backup: timeouts, forfeits, a KO the camera missed).
+  if (!err && b.step === 'play') {
+    const out = (s) => b.fainted.filter((t) => t.startsWith(`${s}:`)).length >= 4;
+    if (out('you') !== out('them')) endBattle(out('them') ? 'win' : 'loss');
+  }
+  return err;
+}
+
+function endBattle(result, forfeit = false) {
+  const b = state.data.battle;
+  b.log = b.log.filter((e) => !e.planned);
+  b.result = result;
+  b.step = 'done';
+  if (forfeit) b.note = [b.note, result === 'win' ? 'They forfeited.' : 'We forfeited.'].filter(Boolean).join(' ');
+  saveBattle();
+  state.data.battle.camWait = true;
 }
 
 // Camera notes that are already true: "their charizard ko" after a move took it to 0%, "my garchomp in" when it's out.

@@ -63,7 +63,8 @@ const state = {
   oppIndex: 0,
   oppTypes: [],
   btQuick: '',
-  camera: { live: false, notes: [], auto: localStorage.getItem('camera-auto') !== 'off', ask: null, failed: [], busy: false },
+  // unsaved: camera notes logged here since the last save (re-applied if the save is refused, since they're claimed).
+  camera: { live: false, notes: [], auto: localStorage.getItem('camera-auto') !== 'off', ask: null, failed: [], busy: false, unsaved: [] },
   btHistory: [],
   btBase: null,
   weather: 'auto',
@@ -716,6 +717,7 @@ async function save() {
   }
   state.saving = true;
   const seq = state.editSeq;
+  const notes = state.camera.unsaved.length;
   renderSync();
   try {
     const r = await fetch('/api/roster', {
@@ -724,8 +726,13 @@ async function save() {
       body: JSON.stringify(state.data),
     });
     if (r.status === 409) {
+      const redo = state.camera.unsaved;
+      state.camera.unsaved = [];
       await load();
       state.savedSeq = state.editSeq;
+      for (const n of redo) applyNote(n);
+      state.camera.unsaved = redo;
+      if (redo.length) markEdited();
       toast('roster.json was changed outside the UI (probably the agent). Loaded the latest version; re-apply your last edit if it was lost.');
       render();
       return;
@@ -736,6 +743,7 @@ async function save() {
     state.data.updatedAt = saved.updatedAt;
     state.data.updatedBy = saved.updatedBy;
     state.savedSeq = seq;
+    state.camera.unsaved = state.camera.unsaved.slice(notes);
     state.lastError = null;
   } catch (err) {
     state.lastError = err.message;
@@ -2782,7 +2790,8 @@ async function pollCamera() {
     const before = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]);
     state.camera.live = live;
     state.camera.notes = notes;
-    if (state.camera.auto && state.meta && !state.data.battle.editing && !isDirty() && !state.saving) await autoLog(notes);
+    // Only a tab showing the Battle page logs (any open tab could claim the notes).
+    if (state.camera.auto && state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving) await autoLog(notes);
     const changed = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before;
     // An empty box with the cursor in it (the team preview's) isn't someone typing.
     const el = document.activeElement;
@@ -2821,6 +2830,7 @@ async function autoLog(notes) {
   for (const n of take.filter((x) => mine.has(x.id))) {
     const err = applyNote(n);
     if (err) state.camera.failed = [...state.camera.failed, { text: n.text, err }].slice(-6);
+    else state.camera.unsaved.push(n);
     changed = true;
   }
   state.camera.notes = state.camera.notes.filter((n) => !mine.has(n.id));

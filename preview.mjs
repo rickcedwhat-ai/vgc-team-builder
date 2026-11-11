@@ -13,7 +13,7 @@ const at = (box) => [box[0] + box[2] / 2, box[1] + box[3] / 2];
 export const SCREENS = {
   select: {
     anchors: [
-      [/^double ba/i, [0.5205, 0.2305]], [/^(?:ranked|casual) battles/i, [0.4355, 0.231]], [/^\W*\d\d:\d\d$/, [0.26, 0.2445]],
+      [/^double ba/i, [0.5205, 0.2305]], [/^(?:ranked|casual)\W*battles/i, [0.4355, 0.231]], [/^\W*\d\d:\d\d$/, [0.26, 0.2445]],
       [/^select 4/i, [0.421, 0.3495]], [/^done$/i, [0.246, 0.823]], [/^\d\/4$/, [0.1625, 0.8245]], [/^show summary/i, [0.8175, 0.8935]],
     ],
     their: [[0.745, 0.328], [0.752, 0.4], [0.756, 0.483], [0.761, 0.572], [0.761, 0.656], [0.7675, 0.75]],
@@ -27,7 +27,7 @@ export const SCREENS = {
   },
   prepare: {
     anchors: [
-      [/^double ba/i, [0.5205, 0.219]], [/^(?:ranked|casual) battles/i, [0.4355, 0.2195]],
+      [/^double ba/i, [0.5205, 0.219]], [/^(?:ranked|casual)\W*battles/i, [0.4355, 0.2195]],
       [/^preparing for battle/i, [0.5105, 0.269]], [/^standing by/i, [0.2525, 0.828]],
     ],
     their: [[0.658, 0.3375], [0.663, 0.411], [0.665, 0.486], [0.668, 0.575], [0.67, 0.661], [0.674, 0.747]],
@@ -54,14 +54,14 @@ export function previewScreen(lines) {
     const pairs = [];
     for (const [re, ref] of screen.anchors) {
       const near = lines.filter((l) => re.test(l.text.trim())).map((l) => at(l.box))
-        .filter((p) => Math.hypot(p[0] - ref[0], p[1] - ref[1]) < 0.12)
+        .filter((p) => Math.hypot(p[0] - ref[0], p[1] - ref[1]) < 0.2)
         .sort((a, b) => Math.hypot(a[0] - ref[0], a[1] - ref[1]) - Math.hypot(b[0] - ref[0], b[1] - ref[1]))[0];
       if (near) pairs.push([ref, near]);
     }
     if (pairs.length < 3 || !pairs.some(([ref]) => ref === screen.anchors[kind === 'select' ? 3 : 2][1])) continue;
     const [sx, tx] = fitAxis(pairs.map(([r, o]) => [r[0], o[0]]));
     const [sy, ty] = fitAxis(pairs.map(([r, o]) => [r[1], o[1]]));
-    if ([sx, sy].some((s) => s < 0.8 || s > 1.25)) continue;
+    if ([sx, sy].some((s) => s < 0.7 || s > 1.5)) continue;
     return { kind, scale: [sx, sy], map: ([x, y]) => [sx * x + tx, sy * y + ty] };
   }
   return null;

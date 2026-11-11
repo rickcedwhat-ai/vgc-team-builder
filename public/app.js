@@ -2754,20 +2754,23 @@ function cameraHandled(ids) {
   fetch('/api/capture/handled', { method: 'POST', body: JSON.stringify({ ids }) }).catch(() => {});
 }
 
-// "their charizard ko" after a move already took it to 0%.
-function alreadyFainted(ctx, text) {
-  const m = text.match(/^(my|their) (.+) ko$/);
-  if (!m) return false;
-  const side = m[1] === 'my' ? 'you:' : 'them:';
-  return [...battleField(ctx).fainted].some((tag) => tag.startsWith(side) && norm(tagName(ctx, tag)) === norm(m[2]));
+// Camera notes that are already true: "their charizard ko" after a move took it to 0%, "my garchomp in" when it's out.
+function alreadyDone(ctx, text) {
+  const m = text.match(/^(my|their) (.+) (ko|in)$/);
+  if (!m) return null;
+  const side = m[1] === 'my' ? 'you' : 'them';
+  const F = battleField(ctx);
+  const named = (tag) => norm(tagName(ctx, tag)) === norm(m[2]);
+  if (m[3] === 'ko') return [...F.fainted].some((tag) => tag.startsWith(`${side}:`) && named(tag)) ? 'already fainted' : null;
+  return F[side].some((k) => named(`${side}:${k}`)) ? 'already in' : null;
 }
 
 // Log camera notes in order like typed ones; stops at the first that can't be read so nothing lands out of order.
 function logCamera(ids) {
   const b = state.data.battle;
   const done = [];
-  for (const n of state.camera.notes.filter((x) => ids.includes(x.id))) {
-    if (alreadyFainted(battleCtx(), n.text)) {
+  for (const n of state.camera.notes.filter((x) => ids.includes(x.id) && !x.result)) {
+    if (alreadyDone(battleCtx(), n.text)) {
       done.push(n.id);
       continue;
     }
@@ -2790,7 +2793,9 @@ function cameraBox(ctx) {
   if (!live && !notes.length) return '';
   const mons = quickMons(ctx);
   const rows = notes.map((n) => {
-    if (alreadyFainted(ctx, n.text)) return `<li class="muted"><span>${esc(n.text.replace(/^(my|their) /, ''))}: already fainted</span><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
+    if (n.result) return `<li><span>Battle over: ${n.result === 'win' ? 'you won' : 'you lost'}</span><button class="small primary" data-battle-result="${n.result}">${n.result === 'win' ? 'We won' : 'We lost'}</button><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
+    const done = alreadyDone(ctx, n.text);
+    if (done) return `<li class="muted"><span>${esc(n.text.replace(/^(my|their) /, '').replace(/ (ko|in)$/, ''))}: ${done}</span><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
     const c = parseClause(n.text, mons);
     const cls = c.error ? 'err' : c.kind === 'move' ? (c.by.startsWith('you:') ? 'you' : 'them') : !c.tag ? '' : c.tag.startsWith('you:') ? 'you' : 'them';
     return `<li class="${cls}">
@@ -2964,6 +2969,7 @@ function battleClick(t, e) {
   } else if (d.battleResult) {
     b.result = d.battleResult;
     b.step = 'done';
+    cameraHandled(state.camera.notes.filter((n) => n.result).map((n) => n.id));
   } else if (d.action === 'save-battle') return saveBattle();
   else if (d.action === 'reset-battle') {
     if (!confirm('Start a new battle? This clears their team and this battle’s progress (finished battles stay in the log).')) return;
@@ -3598,7 +3604,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();

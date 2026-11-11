@@ -5,7 +5,7 @@ import { readFile, writeFile, appendFile, stat, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { createReader, notesFrom } from './public/ocrlog.js';
+import { createReader, namesFrom, notesFrom } from './public/ocrlog.js';
 
 const LIVE_MS = 10_000;
 const PIC_EVERY_MS = 2_000;
@@ -21,14 +21,7 @@ export function createCapture({ root, dataFile }) {
 
   async function names() {
     const meta = JSON.parse(await readFile(path.join(root, 'public', 'meta.json'), 'utf8'));
-    const roster = JSON.parse(await readFile(dataFile, 'utf8'));
-    return {
-      species: [...new Set([...meta.species.map((s) => s.name), ...roster.pokemon.map((p) => p.species)])],
-      moves: [...new Set([
-        ...meta.species.flatMap((s) => s.moves.map((m) => m.name)),
-        ...roster.pokemon.flatMap((p) => [...(p.current?.moves ?? []), ...(p.target?.moves ?? [])]),
-      ])],
-    };
+    return namesFrom(meta, JSON.parse(await readFile(dataFile, 'utf8')));
   }
 
   async function start() {

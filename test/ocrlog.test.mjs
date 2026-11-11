@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closest, createReader, notesFrom, readMessage } from '../public/ocrlog.js';
+import { closest, createReader, notesFrom, ourHp, readMessage } from '../public/ocrlog.js';
 import { parseClause } from '../public/quicklog.js';
 
 const names = {
@@ -49,6 +49,26 @@ test('a turn of battle text becomes quick-log notes, with settled HP on each mov
     ['their gengar ko', true],
     ['next', true],
   ]);
+});
+
+test('double switch-ins, our HP with a misread slash, and the result', () => {
+  assert.deepEqual(readMessage('ari_16 sent out Whimsicott and Charizard!', names), { kind: 'in', them: true, mons: ['Whimsicott', 'Charizard'] });
+  assert.deepEqual(readMessage('Go! Garchomp and ArcaninelN', names), { kind: 'in', them: false, mons: ['Garchomp', 'Arcanine'] });
+  assert.deepEqual(readMessage('You defeated ari_16!', names), { kind: 'result', result: 'win' });
+  assert.deepEqual(ourHp('1667197', 197), { value: 166, max: 197 });
+  assert.deepEqual(ourHp('1977197', 197), { value: 197, max: 197 });
+  assert.deepEqual(ourHp('45/185', 185), { value: 45, max: 185 });
+  assert.deepEqual(ourHp('197-1197', 197), { value: 197, max: 197 });
+  assert.equal(ourHp('185m8s', 185), null);
+  const reader = createReader({ ...names, maxHp: { Arcanine: 197 } });
+  for (const f of [
+    [line('ari_16 sent out Whimsicott and Charizard!')],
+    [line('Arcanine used Flare Blitz!')],
+    [line('Arcanine', 0.29, 0.78), line('1957197', 0.33, 0.82)],
+    [line('1667197', 0.33, 0.82)],
+    [line('You defeated ari_16!')],
+  ]) reader.push(f);
+  assert.deepEqual(notesFrom(reader.events).map((n) => n.text), ['their whimsicott in', 'their charizard in', 'my arcanine flare blitz my arcanine 166hp', 'won']);
 });
 
 test('the last move stays open until something else happens', () => {

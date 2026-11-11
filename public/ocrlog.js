@@ -33,8 +33,11 @@ const MESSAGES = [
   [new RegExp(`^${MON} used (.+?)\\W*$`, 'i'), (m) => ({ kind: 'move', them: !!m[1], mon: m[2], move: m[3] })],
   [new RegExp(`^${MON} fainted`, 'i'), (m) => ({ kind: 'faint', them: !!m[1], mon: m[2] })],
   [new RegExp(`^${MON} (?:has )?mega evolved`, 'i'), (m) => ({ kind: 'mega', them: !!m[1], mon: m[2] })],
-  [/^go!? (.+?)\W*$/i, (m) => ({ kind: 'in', them: false, mon: m[1] })],
-  [/^.+? sent out (.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mon: m[1] })],
+  // "Go! Garchomp and Arcanine!", "ari_16 sent out Whimsicott and Charizard!"
+  [/^go!? (.+?)\W*$/i, (m) => ({ kind: 'in', them: false, mons: m[1].split(/ and /i) })],
+  [/^.+? sent out (.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/ and /i) })],
+  [/^you defeated /i, () => ({ kind: 'result', result: 'win' })],
+  [/^you (?:lost to|were defeated by|lost against) /i, () => ({ kind: 'result', result: 'loss' })],
   [/^it'?s (super|extremely|not very) effective on (?:(the opposing) )?(.+?)\W*$/i, (m) => ({ kind: 'info', them: !!m[2], mon: m[3], text: `${m[1]} effective` })],
   [/^(?:(the opposing) )?(.+?)'s (.+?) was disabled/i, (m) => ({ kind: 'info', them: !!m[1], mon: m[2], text: `${m[3]} disabled` })],
   [/^(?:(the opposing) )?(.+?) was damaged by the recoil/i, (m) => ({ kind: 'info', them: !!m[1], mon: m[2], text: 'recoil' })],
@@ -51,6 +54,10 @@ export function readMessage(text, names) {
       e.mon = closest(e.mon, names.species);
       if (!e.mon) return null;
     }
+    if (e.mons) {
+      e.mons = e.mons.map((n) => closest(n, names.species));
+      if (e.mons.some((n) => !n)) return null;
+    }
     if (e.move) {
       e.move = closest(e.move, names.moves);
       if (!e.move) return null;
@@ -60,29 +67,63 @@ export function readMessage(text, names) {
   return null;
 }
 
-// HP readouts under a name plate: theirs "57%", ours "94/185" (OCR often reads the slash as "-1").
-export function readHp(lines, names) {
+// Our HP "166/197". OCR often reads the slash as "-1", "7" or "1" ("1667197"), so with the max known, the max at the end settles it.
+export function ourHp(text, max) {
+  const s = String(text).replace(/\s/g, '');
+  const m = s.match(/^(\d{1,3})(?:\/|-1?)(\d{2,3})$/);
+  if (m && (!max || Number(m[2]) === max)) return Number(m[1]) <= Number(m[2]) ? { value: Number(m[1]), max: Number(m[2]) } : null;
+  if (!max || !s.endsWith(String(max))) return null;
+  let head = s.slice(0, -String(max).length).replace(/\D+$/, '');
+  if (!/^\d+$/.test(head)) return null;
+  if (Number(head) > max) head = head.slice(0, -1);
+  return head && Number(head) <= max ? { value: Number(head), max } : null;
+}
+
+// HP readouts under a name plate: theirs "57%", ours "94/185". A readout whose plate didn't read this frame
+// takes the plate last seen in the same spot (plates: [{ x, y, mon }], kept by the reader).
+export function readHp(lines, names, plates = []) {
   const out = [];
   for (const l of lines) {
-    const pct = l.text.match(/^([0-9O]{1,3})\s*%$/);
-    const raw = l.text.match(/^(\d{1,3})\s*(?:\/|-1?)\s*(\d{2,3})$/);
-    if (!pct && !raw) continue;
-    const plate = lines
+    const pct = l.text.match(/^(100|[1-9]?[0-9O])\s*%$/);
+    const maybeOurs = /^[\d\s\/-]{4,9}$/.test(l.text);
+    if (!pct && !maybeOurs) continue;
+    let plate = lines
       .filter((n) => n !== l && n.box[1] < l.box[1] && l.box[1] - n.box[1] < 0.08 && Math.abs(n.box[0] - l.box[0]) < 0.1)
       .map((n) => closest(n.text, names.species))
       .find(Boolean);
+    const near = (p) => Math.abs(p.x - l.box[0]) < 0.03 && Math.abs(p.y - l.box[1]) < 0.03;
+    if (plate) {
+      plates.splice(0, plates.length, ...plates.filter((p) => !near(p)), { x: l.box[0], y: l.box[1], mon: plate });
+    } else plate = plates.find(near)?.mon;
     if (!plate) continue;
-    if (pct) out.push({ mon: plate, them: true, value: Math.min(100, Number(pct[1].replace(/O/g, '0'))), unit: '%' });
-    else if (Number(raw[1]) <= Number(raw[2])) out.push({ mon: plate, them: false, value: Number(raw[1]), max: Number(raw[2]), unit: 'hp' });
+    if (pct) {
+      out.push({ mon: plate, them: true, value: Number(pct[1].replace(/O/g, '0')), unit: '%' });
+      continue;
+    }
+    const h = ourHp(l.text, names.maxHp?.[plate]);
+    if (h) out.push({ mon: plate, them: false, ...h, unit: 'hp' });
   }
   return out;
 }
 
-// Feed frames in order; events accumulate. names: { species: [...], moves: [...] }.
+// The names a reader knows: every species and move in the meta and the roster, and our max HP (HP = base + SP + 75).
+export function namesFrom(meta, roster) {
+  return {
+    species: [...new Set([...meta.species.map((s) => s.name), ...roster.pokemon.map((p) => p.species)])],
+    moves: [...new Set([
+      ...meta.species.flatMap((s) => s.moves.map((m) => m.name)),
+      ...roster.pokemon.flatMap((p) => [...(p.current?.moves ?? []), ...(p.target?.moves ?? [])]),
+    ])],
+    maxHp: Object.fromEntries(roster.pokemon.filter((p) => p.baseStats).map((p) => [p.species, p.baseStats.hp + (p.current?.statPoints?.hp ?? 0) + 75])),
+  };
+}
+
+// Feed frames in order; events accumulate. names: { species: [...], moves: [...], maxHp: { species: n } }.
 export function createReader(names) {
   const events = [];
   const hp = new Map();
   const flushed = new Map();
+  const plates = [];
   let last = '';
   const flushHp = () => {
     for (const [k, h] of hp) if (flushed.get(k) !== h.value) {
@@ -95,7 +136,7 @@ export function createReader(names) {
     events,
     push(frame) {
       const lines = frame.filter((l) => l.conf >= 0.5);
-      for (const h of readHp(lines, names)) hp.set(`${h.them}:${h.mon}`, h);
+      for (const h of readHp(lines, names, plates)) hp.set(`${h.them}:${h.mon}`, h);
       for (const l of lines) {
         const e = readMessage(l.text, names);
         if (!e) continue;
@@ -111,13 +152,15 @@ export function createReader(names) {
   };
 }
 
-// Notes for the turn card. Each has a stable id (its event's index) and is final once a later move, switch or wait follows it.
+// Notes for the turn card. Each has a stable id (from its event's index; a double switch-in gives two) and is final once a
+// later move, switch or wait follows it. The battle's end gives { text: 'won' | 'lost', result: 'win' | 'loss' }.
 export function notesFrom(events) {
-  const who = (e) => `${e.them ? 'their' : 'my'} ${e.mon.toLowerCase()}`;
+  const who = (e, mon = e.mon) => `${e.them ? 'their' : 'my'} ${mon.toLowerCase()}`;
   const notes = [];
   let lastMove = null;
   let moved = false;
-  events.forEach((e, id) => {
+  events.forEach((e, i) => {
+    const id = i * 4;
     if (e.kind === 'move' || e.kind === 'in' || e.kind === 'wait') {
       if (lastMove) lastMove.final = true;
       lastMove = null;
@@ -129,7 +172,8 @@ export function notesFrom(events) {
     } else if (e.kind === 'hp' && lastMove) lastMove.text += ` ${who(e)} ${e.value}${e.unit}`;
     else if (e.kind === 'faint') notes.push({ id, text: `${who(e)} ko`, final: true });
     else if (e.kind === 'mega') notes.push({ id, text: `${who(e)} mega`, final: true });
-    else if (e.kind === 'in') notes.push({ id, text: `${who(e)} in`, final: true });
+    else if (e.kind === 'in') e.mons.forEach((mon, k) => notes.push({ id: id + k, text: `${who(e, mon)} in`, final: true }));
+    else if (e.kind === 'result') notes.push({ id, text: e.result === 'win' ? 'won' : 'lost', result: e.result, final: true });
     else if (e.kind === 'wait' && moved) {
       notes.push({ id, text: 'next', final: true });
       moved = false;

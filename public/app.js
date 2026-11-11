@@ -380,10 +380,11 @@ function lev(a, b) {
   return prev[b.length];
 }
 
-function speciesMatches(query, limit = 6) {
+// all: include the ones already on their team (naming a nickname, not adding one).
+function speciesMatches(query, limit = 6, all = false) {
   const q = toId(query);
   if (!q || !state.meta) return [];
-  const taken = new Set(state.data.opponent.map((n) => toId(metaFor(n)?.name ?? n)));
+  const taken = new Set(all ? [] : state.data.opponent.map((n) => toId(metaFor(n)?.name ?? n)));
   const tol = q.length < 4 ? 0 : q.length < 7 ? 1 : 2;
   return state.meta.species
     .map((s, rank) => {
@@ -1429,6 +1430,7 @@ function newBattle() {
 
 const PROTECTS = new Set(['Protect', 'Detect', 'Spiky Shield', "King's Shield", 'Baneful Bunker', 'Silk Trap', 'Burning Bulwark']);
 const FIRST_TURN = new Set(['Fake Out', 'First Impression']);
+const PIVOTS = new Set(['U-turn', 'Flip Turn', 'Volt Switch', 'Parting Shot', 'Teleport', 'Baton Pass', 'Shed Tail', 'Chilly Reception']);
 const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
 // Moves that hit themselves, their side or the whole field: the turn log doesn't ask for a target.
@@ -1577,6 +1579,7 @@ function battlePage() {
     </div>
     <ol class="steps">${BATTLE_STEPS.map(([k, label], i) => `<li><button class="${k === step ? 'on' : i < idx ? 'done' : ''}" data-battle-step="${k}"><b>${i + 1}</b>${label}</button></li>`).join('')}</ol>
     ${doubtBox()}
+    ${step === 'play' ? '' : nickAsk()}
     ${body(ctx)}`;
 }
 
@@ -3140,9 +3143,9 @@ function applyNote(n) {
   }
   if (n.result) {
     if (b.step !== 'play' || !b.log.some((e) => !e.planned)) return null;
-    // A misread banner mid-battle would save it: unless a side is down all four (or someone forfeited), it's yours to log.
+    // A misread banner early on would save it: until a side is down three (a KO the camera missed, a forfeit), it's yours to log.
     const down = (side) => b.fainted.filter((t) => t.startsWith(side)).length;
-    if (!n.forfeit && down('you:') < 4 && down('them:') < 4) return `The camera read "${n.result === 'win' ? 'won' : 'lost'}" with Pokémon still standing; if the battle is over, log the result yourself`;
+    if (!n.forfeit && down('you:') < 3 && down('them:') < 3) return `The camera read "${n.result === 'win' ? 'won' : 'lost'}" with Pokémon still standing; if the battle is over, log the result yourself`;
     endBattle(n.result, n.forfeit);
     return null;
   }
@@ -3188,8 +3191,11 @@ function applyNote(n) {
     // Both spots taken means a switch or faint was missed: the one that acted longest ago left.
     const on = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
     if (on.length >= 2 && !on.includes(key)) {
+      // One that used U-turn, Flip Turn and the like this turn is the one leaving.
+      const pivoted = on.filter((k) => turnLog(b).some((e) => e.by === `${side}:${k}` && !e.planned && PIVOTS.has(e.move)));
       const last = (k) => b.log.findLastIndex((e) => e.by === `${side}:${k}` && !e.planned);
-      b.field[side] = b.field[side].filter((k) => k !== on.sort((x, y) => last(x) - last(y))[0]);
+      const leaving = pivoted.length === 1 ? pivoted[0] : on.sort((x, y) => last(x) - last(y))[0];
+      b.field[side] = b.field[side].filter((k) => k !== leaving);
     }
   }
   // Something that moves is out there, even if we missed it coming in.
@@ -3248,7 +3254,7 @@ function nameNick(value) {
   const b = state.data.battle;
   let name = value;
   if (ask.side === 'them') {
-    const s = speciesMatches(value, 1)[0];
+    const s = speciesMatches(value, 1, true)[0];
     if (!s) return toast(`No Pokémon called ${value}`);
     name = s.name;
   }
@@ -3257,6 +3263,20 @@ function nameNick(value) {
   markEdited();
   requestRender();
   pollCamera();
+}
+
+// The camera read a nickname it can't place: logging waits for an answer.
+function nickAsk() {
+  const { ask } = state.camera;
+  if (!ask) return '';
+  return `
+      <div class="cam-ask">
+        <b>Who's “${esc(ask.nick)}”?</b> <span class="muted">${ask.side === 'them' ? 'Their' : 'Your'} Pokémon has a nickname. Logging waits here until you say.</span>
+        ${ask.side === 'them'
+          ? `<span class="cam-ask-row">${state.data.opponent.filter((n) => !Object.values(state.data.battle.nicknames ?? {}).includes(n)).map((n) => `<button class="small" data-cam-nick="${esc(n)}">${esc(n)}</button>`).join('')}</span>
+            <span class="cam-ask-row"><input data-key="cam-nick" list="cam-species" placeholder="Species" autocomplete="off"><datalist id="cam-species">${(state.meta?.species ?? []).map((sp) => `<option value="${esc(sp.name)}">`).join('')}</datalist><button class="small primary" data-cam-nick="">Set</button></span>`
+          : `<span class="cam-ask-row">${teamIds().map(byId).map((p) => `<button class="small" data-cam-nick="${esc(p.id)}">${esc(displayName(p))}</button>`).join('')}</span>`}
+      </div>`;
 }
 
 function cameraBox(ctx) {
@@ -3270,13 +3290,7 @@ function cameraBox(ctx) {
           <button class="small ${auto ? 'on' : ''}" data-action="cam-auto" title="${auto ? 'Logging everything the camera reads as it comes in. Click to log by hand instead.' : 'Click to log everything the camera reads as it comes in'}">Auto-log: ${auto ? 'on' : 'off'}</button>
         </span>
       </div>`;
-  const asking = !ask ? '' : `
-      <div class="cam-ask">
-        <b>Who's “${esc(ask.nick)}”?</b> <span class="muted">${ask.side === 'them' ? 'Their' : 'Your'} Pokémon has a nickname. Logging waits here until you say.</span>
-        ${ask.side === 'them'
-          ? `<span class="cam-ask-row"><input data-key="cam-nick" list="cam-species" placeholder="Species" autocomplete="off"><datalist id="cam-species">${(state.meta?.species ?? []).map((sp) => `<option value="${esc(sp.name)}">`).join('')}</datalist><button class="small primary" data-cam-nick="">Set</button></span>`
-          : `<span class="cam-ask-row">${teamIds().map(byId).map((p) => `<button class="small" data-cam-nick="${esc(p.id)}">${esc(displayName(p))}</button>`).join('')}</span>`}
-      </div>`;
+  const asking = nickAsk();
   if (auto) {
     const reading = notes.filter((n) => !n.final);
     return `

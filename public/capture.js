@@ -8,6 +8,7 @@ const IDLE_RESEND_MS = 3000;
 let stream = null;
 let grabber = null;
 let running = false;
+let miniVideo = null;
 let miniStatus = null;
 let crop = JSON.parse(localStorage.getItem('capture-crop') ?? 'null');
 let lastSent = null;
@@ -49,6 +50,7 @@ async function openCamera() {
     audio: false,
   });
   video.srcObject = stream;
+  if (miniVideo) miniVideo.srcObject = stream;
   grabber = window.ImageCapture ? new ImageCapture(stream.getVideoTracks()[0]) : null;
   const id = stream.getVideoTracks()[0].getSettings().deviceId;
   if (id) localStorage.setItem('capture-camera', id);
@@ -133,9 +135,11 @@ async function start() {
   } catch (err) {
     return status(`Camera error: ${err.message}`);
   }
+  const clicked = navigator.userActivation?.isActive;
   running = true;
   $('toggle').textContent = 'Stop';
   $('mini').hidden = !(window.documentPictureInPicture || document.pictureInPictureEnabled);
+  if (clicked) openMini().catch(() => {});
   wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
   loop();
 }
@@ -147,8 +151,9 @@ $('toggle').addEventListener('click', () => {
   status('Stopped');
 });
 
-// Mini preview: the camera in a small window that stays on top while you're in other tabs. Chrome opens it by itself
-// when you leave this tab while the camera runs (pages using the camera can ask for that); the button opens it by hand.
+// Mini preview: the camera in a small window that stays on top while you're in other tabs. Opening one needs a click
+// (Start or the Mini preview button). Chrome can also open it by itself when you leave this tab while the camera runs,
+// if its "Automatic picture-in-picture" site setting allows it; Arc only does that for videos with sound.
 async function openMini() {
   if (window.documentPictureInPicture) {
     if (documentPictureInPicture.window) return;
@@ -158,15 +163,13 @@ async function openMini() {
       video { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
       div { padding: 3px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #8b93a1; }
     </style>`;
+    miniVideo = pip.document.createElement('video');
+    Object.assign(miniVideo, { muted: true, autoplay: true, playsInline: true, srcObject: stream });
     miniStatus = pip.document.createElement('div');
     miniStatus.textContent = $('status').textContent;
-    pip.document.body.append(video, miniStatus);
-    video.play();
-    pip.addEventListener('pagehide', () => {
-      miniStatus = null;
-      $('stage').prepend(video);
-      video.play();
-    });
+    pip.document.body.append(miniVideo, miniStatus);
+    miniVideo.play().catch(() => {});
+    pip.addEventListener('pagehide', () => { miniVideo = miniStatus = null; });
   } else if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
     await video.requestPictureInPicture();
   }

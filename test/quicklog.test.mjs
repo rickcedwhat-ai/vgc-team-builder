@@ -77,9 +77,19 @@ test('Mega Evolution and using the suggested moves', () => {
   assert.equal(parseClause('plan', mons).kind, 'plan');
 });
 
+test('weather and terrain', () => {
+  assert.deepEqual(parseClause('weather sand', mons), { text: 'weather sand', kind: 'weather', value: 'sand' });
+  assert.deepEqual(parseClause('terrain psychic', mons), { text: 'terrain psychic', kind: 'terrain', value: 'psychic' });
+  assert.equal(parseClause('grassy terrain', mons).value, 'grassy');
+  assert.deepEqual(parseClause('terrain none', mons), { text: 'terrain none', kind: 'terrain', value: null });
+  assert.equal(parseClause('weather ended', mons).value, null);
+});
+
 test('unknown moves are kept as typed, unknown Pokémon are errors', () => {
   const c = parseClause('sylv calm mind', mons);
   assert.deepEqual([c.move, c.known], ['Calm Mind', false]);
+  const b = parseClause('their glimmora blizzard my gliscor 100hp my whimsicott 0hp', mons);
+  assert.deepEqual([b.move, b.target, b.hp.map((h) => h.tag)], ['Blizzard', 'you:gliscor', ['you:gliscor', 'you:whimsicott']]);
   assert.match(parseClause('zzz protect', mons).error, /Who's/);
   assert.match(parseClause('sylv', mons).error, /What did/);
 });

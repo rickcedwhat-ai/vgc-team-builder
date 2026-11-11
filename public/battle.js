@@ -58,6 +58,19 @@ export const WEATHER = {
 };
 export const WEATHER_MOVES = { 'Sunny Day': 'sun', 'Rain Dance': 'rain', Sandstorm: 'sand', Snowscape: 'snow', 'Chilly Reception': 'snow' };
 
+// Terrain only touches grounded Pokémon: boosts their moves of its type 1.3×; Psychic blocks priority moves aimed at them,
+// Grassy halves Earthquake-style hits on them, Misty halves Dragon hits on them.
+export const TERRAIN = {
+  electric: { label: 'Electric Terrain', icon: '⚡', boost: 'Electric' },
+  grassy: { label: 'Grassy Terrain', icon: '🌿', boost: 'Grass' },
+  psychic: { label: 'Psychic Terrain', icon: '🔮', boost: 'Psychic' },
+  misty: { label: 'Misty Terrain', icon: '🌫️', boost: null },
+};
+export const TERRAIN_ABILITIES = { 'Electric Surge': 'electric', 'Hadron Engine': 'electric', 'Grassy Surge': 'grassy', 'Psychic Surge': 'psychic', 'Misty Surge': 'misty' };
+export const TERRAIN_MOVES = { 'Electric Terrain': 'electric', 'Grassy Terrain': 'grassy', 'Psychic Terrain': 'psychic', 'Misty Terrain': 'misty' };
+const GRASSY_HALVED = new Set(['Earthquake', 'Bulldoze', 'Magnitude']);
+export const grounded = (mon) => !mon.types.includes('Flying') && mon.ability !== 'Levitate' && mon.item !== 'Air Balloon';
+
 export function effectiveness(atkType, defTypes, ability) {
   let m = 1;
   const row = CHART[atkType];
@@ -107,9 +120,11 @@ const FIXED = { 'Seismic Toss': 50, 'Night Shade': 50 };
 const FIRST_TURN_ONLY = new Set(['Fake Out', 'First Impression']);
 const SUN_ONLY = new Set(['Solar Beam', 'Solar Blade']);
 
-// Average damage as % of the defender's max HP. ctx: { weather }.
+// Average damage as % of the defender's max HP. ctx: { weather, terrain }.
 export function damage(att, def, move, ctx = {}) {
   const w = WEATHER[ctx.weather];
+  const terrain = TERRAIN[ctx.terrain] ? ctx.terrain : null;
+  if (terrain === 'psychic' && grounded(def) && priorityOf(att, move, terrain) > 0) return 0;
   let type = move.type;
   let power = POWER[move.name] ?? move.power;
   if (move.name === 'Weather Ball' && w) {
@@ -139,6 +154,9 @@ export function damage(att, def, move, ctx = {}) {
   if (att.ability === 'Tough Claws' && physical) power *= 1.3;
   if (att.ability === 'Sand Force' && ctx.weather === 'sand' && ['Rock', 'Ground', 'Steel'].includes(type)) power *= 1.3;
   if (TYPE_ITEMS[att.item] === type) power *= 1.2;
+  if (terrain && TERRAIN[terrain].boost === type && grounded(att)) power *= 1.3;
+  if (terrain === 'grassy' && GRASSY_HALVED.has(move.name) && grounded(def)) power *= 0.5;
+  if (terrain === 'misty' && type === 'Dragon' && grounded(def)) power *= 0.5;
 
   let dmg = Math.floor(Math.floor((22 * power * a) / d) / 50) + 2;
   if (move.spread) dmg *= 0.75;
@@ -181,7 +199,7 @@ export function bestMove(att, def, ctx = {}) {
 }
 
 // One-on-one: can `us` KO `them` before being KO'd, if they reply with their best move?
-// ctx: { weather, tailwind, theirTailwind, trickRoom, ourHp, theirHp } (HP as % left, default 100). Speed ties count against us.
+// ctx: { weather, terrain, tailwind, theirTailwind, trickRoom, ourHp, theirHp } (HP as % left, default 100). Speed ties count against us.
 export function duel(us, them, ctx = {}) {
   const ourSpe = speedOf(us, ctx.tailwind);
   const theirSpe = speedOf(them, ctx.theirTailwind);
@@ -191,8 +209,8 @@ export function duel(us, them, ctx = {}) {
   const outcome = (o, t) => {
     const ourHits = hitsToKO(o?.pct, them, ctx.theirHp);
     const theirHits = hitsToKO(t?.pct, us, ourHp);
-    const op = o?.m.priority ?? 0;
-    const tp = t?.m.priority ?? 0;
+    const op = o ? priorityOf(us, o.m, ctx.terrain) : 0;
+    const tp = t ? priorityOf(them, t.m, ctx.terrain) : 0;
     const first = op > tp || (op === tp && (ctx.trickRoom ? ourSpe < theirSpe : ourSpe > theirSpe));
     const win = ourHits !== Infinity && (first ? ourHits <= theirHits : ourHits < theirHits);
     const landed = Math.min(theirHits, first ? ourHits - 1 : ourHits);
@@ -215,10 +233,12 @@ export function duel(us, them, ctx = {}) {
 
 // ---------- turn log clues ----------
 
-// Terrain isn't tracked, so Grassy Glide counts as priority only from a Pokémon that sets Grassy Terrain itself.
-export const priorityOf = (mon, move) => (move.priority ?? 0)
-  + (mon.ability === 'Prankster' && move.cls === 'status' ? 1 : 0)
-  + (mon.ability === 'Grassy Surge' && move.name === 'Grassy Glide' ? 1 : 0);
+// Grassy Glide has priority in Grassy Terrain (always from a Pokémon that sets it itself).
+export function priorityOf(mon, move, terrain = null) {
+  return (move.priority ?? 0)
+    + (mon.ability === 'Prankster' && move.cls === 'status' ? 1 : 0)
+    + (move.name === 'Grassy Glide' && (mon.ability === 'Grassy Surge' || (terrain === 'grassy' && grounded(mon))) ? 1 : 0);
+}
 
 // a moved before b in the same turn. Returns { first, second } when that breaks the usual Speed order
 // (same priority bracket, a is slower), hinting at Choice Scarf, Tailwind, Trick Room or a different spread.

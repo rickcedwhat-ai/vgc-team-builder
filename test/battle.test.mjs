@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats, speedOf, withStatus, typeHoles } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -13,6 +13,22 @@ test('type chart: dual types multiply, abilities override', () => {
 test('weather: Weather Ball takes the weather type, sand shields Rock types from special hits', () => {
   assert.equal(hitMult({ name: 'Weather Ball', type: 'Normal', cls: 'special' }, ['Grass'], null, 'sun'), 3);
   assert.equal(hitMult({ name: 'Moonblast', type: 'Fairy', cls: 'special' }, ['Rock', 'Dark'], null, 'sand'), 1.33);
+});
+
+test('terrain: Psychic blocks priority into grounded targets, Grassy halves Earthquake, boosts need the attacker grounded', () => {
+  const arc = ours('arcanine');
+  const chomp = ours('garchomp');
+  const es = arc.moves.find((m) => m.name === 'Extreme Speed');
+  const eq = chomp.moves.find((m) => m.name === 'Earthquake');
+  assert.ok(damage(arc, chomp, es) > 0);
+  assert.equal(damage(arc, chomp, es, { terrain: 'psychic' }), 0);
+  assert.ok(damage(arc, theirs('Charizard'), es, { terrain: 'psychic' }) > 0, 'Flying types are not grounded');
+  assert.ok(Math.abs(damage(chomp, arc, eq, { terrain: 'grassy' }) / damage(chomp, arc, eq) - 0.5) < 0.05);
+  const glide = { name: 'Grassy Glide', type: 'Grass', cls: 'physical', power: 55, priority: 0 };
+  const grass = { name: 'Test', types: ['Grass'], ability: 'Overgrow', stats: arc.stats, moves: [glide] };
+  assert.equal(priorityOf(grass, glide), 0);
+  assert.equal(priorityOf(grass, glide, 'grassy'), 1);
+  assert.ok(Math.abs(damage(grass, arc, glide, { terrain: 'grassy' }) / damage(grass, arc, glide) - 1.3) < 0.05);
 });
 
 test('Champions stats: HP = base + SP + 75, others scale with nature', () => {

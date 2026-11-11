@@ -1,0 +1,19 @@
+// Replay a recorded camera session into a running server, frame by frame, as if the camera were on:
+//   node scripts/replay-capture.mjs data/capture/<session>/ocr.jsonl [http://localhost:5189] [ms between frames] [last frame]
+// Open that server's Battle page to watch it log. Resets the server's camera session first.
+import { readFile } from 'node:fs/promises';
+
+const [file, base = 'http://localhost:5189', gap = '150', last = 'Infinity'] = process.argv.slice(2);
+if (!file) {
+  console.error('usage: node scripts/replay-capture.mjs <ocr.jsonl> [server] [ms]');
+  process.exit(1);
+}
+const frames = (await readFile(file, 'utf8')).trim().split('\n').map((l) => JSON.parse(l)).slice(0, Number(last));
+const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
+await post('/api/capture/reset', {});
+for (const [i, f] of frames.entries()) {
+  const { notes } = await post('/api/capture/lines', { lines: f.lines });
+  if (i % 25 === 0) console.log(`frame ${i + 1}/${frames.length}, ${notes} notes waiting`);
+  await new Promise((r) => setTimeout(r, Number(gap)));
+}
+console.log('done');

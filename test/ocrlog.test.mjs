@@ -5,7 +5,13 @@ import { parseClause } from '../public/quicklog.js';
 
 const names = {
   species: ['Garchomp', 'Arcanine', 'Gengar', 'Charizard', 'Whimsicott'],
-  moves: ['Shadow Ball', 'Rock Slide', 'Flare Blitz', 'Earthquake', 'Heat Wave'],
+  moves: ['Shadow Ball', 'Rock Slide', 'Flare Blitz', 'Earthquake', 'Heat Wave', 'Protect', 'Moonblast'],
+  maxHp: { Garchomp: 185, Arcanine: 197 },
+};
+const notes = (frames, n = names) => {
+  const reader = createReader(n);
+  for (const f of frames) reader.push(f);
+  return notesFrom(reader.events, reader.nicks);
 };
 const line = (text, x = 0.18, y = 0.7, conf = 1) => ({ text, conf, box: [x, y, 0.2, 0.04] });
 
@@ -20,6 +26,7 @@ test('OCR slips resolve to the closest name, unknown text does not', () => {
 
 // What the phone video of one turn read, frame by frame (trimmed).
 const FRAMES = [
+  [line('Go! Garchomp and Arcanine!')],
   [line('The opposing Gengar used Shadow Balll.')],
   [line('The opposing Gengar used Shadow Ball!')],
   [line('Garchomp', 0.10, 0.83), line('94/185', 0.12, 0.87)],
@@ -42,8 +49,12 @@ test('a turn of battle text becomes quick-log notes, with settled HP on each mov
   const reader = createReader(names);
   for (const f of FRAMES) reader.push(f);
   assert.deepEqual(notesFrom(reader.events).map((n) => [n.text, n.final]), [
+    ['my garchomp in', true],
+    ['my arcanine in', true],
+    ['their gengar in', true],
     ['their gengar shadow ball my garchomp 94hp', true],
     ['my garchomp rock slide their gengar 57% their charizard 0%', true],
+    ['their charizard in', true],
     ['their charizard ko', true],
     ['my arcanine flare blitz their gengar 0% my arcanine 170hp', true],
     ['their gengar ko', true],
@@ -60,21 +71,83 @@ test('double switch-ins, our HP with a misread slash, and the result', () => {
   assert.deepEqual(ourHp('45/185', 185), { value: 45, max: 185 });
   assert.deepEqual(ourHp('197-1197', 197), { value: 197, max: 197 });
   assert.equal(ourHp('185m8s', 185), null);
-  const reader = createReader({ ...names, maxHp: { Arcanine: 197 } });
+  const reader = createReader(names);
   for (const f of [
     [line('ari_16 sent out Whimsicott and Charizard!')],
+    [line('Go! Garchomp and Arcanine!')],
     [line('Arcanine used Flare Blitz!')],
     [line('Arcanine', 0.29, 0.78), line('1957197', 0.33, 0.82)],
     [line('1667197', 0.33, 0.82)],
     [line('You defeated ari_16!')],
   ]) reader.push(f);
-  assert.deepEqual(notesFrom(reader.events).map((n) => n.text), ['their whimsicott in', 'their charizard in', 'my arcanine flare blitz my arcanine 166hp', 'won']);
+  assert.deepEqual(notesFrom(reader.events).map((n) => n.text), ['their whimsicott in', 'their charizard in', 'my garchomp in', 'my arcanine in', 'my arcanine flare blitz my arcanine 166hp', 'won']);
 });
 
 test('the last move stays open until something else happens', () => {
   const reader = createReader(names);
   reader.push([line('Garchomp used Earthquake!')]);
-  assert.deepEqual(notesFrom(reader.events), [{ id: 0, text: 'my garchomp earthquake', final: false }]);
+  assert.deepEqual(notesFrom(reader.events), [
+    { id: 0, text: 'my garchomp earthquake', final: false, refs: [{ them: false, mon: 'Garchomp', nick: false }] },
+  ]);
+});
+
+test('misread switch-ins, cut-off names and nicknames', () => {
+  assert.deepEqual(readMessage('122Tsent out Charizardl', names), { kind: 'in', them: true, mons: ['Charizard'] });
+  assert.deepEqual(readMessage('seht outGengar and Whimsico', names), { kind: 'in', them: true, mons: ['Gengar', 'Whimsicott'] });
+  assert.deepEqual(readMessage('-Gol Garchomp and: Arcanine!"', names), { kind: 'in', them: false, mons: ['Garchomp', 'Arcanine'] });
+  const nicks = new Set();
+  assert.deepEqual(readMessage('ari_16 sent out Sparky!', names, nicks), { kind: 'in', them: true, mons: ['Sparky'] });
+  assert.ok(nicks.has('Sparky'));
+  assert.deepEqual(readMessage('The opposing Sparky used Shadow Ball!', names, nicks), { kind: 'move', them: true, mon: 'Sparky', move: 'Shadow Ball' });
+  const out = notes([[line('ari_16 sent out Sparky!')], [line('The opposing Sparky used Shadow Ball!')], [line('Communicating...')]]);
+  assert.deepEqual(out.map((n) => n.text), ['their sparky in', 'their sparky shadow ball', 'next']);
+  assert.deepEqual(out[0].refs, [{ them: true, mon: 'Sparky', nick: true }]);
+});
+
+test('their Pokémon that acts or loses HP before we saw it come out counts as out', () => {
+  const out = notes([
+    [line('Go! Garchomp and Arcanine!')],
+    [line('Garchomp used Rock Slide!')],
+    [line('Gengar', 0.55, 0.20), line('100%', 0.61, 0.25), line('Charizard', 0.71, 0.20), line('40%', 0.79, 0.24)],
+    [line('The opposing Gengar used Shadow Ball!')],
+    [line('FIGHT', 0.8, 0.9)],
+  ]);
+  assert.deepEqual(out.map((n) => n.text), [
+    'my garchomp in', 'my arcanine in', 'my garchomp rock slide their charizard 40%', 'their charizard in', 'their gengar in', 'their gengar shadow ball', 'next',
+  ]);
+});
+
+test('protect, status, weather, terrain, mega', () => {
+  const out = notes([
+    [line('Go! Garchomp and Arcanine!')],
+    [line('ari_16 sent out Gengar and Charizard!')],
+    [line('The opposing Gengar used Protect!')],
+    [line('The opposing Gengar protected itself!')],
+    [line('Garchomp used Earthquake!')],
+    [line('The opposing Gengar protected itself!')],
+    [line('Garchomp was burned!')],
+    [line('The sunlight turned harsh!')],
+    [line('An electric current ran across the battlefield!')],
+    [line('The opposing Charizard has Mega Evolved into Mega Charizard Y!')],
+  ]);
+  assert.deepEqual(out.map((n) => n.text).slice(4), [
+    'their gengar protect', 'my garchomp earthquake their gengar protected', 'my garchomp brn', 'weather sun', 'terrain electric', 'their charizard mega',
+  ]);
+});
+
+test('the WON!/LOST banners give the result (ours is on the left), once; the next battle starts fresh', () => {
+  const banner = (text, x) => [line(text, x, 0.57), line('cedrick', 0.26, 0.85)];
+  assert.deepEqual(notes([banner('WON!', 0.2), banner('LOST,', 0.55)]).map((n) => n.result), ['win']);
+  assert.deepEqual(notes([[line('WOND,', 0.56, 0.6)]]).map((n) => n.result), ['loss']);
+  const out = notes([
+    [line('The battle has ended due to a forfeit.')],
+    [line('You defeated ari_16!')],
+    banner('WON!', 0.17),
+    [line('Get ready to battle IE!')],
+    [line('Get ready to battle IEl')],
+    banner('LOST', 0.17),
+  ]);
+  assert.deepEqual(out.map((n) => [n.text, n.forfeit ?? null]), [['won', true], ['new battle', null], ['lost', false]]);
 });
 
 test('camera notes read as quick-log clauses', () => {

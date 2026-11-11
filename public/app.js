@@ -1,5 +1,5 @@
 import {
-  STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES,
+  STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, typeHoles,
 } from './battle.js';
@@ -63,7 +63,7 @@ const state = {
   oppIndex: 0,
   oppTypes: [],
   btQuick: '',
-  camera: { live: false, notes: [] },
+  camera: { live: false, notes: [], auto: localStorage.getItem('camera-auto') !== 'off', ask: null, failed: [], busy: false },
   btHistory: [],
   btBase: null,
   weather: 'auto',
@@ -515,7 +515,7 @@ function ourFighter(p, form = null) {
   return {
     id: p.id, name: p.nickname || p.species, types: mega ? mega.types.filter(Boolean) : defTypesOf(p), ability, item: b.item,
     stats: mega ? calcStats(mega.baseStats, b.statPoints, b.nature) : statsFor(p), moves,
-    endure: b.item === 'Focus Sash' || ability === 'Sturdy', weather: WEATHER_ABILITIES[ability] ?? null,
+    endure: b.item === 'Focus Sash' || ability === 'Sturdy', weather: WEATHER_ABILITIES[ability] ?? null, terrain: TERRAIN_ABILITIES[ability] ?? null,
   };
 }
 
@@ -531,7 +531,7 @@ function theirFighter(o) {
   const item = o.mega ? null : held?.pct >= 50 ? held.name : null;
   return {
     name: o.name, sprite: o.sprite, types: o.defTypes, ability: o.defAbility, item, stats, lead: o.lead,
-    endure: item === 'Focus Sash' || o.defAbility === 'Sturdy', weather: o.setter?.sure ? o.setter.kind : null,
+    endure: item === 'Focus Sash' || o.defAbility === 'Sturdy', weather: o.setter?.sure ? o.setter.kind : null, terrain: TERRAIN_ABILITIES[o.defAbility] ?? null,
     moves: m.moves.filter((mv, i) => i < 4 || mv.pct >= 20).map(metaMove),
   };
 }
@@ -1385,7 +1385,8 @@ function matchupCard() {
 function newBattle() {
   return {
     step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, maxHp: {}, status: {}, turn: 1, log: [],
-    tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, mega: [], snapshots: [], result: null, note: '',
+    tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, terrain: null, mega: [], snapshots: [], result: null, note: '',
+    lineup: [], nicknames: {},
   };
 }
 
@@ -1402,6 +1403,7 @@ const NO_TARGET = new Set([
 // Field effects: battle key -> [label, turns it lasts, counting the turn it goes up].
 const EFFECTS = { tailwind: ['Your Tailwind', 4], theirTailwind: ['Their Tailwind', 4], trickRoom: ['Trick Room', 5] };
 const WEATHER_TURNS = 5;
+const TERRAIN_TURNS = 5;
 const STATUSES = { brn: 'Burned', par: 'Paralyzed', psn: 'Poisoned', tox: 'Badly poisoned', slp: 'Asleep', frz: 'Frozen' };
 
 const hpOf = (tag) => state.data.battle.hp[tag] ?? 100;
@@ -1423,14 +1425,21 @@ function markMega(b, tag, on = !b.mega.includes(tag)) {
   if (!on) return;
   b.mega.push(tag);
   const ctx = battleCtx();
-  const o = [...ctx.opps, ...ctx.mine].find((x) => x.tag === tag);
-  if (o?.f?.weather && b.weather?.kind !== o.f.weather) b.weather = { kind: o.f.weather, turns: WEATHER_TURNS };
+  setField(b, [...ctx.opps, ...ctx.mine].find((x) => x.tag === tag));
+}
+
+// A weather or terrain setter came in (or Mega Evolved into one).
+function setField(b, x) {
+  if (x?.f?.weather && b.weather?.kind !== x.f.weather) b.weather = { kind: x.f.weather, turns: WEATHER_TURNS };
+  if (x?.f?.terrain && b.terrain?.kind !== x.f.terrain) b.terrain = { kind: x.f.terrain, turns: TERRAIN_TURNS };
 }
 
 function battleCtx() {
   const b = state.data.battle;
   const plan = activePlan();
-  const lineup = plan ? plan.slots.map(byId).filter(Boolean) : [];
+  // The four we brought: the ones the camera saw come out (b.lineup), then the rest of the picked plan.
+  const shown = b.lineup ?? [];
+  const lineup = [...shown, ...(plan?.slots ?? []).filter((id) => id && !shown.includes(id))].slice(0, 4).map(byId).filter(Boolean);
   // Once the battle is on, the weather is whatever is up on the field.
   const live = b.step === 'play' || b.step === 'done';
   const opps = state.data.opponent.map((key) => {
@@ -1451,7 +1460,7 @@ function battleCtx() {
   const fixed = state.weather !== 'auto';
   const weather = fixed ? weatherFor(lineup, infos) : autoWeather(lineup, infos).theirs ?? null;
   return {
-    b, plan, lineup, opps, wctx: live ? { fixed: true, weather: b.weather?.kind ?? null } : { fixed, weather },
+    b, plan, lineup, opps, wctx: live ? { fixed: true, weather: b.weather?.kind ?? null } : { fixed, weather }, terrain: live ? b.terrain?.kind ?? null : null,
     mine: lineup.map((p) => {
       const tag = `you:${p.id}`;
       const form = live ? megaForm(b, tag) : null;
@@ -1466,19 +1475,19 @@ const rawHp = (ctx, tag, pct = hpOf(tag)) => Math.round((pct * maxHpOf(ctx, tag)
 // Ours as real HP (always visible in game), theirs as %.
 const hpShort = (ctx, tag, pct = hpOf(tag)) => (maxHpOf(ctx, tag) ? `${rawHp(ctx, tag, pct)} HP` : `${Math.round(pct)}%`);
 
-// The slowest weather setter on the field goes last, so its weather is the one that stays.
-function leadWeather(ctx, b) {
+// The slowest weather (or terrain) setter on the field goes last, so its weather is the one that stays.
+function leadWeather(ctx, b, key = 'weather') {
   const on = [
     ...b.field.you.map((id) => ctx.mine.find((m) => m.p.id === id)),
     ...b.field.them.map((k) => ctx.opps.find((o) => o.key === k)),
-  ].filter((x) => x?.f?.weather);
+  ].filter((x) => x?.f?.[key]);
   if (!on.length) return null;
   const last = on.sort((a, c) => speedOf(c.f) - speedOf(a.f)).at(-1);
-  return { kind: last.f.weather, turns: WEATHER_TURNS };
+  return { kind: last.f[key], turns: key === 'weather' ? WEATHER_TURNS : TERRAIN_TURNS };
 }
 
 const duelCtx = (ctx, m, o) => ({
-  weather: duelWeather(m.f, o.f, ctx.wctx), tailwind: ctx.tw, theirTailwind: ctx.ttw, trickRoom: ctx.tr, ourHp: hpOf(m.tag), theirHp: hpOf(o.tag),
+  weather: duelWeather(m.f, o.f, ctx.wctx), terrain: ctx.terrain, tailwind: ctx.tw, theirTailwind: ctx.ttw, trickRoom: ctx.tr, ourHp: hpOf(m.tag), theirHp: hpOf(o.tag),
 });
 const ourSpe = (ctx, m) => speedOf(m.f, ctx.tw);
 const theirSpe = (ctx, o) => speedOf(o.f, ctx.ttw);
@@ -1608,7 +1617,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const partnerOf = (m) => ours.find((x) => x !== m && hpOf(x.tag) > 0);
   const allyHit = (m, mv) => {
     const p = mv.ally && partnerOf(m);
-    return p ? { p, pct: damage(m.f, p.f, mv, { weather: ctx.wctx.weather }) } : null;
+    return p ? { p, pct: damage(m.f, p.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain }) } : null;
   };
   const safeMoves = (m) => {
     const moves = m.f.moves.filter((mv) => {
@@ -1809,7 +1818,7 @@ function turnClues(ctx, all) {
       const def = ctx.mine.find((x) => x.tag === k) ?? ctx.opps.find((x) => x.tag === k);
       if (!def?.f) continue;
       const weather = a.side === 'you' ? duelWeather(a.f, def.f, ctx.wctx) : duelWeather(def.f, a.f, ctx.wctx);
-      const c = damageClue(a.f, def.f, a.move, v.drop, v.left, { weather });
+      const c = damageClue(a.f, def.f, a.move, v.drop, v.left, { weather, terrain: ctx.terrain });
       if (!c) continue;
       const head = `${esc(a.f.name)}'s ${esc(a.move.name)} did ${Math.round(v.drop)}% to ${esc(def.f.name)}, expected ~${Math.round(c.expected)}%`;
       if (c.kind === 'less' && v.left + v.drop >= 100 && v.left <= 10 && c.expected >= 100) out.add(`${head}: it hung on, so likely a Focus Sash or Sturdy (gone now).`);
@@ -1834,7 +1843,7 @@ function replayTurn(ctx, n) {
   const endHp = (tag) => (next ? next.hp[tag] : b.hp[tag]) ?? 100;
   const entries = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === n);
   const rctx = snap ? {
-    ...ctx, wctx: { fixed: true, weather: snap.weather?.kind ?? null }, tw: snap.tailwind > 0, ttw: snap.theirTailwind > 0, tr: snap.trickRoom > 0,
+    ...ctx, wctx: { fixed: true, weather: snap.weather?.kind ?? null }, terrain: snap.terrain?.kind ?? null, tw: snap.tailwind > 0, ttw: snap.theirTailwind > 0, tr: snap.trickRoom > 0,
   } : ctx;
   const hpText = (tag, v) => (maxHpOf(ctx, tag) ? `${rawHp(ctx, tag, v)}` : `${Math.round(v)}%`);
   const mon = (side, key) => {
@@ -1861,6 +1870,7 @@ function replayTurn(ctx, n) {
     snap.theirTailwind && `Their Tailwind (${snap.theirTailwind} left)`,
     snap.trickRoom && `Trick Room (${snap.trickRoom} left)`,
     snap.weather && `${WEATHER[snap.weather.kind].icon} ${WEATHER[snap.weather.kind].label} (${snap.weather.turns} left)`,
+    snap.terrain && `${TERRAIN[snap.terrain.kind].icon} ${TERRAIN[snap.terrain.kind].label} (${snap.terrain.turns} left)`,
   ].filter(Boolean) : [];
   const fieldSide = (side, label) => `
     <div class="fd-side ${side}">
@@ -2112,6 +2122,10 @@ function stepPlay(ctx) {
     const on = b.weather?.kind === k;
     return `<button class="small wx ${on ? 'on' : ''}" data-bt-weather="${k}" title="${on ? 'Click to clear the weather' : `Click when ${w.label.toLowerCase()} goes up (lasts ${WEATHER_TURNS} turns)`}">${w.icon}${on ? ` ${w.label}: ${turnsLeft(b.weather.turns)}` : ''}</button>`;
   }).join('');
+  const terrain = Object.entries(TERRAIN).map(([k, t]) => {
+    const on = b.terrain?.kind === k;
+    return `<button class="small wx ${on ? 'on' : ''}" data-bt-terrain="${k}" title="${on ? 'Click to clear the terrain' : `Click when ${t.label} goes up (lasts ${TERRAIN_TURNS} turns)`}">${t.icon}${on ? ` ${t.label}: ${turnsLeft(b.terrain.turns)}` : ''}</button>`;
+  }).join('');
 
   const now = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === b.turn);
   const clues = turnClues(ctx, now.map(([e]) => e));
@@ -2146,7 +2160,7 @@ function stepPlay(ctx) {
     <section class="card field-card">
       <div class="bt-head">
         <h3>Field <span class="muted">turn ${b.turn}${b.editing ? ' (fixing)' : ''}</span></h3>
-        <div class="effects">${effects}<span class="fx-sep"></span>${weather}</div>
+        <div class="effects">${effects}<span class="fx-sep"></span>${weather}<span class="fx-sep"></span>${terrain}</div>
       </div>
       ${turnTabs(b, b.turn)}
       <div class="fd-sides">
@@ -2159,9 +2173,10 @@ function stepPlay(ctx) {
       <div class="bt-head">
         <h3>Turn ${b.turn}</h3>
         <span class="step-end">
-          ${unplanned.length ? `<button class="small use-sug" data-action="plan-suggested" title="Plan the suggested moves (Enter in the empty box below does the same)">Use suggested: ${unplanned.map((p) => `${esc(tagName(ctx, p.by))} ${esc(p.move)}${p.target ? ` → ${esc(tagName(ctx, p.target))}` : ''}`).join(', ')}</button>` : ''}
+          ${cameraOn() && !b.editing ? '<small class="muted">The camera logs moves and ends turns</small>' : ''}
+          ${unplanned.length && !cameraOn() ? `<button class="small use-sug" data-action="plan-suggested" title="Plan the suggested moves (Enter in the empty box below does the same)">Use suggested: ${unplanned.map((p) => `${esc(tagName(ctx, p.by))} ${esc(p.move)}${p.target ? ` → ${esc(tagName(ctx, p.target))}` : ''}`).join(', ')}</button>` : ''}
           ${b.editing ? `<button class="primary small" data-action="end-turn">Done fixing: back to turn ${b.editing.saved.turn} →</button>`
-            : `<button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>`}
+            : cameraOn() ? '' : `<button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>`}
         </span>
       </div>
       ${cameraBox(ctx)}
@@ -2229,7 +2244,7 @@ function battleHistory() {
       <h3>Recent battles</h3>
       <ul class="bt-history">${list.map((x) => `
         <li class="${x.result}">
-          <b>${x.result === 'win' ? 'Win' : 'Loss'}${x.score ? ` ${x.score}` : ''}</b>
+          <b>${x.result === 'win' ? 'Win' : x.result === 'loss' ? 'Loss' : 'No result'}${x.score ? ` ${x.score}` : ''}</b>
           <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
           ${x.note ? `<p>${esc(x.note)}</p>` : ''}
           ${x.turns?.length ? pastTurns(x.turns) : ''}
@@ -2271,7 +2286,7 @@ function saveBattle() {
     result: b.result,
     score: s.score,
     plan: ctx.plan?.title ?? null,
-    lineup: ctx.plan ? [...ctx.plan.slots] : [],
+    lineup: ctx.mine.map((m) => m.p.id),
     opponent: [...state.data.opponent],
     leads: [...b.leads],
     brought: [...new Set([...b.leads, ...b.seen])],
@@ -2369,7 +2384,7 @@ function setEntryHp(b, e, tag, v) {
 }
 
 // The field as a turn starts, so past turns can be looked at again.
-const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'tailwind', 'theirTailwind', 'trickRoom'];
+const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'terrain', 'tailwind', 'theirTailwind', 'trickRoom'];
 function takeSnapshot(b) {
   if (b.editing) return;
   const snap = JSON.parse(JSON.stringify(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]]))));
@@ -2384,13 +2399,19 @@ function applyEffects(b, e) {
     e.prevWeather = b.weather;
     b.weather = { kind: WEATHER_MOVES[e.move], turns: WEATHER_TURNS };
   }
+  if (TERRAIN_MOVES[e.move]) {
+    e.prevTerrain = b.terrain ?? null;
+    b.terrain = { kind: TERRAIN_MOVES[e.move], turns: TERRAIN_TURNS };
+  }
 }
 
 function undoEffects(b, e) {
   if (e.move === 'Tailwind') b[e.by.startsWith('you:') ? 'tailwind' : 'theirTailwind'] = 0;
   if (e.move === 'Trick Room') b.trickRoom = b.trickRoom ? 0 : EFFECTS.trickRoom[1];
   if ('prevWeather' in e) b.weather = e.prevWeather;
+  if ('prevTerrain' in e) b.terrain = e.prevTerrain;
   delete e.prevWeather;
+  delete e.prevTerrain;
 }
 
 // The only Pokémon a single-target move can be aimed at, if there's just one.
@@ -2475,7 +2496,7 @@ function moveOrder(ctx) {
     const x = ctx.mine.find((m) => m.tag === e.by) ?? ctx.opps.find((o) => o.tag === e.by);
     const mv = moveOf(ctx, e.by, e.move);
     const spe = !x?.f ? 0 : e.by.startsWith('you:') ? ourSpe(ctx, x) : theirSpe(ctx, x);
-    return { pri: x?.f && mv ? priorityOf(x.f, mv) : 0, spe };
+    return { pri: x?.f && mv ? priorityOf(x.f, mv, ctx.terrain) : 0, spe };
   };
   return (x, y) => {
     const a = key(x);
@@ -2535,6 +2556,7 @@ function endTurn(b) {
   b.turn += 1;
   for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
   if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
+  if (b.terrain) b.terrain = b.terrain.turns > 1 ? { ...b.terrain, turns: b.terrain.turns - 1 } : null;
   takeSnapshot(b);
 }
 
@@ -2551,6 +2573,7 @@ function editTurn(b, n) {
   end.turn = n;
   for (const k of Object.keys(EFFECTS)) end[k] = untick(next[k], snap[k]);
   end.weather = next.weather ? { ...next.weather, turns: next.weather.turns + 1 } : snap.weather?.turns === 1 ? snap.weather : null;
+  end.terrain = next.terrain ? { ...next.terrain, turns: next.terrain.turns + 1 } : snap.terrain?.turns === 1 ? snap.terrain : null;
   Object.assign(b, structuredClone(end), {
     log: saved.log.filter((e) => e.turn <= n),
     snapshots: saved.snapshots.filter((s) => s.turn <= n),
@@ -2569,7 +2592,9 @@ function carryFix(s, before, after, k) {
   for (const key of Object.keys(EFFECTS)) {
     if (after[key] !== before[key] && s[key] === tick(before[key])) s[key] = tick(after[key]);
   }
-  if (!same(after.weather, before.weather) && same(s.weather, tickW(before.weather))) s.weather = tickW(after.weather);
+  for (const key of ['weather', 'terrain']) {
+    if (!same(after[key], before[key]) && same(s[key], tickW(before[key]))) s[key] = tickW(after[key]);
+  }
   for (const t of new Set([...Object.keys(before.hp), ...Object.keys(after.hp)])) {
     const d = (after.hp[t] ?? 100) - (before.hp[t] ?? 100);
     const cur = s.hp[t] ?? 100;
@@ -2621,8 +2646,7 @@ function sendIn(b, side, key, outKey = null) {
   }
   if (side === 'them' && !b.leads.includes(key) && !b.seen.includes(key)) b.seen = [...b.seen, key];
   const ctx = battleCtx();
-  const x = side === 'you' ? ctx.mine.find((m) => m.p.id === key) : ctx.opps.find((o) => o.key === key);
-  if (x?.f?.weather && b.weather?.kind !== x.f.weather) b.weather = { kind: x.f.weather, turns: WEATHER_TURNS };
+  setField(b, side === 'you' ? ctx.mine.find((m) => m.p.id === key) : ctx.opps.find((o) => o.key === key));
   return null;
 }
 
@@ -2696,6 +2720,8 @@ function applyClause(b, c) {
       else delete b.status[c.tag];
       return null;
     case 'hp': setHp(b, c.tag, typedHp(ctx, c.tag, c.hp[0], hpOf(c.tag))); return null;
+    case 'weather': b.weather = c.value ? { kind: c.value, turns: b.weather?.kind === c.value ? b.weather.turns : WEATHER_TURNS } : null; return null;
+    case 'terrain': b.terrain = c.value ? { kind: c.value, turns: b.terrain?.kind === c.value ? b.terrain.turns : TERRAIN_TURNS } : null; return null;
     default: {
       const e = logMove(b, c.by, c.move, true);
       const spread = moveOf(ctx, c.by, c.move)?.spread;
@@ -2737,21 +2763,168 @@ function applyQuick() {
 
 // ---------- camera: notes read off the TV by another device (capture.html) ----------
 
+// Camera mode: notes log themselves as they come in. The battle starts when the leads come out, a turn ends when the
+// move menu comes back, their Pokémon join their team as they show up (ours join the lineup), and the result saves
+// the battle. The one thing it asks is who a nickname is. Notes are claimed first so two open tabs never log one twice.
+const cameraOn = () => state.camera.auto && state.camera.live;
+
 async function pollCamera() {
-  if (state.page !== 'battle') return;
+  if (!state.data || state.camera.busy) return;
+  state.camera.busy = true;
   try {
-    const { live, notes } = await fetchJson('/api/capture');
-    const next = { live, notes };
-    if (JSON.stringify(next) === JSON.stringify(state.camera)) return;
-    state.camera = next;
-    if (!document.activeElement?.matches?.('input, textarea, select')) requestRender();
-  } catch {}
+    const { live, notes } = await (await fetch('/api/capture')).json();
+    const before = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]);
+    state.camera.live = live;
+    state.camera.notes = notes;
+    if (state.camera.auto && state.meta && !state.data.battle.editing && !isDirty() && !state.saving) await autoLog(notes);
+    const changed = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before;
+    if (changed && state.page === 'battle' && !document.activeElement?.matches?.('input, textarea, select')) requestRender();
+  } catch {} finally {
+    state.camera.busy = false;
+  }
 }
 
 function cameraHandled(ids) {
   const gone = new Set(ids);
   state.camera.notes = state.camera.notes.filter((n) => !gone.has(n.id));
   fetch('/api/capture/handled', { method: 'POST', body: JSON.stringify({ ids }) }).catch(() => {});
+}
+
+// A nickname nobody has named yet in this note: { side, nick }.
+function unnamed(n) {
+  const r = (n.refs ?? []).find((x) => x.nick && !(state.data.battle.nicknames ?? {})[`${x.them ? 'them' : 'you'}:${x.mon}`]);
+  return r ? { side: r.them ? 'them' : 'you', nick: r.mon } : null;
+}
+
+async function autoLog(notes) {
+  const ready = [];
+  for (const n of notes) {
+    if (!n.final) break;
+    ready.push(n);
+  }
+  const stop = ready.findIndex(unnamed);
+  state.camera.ask = stop < 0 ? null : unnamed(ready[stop]);
+  const take = stop < 0 ? ready : ready.slice(0, stop);
+  if (!take.length) return;
+  const res = await fetch('/api/capture/claim', { method: 'POST', body: JSON.stringify({ ids: take.map((n) => n.id) }) });
+  const mine = new Set((await res.json()).ids);
+  let changed = false;
+  for (const n of take.filter((x) => mine.has(x.id))) {
+    const err = applyNote(n);
+    if (err) state.camera.failed = [...state.camera.failed, { text: n.text, err }].slice(-6);
+    changed = true;
+  }
+  state.camera.notes = state.camera.notes.filter((n) => !mine.has(n.id));
+  if (changed) markEdited();
+}
+
+// Ours by species or nickname, from the team first.
+function ourId(name) {
+  const k = toId(name);
+  const fits = (p) => toId(p.species) === k || (p.nickname && toId(p.nickname) === k);
+  return (teamIds().map(byId).find(fits) ?? allPokemon().find(fits))?.id ?? null;
+}
+
+// One of ours came out: it's in the lineup, and the plan that brings the most of what we've shown is the picked one.
+function bringOurs(b, id) {
+  if (b.lineup.includes(id) || b.lineup.length >= 4) return;
+  b.lineup = [...b.lineup, id];
+  const plans = state.data.team.plans;
+  const count = (plan) => b.lineup.filter((x) => plan.slots.includes(x)).length + (plan.slots[0] === b.lineup[0] || plan.slots[1] === b.lineup[0] ? 0.5 : 0);
+  const cur = activePlan();
+  const best = plans.map((plan, i) => ({ i, n: count(plan) })).sort((x, y) => y.n - x.n || x.i - y.i)[0];
+  if (best && best.n >= 1 && (!cur || count(cur) < best.n)) state.data.team.activePlan = best.i;
+}
+
+// Their Pokémon came out: it's on their team. The game says "Ninetales" for Alolan Ninetales too, so a name with
+// regional forms is the form most players use.
+function bringTheirs(name) {
+  const same = (k) => toId(k) === toId(name) || toId(k.split('-')[0]) === toId(name);
+  const key = state.data.opponent.find(same);
+  if (key) return key;
+  const form = (state.meta?.species ?? []).find((s) => same(s.name))?.name ?? name;
+  state.data.opponent.push(form);
+  return form;
+}
+
+// Apply one camera note. Returns an error (the note is dropped) or null.
+function applyNote(n) {
+  let b = state.data.battle;
+  if (n.newBattle) {
+    if (b.log.some((e) => !e.planned) && !b.result) {
+      b.note = [b.note, 'The camera missed the result.'].filter(Boolean).join(' ');
+      saveBattle();
+    }
+    state.data.battle = newBattle();
+    state.data.opponent = [];
+    state.weather = 'auto';
+    state.btView = null;
+    state.camera.failed = [];
+    return null;
+  }
+  // After a battle is saved, nothing counts until the next one starts (the result screens read as noise).
+  if (b.camWait) {
+    if (!/ in$/.test(n.text)) return null;
+    delete b.camWait;
+  }
+  if (n.result) {
+    if (b.step !== 'play' || !b.log.some((e) => !e.planned)) return null;
+    b.log = b.log.filter((e) => !e.planned);
+    b.result = n.result;
+    b.step = 'done';
+    if (n.forfeit) b.note = [b.note, n.result === 'win' ? 'They forfeited.' : 'We forfeited.'].filter(Boolean).join(' ');
+    saveBattle();
+    state.data.battle.camWait = true;
+    return null;
+  }
+  if (b.step !== 'play') {
+    if (b.step === 'done') return null;
+    Object.assign(b, { step: 'play', field: { you: [], them: [] }, leads: [], seen: [], lineup: [], snapshots: [] });
+    takeSnapshot(b);
+  }
+  let text = n.text;
+  for (const r of n.refs ?? []) {
+    const side = r.them ? 'them' : 'you';
+    let name = r.mon;
+    if (r.nick) {
+      name = b.nicknames[`${side}:${r.mon}`];
+      if (!name) return `Who's ${r.mon}?`;
+      const said = r.mon.toLowerCase().replace(/[^a-z0-9]/g, '');
+      text = text.replace(`${r.them ? 'their' : 'my'} ${said}`, `${r.them ? 'their' : 'my'} ${name.toLowerCase()}`);
+    }
+    if (r.them) bringTheirs(name);
+    else {
+      const id = ourId(name);
+      if (!id) return `${name} isn't in your roster`;
+      bringOurs(b, id);
+    }
+  }
+  const ctx = battleCtx();
+  if (alreadyDone(ctx, text)) return null;
+  const c = parseClause(text, quickMons(ctx));
+  if (c.error) return c.error;
+  if (c.kind === 'end') {
+    if (!turnLog(b).some((e) => !e.planned)) return null;
+    b.log = b.log.filter((e) => !(e.planned && e.turn === b.turn));
+  }
+  const who = c.kind === 'move' ? c.by : c.tag;
+  const side = who?.slice(0, who.indexOf(':'));
+  const key = who?.slice(who.indexOf(':') + 1);
+  // Their leads are the first two seen on turn 1 (coming out, or moving when we missed them coming out).
+  if ((c.kind === 'in' || c.kind === 'move') && side === 'them' && b.turn === 1 && b.leads.length < 2 && !b.seen.length && !b.leads.includes(key)) {
+    b.leads = [...b.leads, key];
+  }
+  if (c.kind === 'in') {
+    // Both spots taken means a switch or faint was missed: the one that acted longest ago left.
+    const on = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
+    if (on.length >= 2 && !on.includes(key)) {
+      const last = (k) => b.log.findLastIndex((e) => e.by === `${side}:${k}` && !e.planned);
+      b.field[side] = b.field[side].filter((k) => k !== on.sort((x, y) => last(x) - last(y))[0]);
+    }
+  }
+  // Something that moves is out there, even if we missed it coming in.
+  if (c.kind === 'move' && !b.field[side].includes(key)) sendIn(b, side, key);
+  return applyClause(b, c);
 }
 
 // Camera notes that are already true: "their charizard ko" after a move took it to 0%, "my garchomp in" when it's out.
@@ -2765,17 +2938,11 @@ function alreadyDone(ctx, text) {
   return F[side].some((k) => named(`${side}:${k}`)) ? 'already in' : null;
 }
 
-// Log camera notes in order like typed ones; stops at the first that can't be read so nothing lands out of order.
+// Log camera notes by hand (auto-log off), in order; stops at the first that can't be logged so nothing lands out of order.
 function logCamera(ids) {
-  const b = state.data.battle;
   const done = [];
-  for (const n of state.camera.notes.filter((x) => ids.includes(x.id) && !x.result)) {
-    if (alreadyDone(battleCtx(), n.text)) {
-      done.push(n.id);
-      continue;
-    }
-    const c = parseClause(n.text, quickMons(battleCtx()));
-    const err = c.error ?? applyClause(b, c);
+  for (const n of state.camera.notes.filter((x) => ids.includes(x.id))) {
+    const err = applyNote(n);
     if (err) {
       toast(`Camera: ${err}`);
       break;
@@ -2788,28 +2955,68 @@ function logCamera(ids) {
   requestRender();
 }
 
+// Name a nickname the camera read: theirs to a species, ours to one of the team.
+function nameNick(value) {
+  const { ask } = state.camera;
+  if (!ask || !value) return;
+  const b = state.data.battle;
+  let name = value;
+  if (ask.side === 'them') {
+    const s = speciesMatches(value, 1)[0];
+    if (!s) return toast(`No Pokémon called ${value}`);
+    name = s.name;
+  }
+  b.nicknames = { ...b.nicknames, [`${ask.side}:${ask.nick}`]: name };
+  state.camera.ask = null;
+  markEdited();
+  requestRender();
+  pollCamera();
+}
+
 function cameraBox(ctx) {
-  const { live, notes } = state.camera;
-  if (!live && !notes.length) return '';
+  const { live, notes, ask, failed, auto } = state.camera;
+  if (!live && !notes.length && !ask) return '';
+  const head = `
+      <div class="cam-head">
+        <b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small>
+        <span class="step-end">
+          ${!auto && notes.length ? '<button class="small" data-action="cam-log-all">Log all</button> <button class="small" data-action="cam-clear">Clear</button>' : ''}
+          <button class="small ${auto ? 'on' : ''}" data-action="cam-auto" title="${auto ? 'Logging everything the camera reads as it comes in. Click to log by hand instead.' : 'Click to log everything the camera reads as it comes in'}">Auto-log: ${auto ? 'on' : 'off'}</button>
+        </span>
+      </div>`;
+  const asking = !ask ? '' : `
+      <div class="cam-ask">
+        <b>Who's “${esc(ask.nick)}”?</b> <span class="muted">${ask.side === 'them' ? 'Their' : 'Your'} Pokémon has a nickname. Logging waits here until you say.</span>
+        ${ask.side === 'them'
+          ? `<span class="cam-ask-row"><input data-key="cam-nick" list="cam-species" placeholder="Species" autocomplete="off"><datalist id="cam-species">${(state.meta?.species ?? []).map((sp) => `<option value="${esc(sp.name)}">`).join('')}</datalist><button class="small primary" data-cam-nick="">Set</button></span>`
+          : `<span class="cam-ask-row">${teamIds().map(byId).map((p) => `<button class="small" data-cam-nick="${esc(p.id)}">${esc(displayName(p))}</button>`).join('')}</span>`}
+      </div>`;
+  if (auto) {
+    const reading = notes.filter((n) => !n.final);
+    return `
+    <div class="cam">
+      ${head}${asking}
+      ${failed.length ? `<ul class="quick-preview cam-notes">${failed.map((f) => `<li class="err"><span>Couldn't log “${esc(f.text)}”: ${esc(f.err)}</span></li>`).join('')}</ul><button class="link" data-action="cam-dismiss">Dismiss</button>` : ''}
+      ${reading.length ? `<p class="hint">Reading: ${reading.map((n) => esc(n.text)).join(', ')}…</p>` : ''}
+    </div>`;
+  }
   const mons = quickMons(ctx);
   const rows = notes.map((n) => {
-    if (n.result) return `<li><span>Battle over: ${n.result === 'win' ? 'you won' : 'you lost'}</span><button class="small primary" data-battle-result="${n.result}">${n.result === 'win' ? 'We won' : 'We lost'}</button><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
+    if (n.result) return `<li><span>Battle over: ${n.result === 'win' ? 'you won' : 'you lost'}</span><button class="small primary" data-cam-log="${n.id}">Save it</button><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
+    if (n.newBattle) return `<li><span>Next battle${n.opponent ? ` vs ${esc(n.opponent)}` : ''}</span><button class="small" data-cam-log="${n.id}">Start it</button><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
     const done = alreadyDone(ctx, n.text);
     if (done) return `<li class="muted"><span>${esc(n.text.replace(/^(my|their) /, '').replace(/ (ko|in)$/, ''))}: ${done}</span><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
     const c = parseClause(n.text, mons);
     const cls = c.error ? 'err' : c.kind === 'move' ? (c.by.startsWith('you:') ? 'you' : 'them') : !c.tag ? '' : c.tag.startsWith('you:') ? 'you' : 'them';
     return `<li class="${cls}">
-      <span>${describeClause(ctx, c)}${n.final ? '' : ' <small class="muted">still reading HP…</small>'}</span>
+      <span>${c.error ? esc(n.text) : describeClause(ctx, c)}${n.final ? '' : ' <small class="muted">still reading HP…</small>'}</span>
       <button class="small" data-cam-log="${n.id}">Log</button>
       <button class="x" data-cam-skip="${n.id}" title="Ignore">×</button>
     </li>`;
   }).join('');
   return `
     <div class="cam">
-      <div class="cam-head">
-        <b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small>
-        ${notes.length ? `<span class="step-end"><button class="small" data-action="cam-log-all">Log all</button> <button class="small" data-action="cam-clear">Clear</button></span>` : ''}
-      </div>
+      ${head}${asking}
       ${rows ? `<ul class="quick-preview cam-notes">${rows}</ul>` : '<p class="hint">Nothing read yet. Moves show up here as the game shows them.</p>'}
     </div>`;
 }
@@ -2885,6 +3092,7 @@ function battleClick(t, e) {
       if (fresh || !b.field.them.length) b.field.them = [...b.leads];
       if (fresh) {
         b.weather = leadWeather(battleCtx(), b);
+        b.terrain = leadWeather(battleCtx(), b, 'terrain');
         b.snapshots = [];
         takeSnapshot(b);
       }
@@ -2933,6 +3141,7 @@ function battleClick(t, e) {
     }
     b.step = 'play';
   } else if (d.btWeather) b.weather = b.weather?.kind === d.btWeather ? null : { kind: d.btWeather, turns: WEATHER_TURNS };
+  else if (d.btTerrain) b.terrain = b.terrain?.kind === d.btTerrain ? null : { kind: d.btTerrain, turns: TERRAIN_TURNS };
   else if (d.btMenu !== undefined) {
     state.btMenu = state.btMenu === d.btMenu ? null : d.btMenu;
     requestRender();
@@ -2983,6 +3192,19 @@ function battleClick(t, e) {
   } else if (d.camSkip !== undefined || d.action === 'cam-clear') {
     cameraHandled(d.camSkip !== undefined ? [Number(d.camSkip)] : state.camera.notes.map((n) => n.id));
     requestRender();
+    return true;
+  } else if (d.action === 'cam-auto') {
+    state.camera.auto = !state.camera.auto;
+    localStorage.setItem('camera-auto', state.camera.auto ? 'on' : 'off');
+    requestRender();
+    pollCamera();
+    return true;
+  } else if (d.action === 'cam-dismiss') {
+    state.camera.failed = [];
+    requestRender();
+    return true;
+  } else if (d.camNick !== undefined) {
+    nameNick(d.camNick || document.querySelector('[data-key="cam-nick"]')?.value.trim());
     return true;
   } else return false;
   markEdited();
@@ -3604,7 +3826,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
@@ -3776,6 +3998,10 @@ document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.key === 'opp-add') return oppKey(e);
   const bd = e.target.dataset ?? {};
   if ((bd.btHpraw || bd.btHppct || bd.btMaxhp || bd.btEhp !== undefined) && e.key === 'Enter') return e.target.blur();
+  if (bd.key === 'cam-nick' && e.key === 'Enter') {
+    e.preventDefault();
+    return nameNick(e.target.value.trim());
+  }
   if (state.page === 'battle' && e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.target.matches?.('input, textarea, select')) {
     e.preventDefault();
     return undoBattle();

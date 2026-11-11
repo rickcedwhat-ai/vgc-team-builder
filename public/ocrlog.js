@@ -16,9 +16,11 @@ function lev(a, b) {
   return d[b.length];
 }
 
+const clean = (s) => String(s).toLowerCase().replace(/[^a-z0-9 '.-]/g, '').trim();
+
 // Closest known name, allowing about one OCR slip per four letters ("Chatizard", "Shadow Balll", "Flare Blitzl").
 export function closest(raw, names) {
-  const q = String(raw).toLowerCase().replace(/[^a-z0-9 '-]/g, '').trim();
+  const q = clean(raw);
   if (!q) return null;
   let best = null;
   for (const n of names) {
@@ -28,34 +30,87 @@ export function closest(raw, names) {
   return best && best.d <= Math.max(1, Math.floor(q.length / 4)) ? best.n : null;
 }
 
+const base = (n) => n.split('-')[0];
+
+// A Pokémon's name as the game shows it: a species, a regional form by its base name ("Samurott" for Samurott-Hisui,
+// the most used one), a nickname seen earlier, or a nickname that starts with a species ("Indeedee the Great").
+export function resolveMon(raw, names, nicks = new Set()) {
+  const direct = closest(raw, names.species) ?? closest(raw, [...nicks]);
+  if (direct) return direct;
+  const form = closest(raw, [...new Set(names.species.map(base))]);
+  if (form) return names.species.find((n) => base(n) === form);
+  const q = clean(raw);
+  // Cut off at the end of the line: "Beedri".
+  const cut = q.length >= 5 && names.species.find((n) => n.toLowerCase().startsWith(q));
+  if (cut) return cut;
+  const words = q.split(' ');
+  for (let k = words.length - 1; k >= 1; k--) {
+    const part = words.slice(0, k).join(' ');
+    const n = closest(part, names.species) ?? closest(part, [...new Set(names.species.map(base))]);
+    if (n) return names.species.includes(n) ? n : names.species.find((s) => base(s) === n);
+  }
+  return null;
+}
+
+// Something that can be a nickname: up to 12 letters, digits and spaces.
+const NICK = /^[A-Za-z0-9][A-Za-z0-9 .'-]{0,11}$/;
+
 const MON = String.raw`(?:(the opposing) )?(.+?)`;
+const mon = (re, make) => [new RegExp(`^${MON}${re}`, 'i'), (m) => ({ them: !!m[1], mon: m[2], ...make(m) })];
+const STATUS_MESSAGES = [
+  [' was burned', 'brn'], [' (?:is|was) paralyzed', 'par'], [' was badly poisoned', 'tox'], [' was poisoned', 'psn'],
+  [' (?:fell asleep|is fast asleep)', 'slp'], [' was frozen solid', 'frz'],
+  ["(?: (?:woke up|thawed out|was cured)|'s (?:burn|poison|paralysis) was (?:healed|cured))", null],
+];
+const FIELD_MESSAGES = [
+  ['weather', 'sun', /^the sunlight turned (?:extremely )?harsh/i], ['weather', 'rain', /^it started to rain/i],
+  ['weather', 'sand', /^a sandstorm kicked up/i], ['weather', 'snow', /^it started to snow/i],
+  ['weather', null, /^(?:the (?:harsh )?sunlight faded|the rain stopped|the sandstorm subsided|the snow stopped)/i],
+  ['terrain', 'electric', /^an electric current ran across the battlefield/i], ['terrain', 'grassy', /^grass grew to cover the battlefield/i],
+  ['terrain', 'misty', /^mist swirled around the battlefield/i], ['terrain', 'psychic', /^the battlefield got weird/i],
+  ['terrain', null, /^the (?:electricity|grass|mist|weirdness) disappeared from the battlefield/i],
+];
 const MESSAGES = [
-  [new RegExp(`^${MON} used (.+?)\\W*$`, 'i'), (m) => ({ kind: 'move', them: !!m[1], mon: m[2], move: m[3] })],
-  [new RegExp(`^${MON} fainted`, 'i'), (m) => ({ kind: 'faint', them: !!m[1], mon: m[2] })],
-  [new RegExp(`^${MON} (?:has )?mega evolved`, 'i'), (m) => ({ kind: 'mega', them: !!m[1], mon: m[2] })],
-  // "Go! Garchomp and Arcanine!", "ari_16 sent out Whimsicott and Charizard!"
-  [/^go!? (.+?)\W*$/i, (m) => ({ kind: 'in', them: false, mons: m[1].split(/ and /i) })],
-  [/^.+? sent out (.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/ and /i) })],
+  // "Go! Garchomp and Arcanine!", "ari_16 sent out Whimsicott and Charizard!", "ari_16 withdrew Charizard!"
+  // (also as misread: "-Gol Whimsicott and: Garchomp!", "122Tsent out Pikachul", "seht outSylyeon and Beedrill!")
+  [/^\W*go[!l1]?\s+(.+?)\W*$/i, (m) => ({ kind: 'in', them: false, mons: m[1].split(/\s+and\W*\s+/i) })],
+  [/^(?:you withdrew (.+?)|come back,? (.+?)|(.+?),? come back)\W*$/i, (m) => ({ kind: 'out', them: false, mons: [m[1] ?? m[2] ?? m[3]] })],
+  [/s[eé][nh]t[\s-]*o?u?t\s*(.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/\s+and\W*\s+/i) })],
+  [/^.+? withdrew (.+?)\W*$/i, (m) => ({ kind: 'out', them: true, mons: [m[1]] })],
+  [/^get ready to battle (.+?)\W*$/i, (m) => ({ kind: 'newbattle', opponent: m[1] })],
+  [/^the battle has ended due to a forfeit/i, () => ({ kind: 'forfeit' })],
   [/^you defeated /i, () => ({ kind: 'result', result: 'win' })],
   [/^you (?:lost to|were defeated by|lost against) /i, () => ({ kind: 'result', result: 'loss' })],
+  [/^communicating/i, () => ({ kind: 'wait' })],
   [/^it'?s (super|extremely|not very) effective on (?:(the opposing) )?(.+?)\W*$/i, (m) => ({ kind: 'info', them: !!m[2], mon: m[3], text: `${m[1]} effective` })],
   [/^(?:(the opposing) )?(.+?)'s (.+?) was disabled/i, (m) => ({ kind: 'info', them: !!m[1], mon: m[2], text: `${m[3]} disabled` })],
-  [/^(?:(the opposing) )?(.+?) was damaged by the recoil/i, (m) => ({ kind: 'info', them: !!m[1], mon: m[2], text: 'recoil' })],
-  [/^communicating/i, () => ({ kind: 'wait' })],
+  ...FIELD_MESSAGES.map(([kind, value, re]) => [re, () => ({ kind, value })]),
+  ...STATUS_MESSAGES.map(([re, status]) => mon(re, () => ({ kind: 'status', status }))),
+  mon(' used (.+?)\\W*$', (m) => ({ kind: 'move', move: m[3] })),
+  mon(' fainted', () => ({ kind: 'faint' })),
+  mon(' (?:has )?mega evolved', () => ({ kind: 'mega' })),
+  mon(' protected itself', () => ({ kind: 'protect' })),
+  mon(' was damaged by the recoil', () => ({ kind: 'info', text: 'recoil' })),
 ];
 
-export function readMessage(text, names) {
-  const t = String(text).replace(/[-–]/g, ' ').replace(/\s+/g, ' ').trim();
+// One battle message, or null. A name that isn't a species in a switch message is taken as a nickname and added to nicks.
+export function readMessage(text, names, nicks = new Set()) {
+  const t = String(text).replace(/^the[-–]opposing/i, 'The opposing').replace(/\s+/g, ' ').trim();
   for (const [re, make] of MESSAGES) {
     const m = t.match(re);
     if (!m) continue;
     const e = make(m);
     if (e.mon) {
-      e.mon = closest(e.mon, names.species);
+      e.mon = resolveMon(e.mon, names, nicks);
       if (!e.mon) return null;
     }
     if (e.mons) {
-      e.mons = e.mons.map((n) => closest(n, names.species));
+      e.mons = e.mons.map((n) => {
+        const found = resolveMon(n, names, nicks);
+        if (found || e.kind !== 'in' || !NICK.test(n.trim())) return found;
+        nicks.add(n.trim());
+        return n.trim();
+      });
       if (e.mons.some((n) => !n)) return null;
     }
     if (e.move) {
@@ -81,7 +136,7 @@ export function ourHp(text, max) {
 
 // HP readouts under a name plate: theirs "57%", ours "94/185". A readout whose plate didn't read this frame
 // takes the plate last seen in the same spot (plates: [{ x, y, mon }], kept by the reader).
-export function readHp(lines, names, plates = []) {
+export function readHp(lines, names, plates = [], nicks = new Set()) {
   const out = [];
   for (const l of lines) {
     const pct = l.text.match(/^(100|[1-9]?[0-9O])\s*%$/);
@@ -89,7 +144,7 @@ export function readHp(lines, names, plates = []) {
     if (!pct && !maybeOurs) continue;
     let plate = lines
       .filter((n) => n !== l && n.box[1] < l.box[1] && l.box[1] - n.box[1] < 0.08 && Math.abs(n.box[0] - l.box[0]) < 0.1)
-      .map((n) => closest(n.text, names.species))
+      .map((n) => resolveMon(n.text, names, nicks))
       .find(Boolean);
     const near = (p) => Math.abs(p.x - l.box[0]) < 0.03 && Math.abs(p.y - l.box[1]) < 0.03;
     if (plate) {
@@ -100,82 +155,155 @@ export function readHp(lines, names, plates = []) {
       out.push({ mon: plate, them: true, value: Number(pct[1].replace(/O/g, '0')), unit: '%' });
       continue;
     }
-    const h = ourHp(l.text, names.maxHp?.[plate]);
+    const max = names.maxHp?.[plate];
+    const h = max && ourHp(l.text, max);
     if (h) out.push({ mon: plate, them: false, ...h, unit: 'hp' });
   }
   return out;
 }
 
-// The names a reader knows: every species and move in the meta and the roster, and our max HP (HP = base + SP + 75).
+// The names a reader knows: every species and move in the meta and the roster (and our nicknames), and our max HP (HP = base + SP + 75).
 export function namesFrom(meta, roster) {
+  const maxHp = (p) => p.baseStats.hp + (p.current?.statPoints?.hp ?? 0) + 75;
   return {
-    species: [...new Set([...meta.species.map((s) => s.name), ...roster.pokemon.map((p) => p.species)])],
+    species: [...new Set([...meta.species.map((s) => s.name), ...roster.pokemon.flatMap((p) => [p.species, p.nickname].filter(Boolean))])],
     moves: [...new Set([
       ...meta.species.flatMap((s) => s.moves.map((m) => m.name)),
       ...roster.pokemon.flatMap((p) => [...(p.current?.moves ?? []), ...(p.target?.moves ?? [])]),
     ])],
-    maxHp: Object.fromEntries(roster.pokemon.filter((p) => p.baseStats).map((p) => [p.species, p.baseStats.hp + (p.current?.statPoints?.hp ?? 0) + 75])),
+    maxHp: Object.fromEntries(roster.pokemon.filter((p) => p.baseStats).flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, maxHp(p)]))),
   };
+}
+
+// The move menu ("FIGHT") is on screen: the turn's messages are over.
+const choosing = (lines) => lines.some((l) => /^fight$/i.test(l.text.trim()));
+
+// The WON! / LOST banners at the end (ranked has no "You defeated" message). Our side is on the left.
+function banner(lines) {
+  for (const l of lines) {
+    const t = l.text.trim();
+    if (t.length > 7) continue;
+    const won = /^w[o0]n/i.test(t);
+    if (!won && !/^l[o0]s/i.test(t)) continue;
+    return won === l.box[0] < 0.45 ? 'win' : 'loss';
+  }
+  return null;
 }
 
 // Feed frames in order; events accumulate. names: { species: [...], moves: [...], maxHp: { species: n } }.
 export function createReader(names) {
   const events = [];
+  const nicks = new Set();
   const hp = new Map();
   const flushed = new Map();
   const plates = [];
+  // Who's out on each side, from switch and faint messages: HP only counts for them (menus show everyone's HP and PP).
+  const field = { true: new Set(), false: new Set() };
   let last = '';
+  let lastKind = '';
+  let ended = false;
+  const full = (h) => h.value === (h.unit === '%' ? 100 : h.max);
   const flushHp = () => {
-    for (const [k, h] of hp) if (flushed.get(k) !== h.value) {
+    for (const [k, h] of hp) if (flushed.get(k) !== h.value && (flushed.has(k) || !full(h))) {
       events.push({ kind: 'hp', ...h });
       flushed.set(k, h.value);
     }
     hp.clear();
   };
+  const add = (e) => {
+    const key = JSON.stringify(e);
+    // "Get ready to battle …" stays up for a few frames and the name reads a little differently each time.
+    if (key === last || (e.kind === 'newbattle' && lastKind === 'newbattle') || (e.kind === 'result' && ended)) return;
+    if (e.them && e.mon && ['move', 'protect', 'status', 'mega'].includes(e.kind)) implyIn(e.mon);
+    last = key;
+    lastKind = e.kind;
+    if (e.kind === 'result') ended = true;
+    // HP bars drain for a while, so a move's HP is the last reading before the next move.
+    if (['move', 'wait', 'choose', 'in', 'out', 'result', 'newbattle'].includes(e.kind) && !e.implied) flushHp();
+    if (e.kind === 'newbattle') {
+      ended = false;
+      flushed.clear();
+      plates.length = 0;
+      nicks.clear();
+      field.true.clear();
+      field.false.clear();
+    }
+    if (e.kind === 'in') e.mons.forEach((m) => field[e.them].add(m));
+    if (e.kind === 'out') e.mons.forEach((m) => field[e.them].delete(m));
+    if (e.kind === 'faint') field[e.them].delete(e.mon);
+    events.push(e);
+  };
+  // Their Pokémon that acts or loses HP without a switch-in message we caught (often their leads) is out there.
+  // (implied: it doesn't end the move whose HP is being read.)
+  const implyIn = (mon) => {
+    if (!field.true.has(mon) && field.true.size < 2) add({ kind: 'in', them: true, mons: [mon], implied: true });
+  };
   return {
     events,
+    nicks,
     push(frame) {
       const lines = frame.filter((l) => l.conf >= 0.5);
-      for (const h of readHp(lines, names, plates)) hp.set(`${h.them}:${h.mon}`, h);
-      for (const l of lines) {
-        const e = readMessage(l.text, names);
-        if (!e) continue;
-        const key = JSON.stringify(e);
-        if (key === last) continue;
-        last = key;
-        // HP bars drain for a while, so a move's HP is the last reading before the next move.
-        if (['move', 'wait', 'in', 'result'].includes(e.kind)) flushHp();
-        events.push(e);
+      for (const h of readHp(lines, names, plates, nicks)) {
+        if (h.them && h.value < 100) implyIn(h.mon);
+        if (field[h.them].has(h.mon)) hp.set(`${h.them}:${h.mon}`, h);
       }
+      for (const l of lines) {
+        const e = readMessage(l.text, names, nicks);
+        if (e) add(e);
+      }
+      if (choosing(lines)) add({ kind: 'choose' });
+      const result = banner(lines);
+      if (result) add({ kind: 'result', result });
     },
     flush: flushHp,
   };
 }
 
-// Notes for the turn card. Each has a stable id (from its event's index; a double switch-in gives two) and is final once a
-// later move, switch or wait follows it. The battle's end gives { text: 'won' | 'lost', result: 'win' | 'loss' }.
-export function notesFrom(events) {
-  const who = (e, mon = e.mon) => `${e.them ? 'their' : 'my'} ${mon.toLowerCase()}`;
+// Notes for the turn card, each { id, text, final, refs: [{ them, mon, nick }] } plus:
+//   { result: 'win' | 'loss', forfeit } when the battle ends, { newBattle: true, opponent } when the next one is found.
+// ids are stable (from the event's index; a double switch-in gives two). A move's note is final once a later move,
+// switch or the move menu follows it; it ends the turn ('next') when the move menu comes back after moves.
+export function notesFrom(events, nicks = new Set()) {
+  const name = (m) => (nicks.has(m) ? m.toLowerCase().replace(/[^a-z0-9]/g, '') : m.toLowerCase());
+  const who = (e, m, refs) => {
+    refs.push({ them: e.them, mon: m, nick: nicks.has(m) });
+    return `${e.them ? 'their' : 'my'} ${name(m)}`;
+  };
   const notes = [];
+  const note = (id, text, refs = [], extra = {}) => notes.push({ id, text, final: true, refs, ...extra });
   let lastMove = null;
   let moved = false;
+  let forfeit = false;
   events.forEach((e, i) => {
     const id = i * 4;
-    if (e.kind === 'move' || e.kind === 'in' || e.kind === 'wait') {
+    if (['move', 'in', 'out', 'wait', 'choose', 'newbattle', 'result'].includes(e.kind) && !e.implied) {
       if (lastMove) lastMove.final = true;
       lastMove = null;
     }
+    const refs = [];
     if (e.kind === 'move') {
-      lastMove = { id, text: `${who(e)} ${e.move.toLowerCase()}`, final: false };
+      lastMove = { id, text: `${who(e, e.mon, refs)} ${e.move.toLowerCase()}`, final: false, refs };
       notes.push(lastMove);
       moved = true;
-    } else if (e.kind === 'hp' && lastMove) lastMove.text += ` ${who(e)} ${e.value}${e.unit}`;
-    else if (e.kind === 'faint') notes.push({ id, text: `${who(e)} ko`, final: true });
-    else if (e.kind === 'mega') notes.push({ id, text: `${who(e)} mega`, final: true });
-    else if (e.kind === 'in') e.mons.forEach((mon, k) => notes.push({ id: id + k, text: `${who(e, mon)} in`, final: true }));
-    else if (e.kind === 'result') notes.push({ id, text: e.result === 'win' ? 'won' : 'lost', result: e.result, final: true });
-    else if (e.kind === 'wait' && moved) {
-      notes.push({ id, text: 'next', final: true });
+    } else if (e.kind === 'hp' || e.kind === 'protect') {
+      const self = e.kind === 'protect' && lastMove?.refs[0].them === e.them && lastMove.refs[0].mon === e.mon;
+      if (lastMove && !self) lastMove.text += ` ${who(e, e.mon, lastMove.refs)} ${e.kind === 'protect' ? 'protected' : `${e.value}${e.unit}`}`;
+    } else if (e.kind === 'faint') note(id, `${who(e, e.mon, refs)} ko`, refs);
+    else if (e.kind === 'mega') note(id, `${who(e, e.mon, refs)} mega`, refs);
+    else if (e.kind === 'status') note(id, `${who(e, e.mon, refs)} ${e.status ?? 'cured'}`, refs);
+    else if (e.kind === 'in' || e.kind === 'out') e.mons.forEach((m, k) => {
+      const r = [];
+      note(id + k, `${who(e, m, r)} ${e.kind}`, r);
+    });
+    else if (e.kind === 'weather' || e.kind === 'terrain') note(id, `${e.kind} ${e.value ?? 'none'}`);
+    else if (e.kind === 'forfeit') forfeit = true;
+    else if (e.kind === 'result') note(id, e.result === 'win' ? 'won' : 'lost', [], { result: e.result, forfeit });
+    else if (e.kind === 'newbattle') {
+      note(id, 'new battle', [], { newBattle: true, opponent: e.opponent });
+      moved = false;
+      forfeit = false;
+    } else if ((e.kind === 'wait' || e.kind === 'choose') && moved) {
+      note(id, 'next');
       moved = false;
     }
   });

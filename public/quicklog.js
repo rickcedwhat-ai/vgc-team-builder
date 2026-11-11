@@ -6,6 +6,7 @@
 //   { kind: 'move', by, move, known, target, hp: [{ tag, value, unit: 'pct' | 'raw' | null, drop }], miss }
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
 //   { kind: 'hp', tag, hp: [...] }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
+//   { kind: 'weather' | 'terrain', value } (value null = it ended)
 // or { error } when it can't be read. Every clause keeps its source text.
 
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
@@ -26,6 +27,11 @@ const END = new Set(['end', 'next', 'endturn', 'nextturn']);
 const PLAN = new Set(['sug', 'suggested', 'plan', 'usual']);
 const MEGA = new Set(['mega', 'megas', 'evo', 'evolves', 'evolved', 'megaevolves', 'megaevolved']);
 const NUM = /^(-)?(\d+(?:\.\d+)?)(%|hp)?$/;
+const OFF = { none: null, off: null, gone: null, clear: null, ended: null };
+const FIELD = {
+  weather: { sun: 'sun', sunny: 'sun', rain: 'rain', sand: 'sand', sandstorm: 'sand', snow: 'snow', hail: 'snow', ...OFF },
+  terrain: { electric: 'electric', grassy: 'grassy', grass: 'grassy', psychic: 'psychic', misty: 'misty', ...OFF },
+};
 
 const isSubseq = (q, n) => {
   let j = 0;
@@ -111,6 +117,11 @@ export function parseClause(text, live) {
   if (!tokens.length) return fail('Empty');
   if (END.has(tokens[0]) || (tokens[0] === 'end' && tokens[1] === 'turn')) return { text, kind: 'end' };
   if (tokens.length === 1 && PLAN.has(tokens[0])) return { text, kind: 'plan' };
+  // "weather sand", "terrain psychic", "psychic terrain", "terrain none"
+  if (tokens.length === 2) {
+    const [a, c] = FIELD[tokens[0]] ? tokens : [tokens[1], tokens[0]];
+    if (FIELD[a] && c in FIELD[a]) return { text, kind: a, value: FIELD[a][c] };
+  }
 
   let i = 0;
   let side = null;
@@ -172,7 +183,7 @@ export function parseClause(text, live) {
     i += found.len;
   } else {
     const words = [];
-    while (i < tokens.length && !readHp(tokens[i]) && !MISS.has(tokens[i]) && !matchMon(tokens, i, live.filter((m) => m.field), null)) words.push(tokens[i++]);
+    while (i < tokens.length && !readHp(tokens[i]) && !MISS.has(tokens[i]) && !SIDE[tokens[i]] && !matchMon(tokens, i, live.filter((m) => m.field), null)) words.push(tokens[i++]);
     if (!words.length) return fail(`What move did ${who.names[0]} use?`);
     move = titleCase(words);
     known = false;

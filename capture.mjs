@@ -91,17 +91,36 @@ export function createCapture({ root, dataFile }) {
         busy = false;
       }
     },
+    // Text already read (a recorded session's ocr.jsonl, replayed by scripts/replay-capture.mjs).
+    async lines(lines) {
+      if (!session) await reset();
+      session.reader.push(lines);
+      session.frames++;
+      session.lastAt = Date.now();
+      session.lines = lines.map((l) => l.text);
+      return { notes: this.state().notes.length };
+    },
     state() {
       if (!session) return { live: false, frames: 0, lines: [], notes: [] };
       return {
         live: Date.now() - session.lastAt < LIVE_MS,
         frames: session.frames,
         lines: session.lines,
-        notes: notesFrom(session.reader.events).filter((n) => !session.handled.has(n.id)),
+        notes: notesFrom(session.reader.events, session.reader.nicks).filter((n) => !session.handled.has(n.id)),
       };
     },
     handle(ids) {
       for (const id of ids) session?.handled.add(id);
+    },
+    // A tab takes notes before logging them, so two open tabs never log one twice; it gives back the ones it couldn't log.
+    claim(ids) {
+      if (!session) return [];
+      const mine = ids.filter((id) => !session.handled.has(id));
+      mine.forEach((id) => session.handled.add(id));
+      return mine;
+    },
+    release(ids) {
+      for (const id of ids) session?.handled.delete(id);
     },
     reset,
   };

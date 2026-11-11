@@ -496,15 +496,24 @@ const defTypesOf = (p) => formFor(p).types.filter(Boolean);
 
 const SPREAD_TARGETS = ['all-opponents', 'all-other-pokemon'];
 
-function ourFighter(p) {
+// Our Mega form: counted when it holds a Mega Stone, unless form says otherwise ('mega' / 'base', see megaForm).
+const isMegaStone = (item) => !!item && item !== 'Eviolite' && MEGA_STONE.test(item);
+function ourMega(p, form = null) {
+  if (!p.mega || form === 'base') return null;
+  return form === 'mega' || isMegaStone(buildFor(p).item) ? p.mega : null;
+}
+
+function ourFighter(p, form = null) {
   const b = buildFor(p);
-  const ability = activeAbility(p);
+  const mega = ourMega(p, form);
+  const ability = mega?.ability ?? activeAbility(p);
   const moves = b.moves.map((name) => {
     const i = name ? ready(lookup('move', name)) : null;
     return i && { name, type: i.type, cls: i.cls, power: i.power, priority: i.priority ?? 0, spread: SPREAD_TARGETS.includes(i.target) };
   }).filter(Boolean);
   return {
-    id: p.id, name: p.nickname || p.species, types: defTypesOf(p), ability, item: b.item, stats: statsFor(p), moves,
+    id: p.id, name: p.nickname || p.species, types: mega ? mega.types.filter(Boolean) : defTypesOf(p), ability, item: b.item,
+    stats: mega ? calcStats(mega.baseStats, b.statPoints, b.nature) : statsFor(p), moves,
     endure: b.item === 'Focus Sash' || ability === 'Sturdy', weather: WEATHER_ABILITIES[ability] ?? null,
   };
 }
@@ -1412,7 +1421,8 @@ function markMega(b, tag, on = !b.mega.includes(tag)) {
   b.mega = b.mega.filter((t) => !t.startsWith(side));
   if (!on) return;
   b.mega.push(tag);
-  const o = battleCtx().opps.find((x) => x.tag === tag);
+  const ctx = battleCtx();
+  const o = [...ctx.opps, ...ctx.mine].find((x) => x.tag === tag);
   if (o?.f?.weather && b.weather?.kind !== o.f.weather) b.weather = { kind: o.f.weather, turns: WEATHER_TURNS };
 }
 
@@ -1443,7 +1453,8 @@ function battleCtx() {
     b, plan, lineup, opps, wctx: live ? { fixed: true, weather: b.weather?.kind ?? null } : { fixed, weather },
     mine: lineup.map((p) => {
       const tag = `you:${p.id}`;
-      return { p, tag, f: withStatus(ourFighter(p), b.status[tag], b.maxHp[tag]) };
+      const form = live ? megaForm(b, tag) : null;
+      return { p, tag, mega: ourMega(p, form), f: withStatus(ourFighter(p, form), b.status[tag], b.maxHp[tag]) };
     }),
     tw: b.tailwind > 0, ttw: b.theirTailwind > 0, tr: b.trickRoom > 0,
   };
@@ -1968,9 +1979,11 @@ function stepPlay(ctx) {
     const st = b.status[x.tag];
     const tag = esc(x.tag);
     const megaOn = b.mega.includes(x.tag);
-    const megaTag = you || !x.info.mega ? ''
-      : megaOn ? `<span class="mega-tag" title="${esc(x.info.mega.ability)}, ${x.info.mega.types.join('/')}">Mega</span>`
-        : `<span class="mega-tag guess" title="Counted as Mega (${x.info.mega.pct}% of players). Mark it in ⋯ when it Mega Evolves; once it moves without, it counts as normal.">Mega?</span>`;
+    const mega = you ? x.mega : x.info.mega;
+    const megaTag = !mega ? ''
+      : megaOn ? `<span class="mega-tag" title="${esc(mega.ability)}, ${mega.types.join('/')}">Mega</span>`
+        : `<span class="mega-tag guess" title="Counted as Mega (${you ? `holds ${esc(buildFor(x.p).item)}` : `${mega.pct}% of players`}). Mark it in ⋯ when it Mega Evolves; once it moves without, it counts as normal.">Mega?</span>`;
+    const canMega = you ? !!x.p.mega : x.info.meta?.megas.length;
     const fill = `<i style="width:${hp}%"></i>`;
     const hpCls = `hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}`;
     const hpRow = you
@@ -1983,7 +1996,7 @@ function stepPlay(ctx) {
         <div class="fd-menu-row">
           <button class="small" ${act('out', side, key)} title="Goes to the back">Switch out</button>
           <button class="small fd-faint" ${act('faint', side, key)}>Fainted</button>
-          ${!you && x.info.meta?.megas.length ? `<button class="small fd-mega ${megaOn ? 'on' : ''}" data-bt-mega="${tag}" title="${megaOn ? 'Click if it didn’t Mega Evolve after all' : 'Its Mega typing, ability and stats from now on (only one Mega per team)'}">Mega Evolved</button>` : ''}
+          ${canMega ? `<button class="small fd-mega ${megaOn ? 'on' : ''}" data-bt-mega="${tag}" title="${megaOn ? 'Click if it didn’t Mega Evolve after all' : 'Its Mega typing, ability and stats from now on (only one Mega per team)'}">Mega Evolved</button>` : ''}
         </div>
         <span class="sp-label">Status</span>
         <div class="fd-menu-row">${Object.entries(STATUSES).map(([k, label]) => `<button class="small st st-${k} ${st === k ? 'on' : ''}" data-bt-status="${k}" data-bt-tag="${tag}">${label}</button>`).join('')}</div>
@@ -1992,9 +2005,9 @@ function stepPlay(ctx) {
     return `
       <div class="fd-mon ${aim ? 'aim' : ''}">
         <div class="fd-top">
-          <img src="${(you ? monSprite(x.p) : x.info.sprite) ?? ''}" alt="">
+          <img src="${(you ? (x.mega?.spriteId ? sprite(x.mega.spriteId) : monSprite(x.p)) : x.info.sprite) ?? ''}" alt="">
           <div class="fd-name"><b>${esc(name)}${megaTag}${st ? `<span class="st st-${st}" title="${STATUSES[st]}">${st.toUpperCase()}</span>` : ''}</b><small>Speed ${spe ?? '?'}</small></div>
-          <button class="fd-menu-btn ${menu ? 'on' : ''}" data-bt-menu="${tag}" title="Switch out, fainted, status${you ? ', max HP' : ', Mega Evolution'}">⋯</button>
+          <button class="fd-menu-btn ${menu ? 'on' : ''}" data-bt-menu="${tag}" title="Switch out, fainted, status${you ? ', max HP' : ''}${canMega ? ', Mega Evolution' : ''}">⋯</button>
         </div>
         ${menu}
         <div class="hp-row">${hpRow}</div>
@@ -2530,7 +2543,7 @@ function applyClause(b, c) {
     case 'end': endTurn(b); return null;
     case 'plan': return planSuggested(b) ? null : 'Nothing to suggest: your moves are already planned';
     case 'mega':
-      if (!ctx.opps.find((o) => o.tag === c.tag)?.info.meta?.megas.length) return `${tagName(ctx, c.tag)} has no Mega Evolution to track`;
+      if (!(c.tag.startsWith('you:') ? byId(key(c.tag))?.mega : ctx.opps.find((o) => o.tag === c.tag)?.info.meta?.megas.length)) return `${tagName(ctx, c.tag)} has no Mega Evolution to track`;
       markMega(b, c.tag, true);
       return null;
     case 'in': return sendIn(b, side(c.tag), key(c.tag), c.out ? key(c.out) : null);

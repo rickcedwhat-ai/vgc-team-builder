@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, rankPlans, calcStats, speedOf, withStatus, typeHoles } from '../public/battle.js';
-import { ours, theirs, roster, plan } from './fixtures.mjs';
+import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
   assert.equal(effectiveness('Rock', ['Fire', 'Flying']), 4);
@@ -82,33 +82,33 @@ test('our own sand makes Mega Steelix win vs Arcanine (Sand Force), so it must n
 
 const evalAll = (opps) => {
   const theirTeam = opps.map(theirs);
-  const evals = roster.team.plans.map((p) => evaluatePlan(p.slots.map(ours), theirTeam));
+  const evals = PLANS.map((p) => evaluatePlan(p.slots.map(ours), theirTeam));
   return { evals, order: rankPlans(evals) };
 };
 
 test('lead order counts: vs Fake Out + sun leads, leading Gliscor beats leading Whimsicott with the same four', () => {
   const { evals } = evalAll(['Incineroar', 'Torkoal', 'Tinkaton', 'Rillaboom', 'Sinistcha', 'Garchomp']);
-  const steel = evals[roster.team.plans.indexOf(plan('Steel'))];
-  const sun = evals[roster.team.plans.indexOf(plan('Sun'))];
+  const steel = evals[PLANS.indexOf(plan('Steel'))];
+  const sun = evals[PLANS.indexOf(plan('Sun'))];
   assert.ok(sun.score > steel.score, `sun ${sun.score} vs steel ${steel.score}`);
 });
 
 test('only one best fit even when two plans bring the same four', () => {
   const { order } = evalAll(['Volcarona', "Sirfetch'd", 'Steelix', 'Drampa', 'Tauros', 'Scovillain']);
-  assert.equal(order.length, roster.team.plans.length);
+  assert.equal(order.length, PLANS.length);
   assert.equal(new Set(order).size, order.length);
 });
 
 test('exactly one best fit, and every plan gets reasons for each opponent', () => {
   const { evals, order } = evalAll(['Charizard', 'Steelix', 'Whimsicott', 'Gengar', 'Drampa', 'Azumarill']);
-  assert.equal(new Set(order).size, roster.team.plans.length);
+  assert.equal(new Set(order).size, PLANS.length);
   for (const e of evals) assert.equal(e.rows.length, 6);
 });
 
 test('vs the Mega Gengar / Charizard team (the Nov 10 loss), Default with Tyranitar + Sylveon ranks first', () => {
   const { evals, order } = evalAll(['Charizard', 'Steelix', 'Whimsicott', 'Gengar', 'Drampa', 'Azumarill']);
-  assert.equal(roster.team.plans[order[0]].title, 'Default', `order: ${order.map((i) => roster.team.plans[i].title).join(' > ')}`);
-  const fighting = evals[roster.team.plans.indexOf(plan('Fighting'))];
+  assert.equal(PLANS[order[0]].title, 'Default', `order: ${order.map((i) => PLANS[i].title).join(' > ')}`);
+  const fighting = evals[PLANS.indexOf(plan('Fighting'))];
   assert.notEqual(fighting.rows.find((r) => r.o.name === 'Charizard').status, 'strong', 'Fighting/Ground has no clean Charizard answer');
   const gengar = evals[order[0]].rows.find((r) => r.o.name === 'Gengar');
   assert.equal(gengar.answers[0].p.name, 'Tyranitar');
@@ -203,4 +203,15 @@ test('Mega form: the 4-0 game Moonblast did ~35% to a Gyarados that never Mega E
   assert.ok(Math.abs(damage(whim, base, moonblast, {}) - 35) < 5);
   assert.ok(damage(whim, mega, moonblast, {}) > 50);
   assert.equal(theirs('Gyarados').ability, 'Mold Breaker'); // unmarked: most players Mega Evolve it
+});
+
+test('our Mega: Garchomp holding the Garchompite counts as Mega Garchomp (more Attack, less Speed, Sand Force)', () => {
+  const mega = ours('garchomp');
+  const base = ours('garchomp', 'base');
+  assert.deepEqual([mega.ability, mega.stats.atk, mega.stats.spe], ['Sand Force', 244, 144]);
+  assert.deepEqual([base.ability, base.stats.atk, base.stats.spe], ['Rough Skin', 200, 154]);
+  assert.equal(ours('tyranitar').ability, 'Sand Stream'); // has a Mega, but no stone held
+  const quake = mega.moves.find((m) => m.name === 'Earthquake');
+  const target = theirs('Kingambit');
+  assert.ok(damage(mega, target, quake, { weather: 'sand' }) > damage(mega, target, quake, {}) * 1.25);
 });

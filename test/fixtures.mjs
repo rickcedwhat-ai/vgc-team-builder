@@ -27,17 +27,21 @@ const MOVES = {
   Sandstorm: { type: 'Rock', cls: 'status', power: null },
 };
 
-export function ours(id) {
+// Mirrors the app: Mega when it holds a Mega Stone (form 'mega' / 'base' forces it).
+export function ours(id, form = null) {
   const p = roster.pokemon.find((x) => x.id === id);
   const b = p.current;
+  const stone = !!b.item && b.item !== 'Eviolite' && /ite( [XYZ])?$/.test(b.item);
+  const mega = p.mega && form !== 'base' && (form === 'mega' || stone) ? p.mega : null;
+  const ability = mega?.ability ?? b.ability;
   return {
     name: p.species,
-    types: p.types.filter(Boolean),
-    ability: b.ability,
+    types: (mega?.types ?? p.types).filter(Boolean),
+    ability,
     item: b.item,
-    stats: calcStats(p.baseStats, b.statPoints, b.nature),
-    endure: b.item === 'Focus Sash' || b.ability === 'Sturdy',
-    weather: WEATHER_ABILITIES[b.ability] ?? null,
+    stats: calcStats(mega?.baseStats ?? p.baseStats, b.statPoints, b.nature),
+    endure: b.item === 'Focus Sash' || ability === 'Sturdy',
+    weather: WEATHER_ABILITIES[ability] ?? null,
     moves: b.moves.filter(Boolean).map((name) => ({ name, priority: 0, ...MOVES[name] })),
   };
 }
@@ -65,4 +69,12 @@ export function theirs(name, form = null) {
   };
 }
 
-export const plan = (title) => roster.team.plans.find((p) => p.title.startsWith(title));
+// The lineups the plan tests were written against (Nov 10, before Garchomp), so editing the roster's plans doesn't break them.
+export const PLANS = [
+  { title: 'Default', slots: ['whimsicott', 'tyranitar', 'sylveon', 'arcanine'] },
+  { title: 'Fighting or Ground heavy', slots: ['whimsicott', 'sylveon', 'gliscor', 'arcanine'] },
+  { title: 'Steel, Electric or Fire heavy', slots: ['whimsicott', 'arcanine', 'gliscor', 'tyranitar'] },
+  { title: 'Water or Ice heavy', slots: ['whimsicott', 'sylveon', 'tyranitar', 'arcanine'] },
+  { title: 'Sun or Fake Out leads', slots: ['gliscor', 'arcanine', 'tyranitar', 'whimsicott'] },
+];
+export const plan = (title) => PLANS.find((p) => p.title.startsWith(title));

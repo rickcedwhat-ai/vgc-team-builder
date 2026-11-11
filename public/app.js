@@ -3062,6 +3062,9 @@ function applyNote(n) {
   }
   if (n.result) {
     if (b.step !== 'play' || !b.log.some((e) => !e.planned)) return null;
+    // A misread banner mid-battle would save it: unless a side is down all four (or someone forfeited), it's yours to log.
+    const down = (side) => b.fainted.filter((t) => t.startsWith(side)).length;
+    if (!n.forfeit && down('you:') < 4 && down('them:') < 4) return `The camera read "${n.result === 'win' ? 'won' : 'lost'}" with Pokémon still standing; if the battle is over, log the result yourself`;
     b.log = b.log.filter((e) => !e.planned);
     b.result = n.result;
     b.step = 'done';

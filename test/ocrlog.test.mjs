@@ -192,6 +192,7 @@ test('the WON!/LOST banners give the result (ours is on the left), once; the nex
   const banner = (text, x) => [line(text, x, 0.57), line('cedrick', 0.26, 0.85)];
   assert.deepEqual(notes([banner('WON!', 0.2), banner('LOST,', 0.55)]).map((n) => n.result), ['win']);
   assert.deepEqual(notes([[line('WOND,', 0.56, 0.6)]]).map((n) => n.result), ['loss']);
+  assert.deepEqual(notes([[line('lose', 0.69, 0.86)], [line('lose', 0.3, 0.5)]]).map((n) => n.result).filter(Boolean), []);
   const out = notes([
     [line('The battle has ended due to a forfeit.')],
     [line('You defeated ari_16!')],

@@ -192,9 +192,10 @@ const choosing = (lines) => lines.some((l) => /^fight$/i.test(l.text.trim()));
 function banner(lines) {
   for (const l of lines) {
     const t = l.text.trim();
-    if (t.length > 7) continue;
+    // The banners sit mid-height (the Close button's "lose" at the bottom read as one).
+    if (t.length > 7 || l.box[1] < 0.35 || l.box[1] > 0.75) continue;
     const won = /^w[o0]n/i.test(t);
-    if (!won && !/^l[o0]s/i.test(t)) continue;
+    if (!won && !/^l[o0]st/i.test(t)) continue;
     return won === l.box[0] < 0.45 ? 'win' : 'loss';
   }
   return null;

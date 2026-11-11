@@ -157,6 +157,17 @@ test('critical hit messages', () => {
   assert.deepEqual(out.map((n) => n.text), ['my garchomp rock slide their gengar 40%', 'their gengar crit', 'their gengar in', 'next']);
 });
 
+test('moves outside the usage lists read, and one message read two ways is one move', async () => {
+  const { namesFrom } = await import('../public/ocrlog.js');
+  const meta = { species: [{ name: 'Froslass', moves: [{ name: 'Ice Fang' }] }] };
+  const all = namesFrom(meta, { pokemon: [] }, ['Snowscape', 'Fire Fang', 'Ice Fang']);
+  assert.deepEqual(all.moves, ['Ice Fang', 'Snowscape', 'Fire Fang']);
+  const read = (frames) => notes(frames, all).map((n) => n.text).filter((t) => !t.endsWith(' in'));
+  assert.deepEqual(read([[line('The opposing Froslass used Snowscape!')]]), ['their froslass snowscape']);
+  assert.deepEqual(read([[line('The opposing Froslass used Fice Fang!')], [line('The opposing Froslass used Fire Fang!')]]), ['their froslass fire fang']);
+  assert.deepEqual(read([[line('The opposing Froslass used Fire Fang!')], [line('The opposing Froslass used Fice Fang!')]]), ['their froslass fire fang']);
+});
+
 test('a berry\'s banner: HP going up after it is the berry, not the hit', () => {
   const out = notes([
     [line('Go! Garchomp and Arcanine!')],

@@ -119,8 +119,10 @@ export function readMessage(text, names, nicks = new Set()) {
       if (e.mons.some((n) => !n)) return null;
     }
     if (e.move) {
+      const raw = clean(e.move);
       e.move = closest(e.move, names.moves);
       if (!e.move) return null;
+      Object.defineProperty(e, 'exact', { value: raw === e.move.toLowerCase() });
     }
     return e;
   }
@@ -173,13 +175,15 @@ export function readHp(lines, names, plates = [], nicks = new Set()) {
 }
 
 // The names a reader knows: every species and move in the meta and the roster (and our nicknames), and our max HP (HP = base + SP + 75).
-export function namesFrom(meta, roster) {
+// allMoves: every other move name, listed last so a misread as close to a common move reads as the common one.
+export function namesFrom(meta, roster, allMoves = []) {
   const maxHp = (p) => p.baseStats.hp + (p.current?.statPoints?.hp ?? 0) + 75;
   return {
     species: [...new Set([...meta.species.map((s) => s.name), ...roster.pokemon.flatMap((p) => [p.species, p.nickname].filter(Boolean))])],
     moves: [...new Set([
       ...meta.species.flatMap((s) => s.moves.map((m) => m.name)),
       ...roster.pokemon.flatMap((p) => [...(p.current?.moves ?? []), ...(p.target?.moves ?? [])]),
+      ...allMoves,
     ])],
     maxHp: Object.fromEntries(roster.pokemon.filter((p) => p.baseStats).flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, maxHp(p)]))),
   };
@@ -247,7 +251,20 @@ export function createReader(names) {
     fainted.clear();
     residual.clear();
   };
+  let lastExact = false;
   const add = (e) => {
+    const { exact } = e;
+    // One message read two ways in a row ("Fice Fang", then "Fire Fang"): the exact read is the move.
+    const prev = events.at(-1);
+    if (e.kind === 'move' && prev?.kind === 'move' && prev.them === e.them && prev.mon === e.mon && prev.move !== e.move && exact !== lastExact) {
+      if (exact) {
+        prev.move = e.move;
+        last = JSON.stringify(prev);
+        lastExact = true;
+      }
+      return;
+    }
+    if (e.kind === 'move') lastExact = !!exact;
     const key = JSON.stringify(e);
     // "Get ready to battle …" stays up for a few frames and the name reads a little differently each time.
     if (key === last || (e.kind === 'newbattle' && lastKind === 'newbattle') || (e.kind === 'result' && ended)) return;

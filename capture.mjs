@@ -7,6 +7,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createReader, namesFrom, notesFrom } from './public/ocrlog.js';
 import { createPreviewTracker, createSpriteMatcher, speciesIcons } from './preview.mjs';
+import { moveNames } from './movenames.mjs';
 
 const LIVE_MS = 10_000;
 const PIC_EVERY_MS = 2_000;
@@ -26,7 +27,7 @@ export function createCapture({ root, dataFile }) {
 
   async function names() {
     const meta = JSON.parse(await readFile(path.join(root, 'public', 'meta.json'), 'utf8'));
-    return namesFrom(meta, JSON.parse(await readFile(dataFile, 'utf8')));
+    return namesFrom(meta, JSON.parse(await readFile(dataFile, 'utf8')), await moveNames(root));
   }
 
   // Team preview: their six from the sprites, our four from Preparing for Battle (see preview.mjs).

@@ -1904,6 +1904,25 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   return out;
 }
 
+// One of ours on the field holds its Mega Stone and nobody on our side has Mega Evolved yet.
+function megaReminder(ctx, ours, live = true) {
+  const b = ctx.b;
+  if (b.mega.some((t) => t.startsWith('you:')) || b.editing) return '';
+  const moved = new Set(b.log.filter((e) => e.turn === b.turn && !e.planned).map((e) => e.by));
+  const ready = ours.filter((m) => m.p.mega && isMegaStone(buildFor(m.p).item) && hpOf(m.tag) > 0 && !moved.has(m.tag) && !(b.cameIn ?? []).includes(m.tag));
+  if (!ready.length) return '';
+  const m = ready[0];
+  const mega = m.p.mega;
+  const spe = [ourFighter(m.p, 'base').stats.spe, ourFighter(m.p, 'mega').stats.spe];
+  return `
+    <div class="mega-now">
+      <span class="mega-spark">✦</span>
+      <div><b>Mega Evolve ${esc(m.p.nickname || m.p.species)} this turn${ready.length > 1 ? ` <i>(or ${nameList(ready.slice(1).map((x) => esc(x.p.nickname || x.p.species)))}: only one per battle)</i>` : ''}</b>
+        <small>Turn it on before picking its move: ${esc(mega.ability)}, ${mega.types.map(esc).join('/')}${spe[0] !== spe[1] ? `, Speed ${spe[0]} → ${spe[1]}` : ''}.</small></div>
+      ${live ? `<button class="small" data-bt-mega="${esc(m.tag)}" title="Mark it as Mega Evolved (the camera does this by itself)">It Mega Evolved</button>` : ''}
+    </div>`;
+}
+
 function turnOne(ctx, leads) {
   const ours = ctx.mine.slice(0, 2);
   const theirs = ctx.opps.filter((o) => leads.includes(o.key) && o.f);
@@ -1919,6 +1938,7 @@ function turnOne(ctx, leads) {
   return `
     <section class="card turn1-card">
       <h3>Turn 1: ${ours.map((m) => esc(m.f.name)).join(' + ')} vs ${theirs.map((o) => esc(o.f.name)).join(' + ')}</h3>
+      ${megaReminder(ctx, ours, false)}
       <div class="t1-grid">
         <div>
           <ul class="t1-advice">${turnOneAdvice(ctx, ours, theirs).map((s) => `<li>${s}</li>`).join('')}</ul>
@@ -2368,6 +2388,7 @@ function stepPlay(ctx) {
             : cameraOn() ? '' : `<button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>`}
         </span>
       </div>
+      ${megaReminder(ctx, oursOn)}
       ${cameraBox(ctx)}
       ${quickBox(ctx)}
       <div class="turn-grid">

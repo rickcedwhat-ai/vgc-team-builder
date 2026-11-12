@@ -61,6 +61,25 @@ export function resolveMon(raw, names, nicks = new Set()) {
 
 // Something that can be a nickname: up to 12 letters, digits and spaces.
 const NICK = /^[A-Za-z0-9][A-Za-z0-9 .'-]{0,11}$/;
+// A name as a nickname: without a title from a mark ("Sheik the Kalos Champion", "Hanzo, the Peckish") or stray
+// marks after it ("AUW/I-").
+const asNick = (raw) => {
+  const n = String(raw).replace(/,?\s+the\s+.*$/i, '').match(/^[^A-Za-z0-9]*([A-Za-z0-9][A-Za-z0-9 .'-]*)/)?.[1].replace(/[ .'-]+$/, '');
+  return n && NICK.test(n) ? n : null;
+};
+
+// The species a Mega Stone belongs to: "Absolite Z" → Absol, "Greninjite" → Greninja, "Charizardite X" → Charizard.
+export function stoneSpecies(stone, species) {
+  const stem = clean(stone).replace(/ite(?: [xyz])?$/, '');
+  if (stem.length < 3) return null;
+  let best = null;
+  for (const s of species.filter((n) => !n.includes('-'))) {
+    const n = s.toLowerCase();
+    const d = Math.min(lev(stem, n), lev(stem, n.slice(0, -1)) + 1);
+    if (!best || d < best.d) best = { s, d };
+  }
+  return best && best.d <= Math.max(1, Math.floor(stem.length / 4)) ? best.s : null;
+}
 
 const MON = String.raw`(?:(the opposing) )?(.+?)`;
 const mon = (re, make) => [new RegExp(`^${MON}${re}`, 'i'), (m) => ({ them: !!m[1], mon: m[2], ...make(m) })];
@@ -86,6 +105,8 @@ const MESSAGES = [
   [/^(?:you withdrew (.+?)|come back,? (.+?)|(.+?),? come back)\W*$/i, (m) => ({ kind: 'out', them: false, mons: [m[1] ?? m[2] ?? m[3]] })],
   [/s[eé][nh]t[\s-]*o?u?t\s*(.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/\s+and\W*\s+/i) })],
   [/^.+? withdrew (.+?)\W*$/i, (m) => ({ kind: 'out', them: true, mons: [m[1]] })],
+  // "The opposing Sheik's Absolite Z is reacting to Lyra's Omni Ring!": the stone names the species.
+  [/^(?:(the opposing) )?(.+?)['’]s (\S+?ite(?: [XYZ])?) is reacting/i, (m) => ({ kind: 'identify', them: !!m[1], mon: m[2], stone: m[3] })],
   // Dragon Tail, Circle Throw, Roar, Whirlwind: "Sylveon was dragged out!"
   [/^(?:(the opposing) )?(.+?) was dragged out/i, (m) => ({ kind: 'in', them: !!m[1], mons: [m[2]] })],
   [/^get ready to battle (.+?)\W*$/i, (m) => ({ kind: 'newbattle', opponent: m[1] })],
@@ -109,7 +130,8 @@ const MESSAGES = [
   ...STATUS_MESSAGES.map(([re, status]) => mon(re, () => ({ kind: 'status', status }))),
   mon(' used (.+?)\\W*$', (m) => ({ kind: 'move', move: m[3] })),
   mon(' fainted', () => ({ kind: 'faint' })),
-  mon(' (?:has )?mega evolved', () => ({ kind: 'mega' })),
+  // "The opposing Sheik has Mega Evolved into Mega Absol!"
+  mon(' (?:has )?mega evolved(?: into mega (.+?)\\W*$)?', (m) => ({ kind: 'mega', ...(m[3] ? { into: m[3] } : {}) })),
   mon(' protected itself', () => ({ kind: 'protect' })),
   mon(' was damaged by the recoil', () => ({ kind: 'info', text: 'recoil' })),
   // HP that changes after these isn't the last move's doing.
@@ -117,7 +139,8 @@ const MESSAGES = [
     (m) => ({ kind: 'residual', cause: m[3] ? (m[3] === 'poison' ? 'poison' : 'burn') : m[4] ? 'sand' : 'item' })),
 ];
 
-// One battle message, or null. A name that isn't a species in a switch message is taken as a nickname and added to nicks.
+// One battle message, or null. A name that isn't a species in a switch message may be a nickname: it's in e.fresh
+// (the reader adds it to nicks once two frames agree).
 export function readMessage(text, names, nicks = new Set()) {
   // "The-opposing", "The apposing", "he opposing", "posing Swampert", "The opposing. Steelix", "•The opposing\"Steelix"
   const t = String(text).replace(/^\W*(?:t?he\W*[ao]p+|[ao]?p+)osing\W*/i, 'The opposing ').replace(/\s+/g, ' ').trim();
@@ -127,19 +150,40 @@ export function readMessage(text, names, nicks = new Set()) {
     const e = make(m);
     if (e.mon) {
       const raw = e.mon;
-      e.mon = resolveMon(raw, names, nicks);
-      // A move from a name that can't be read: the reader credits it to whoever on that side could have used it.
-      if (!e.mon && (e.kind !== 'move' || /opp?os/i.test(raw))) return null;
-      if (!e.mon) Object.defineProperty(e, 'unread', { value: raw });
+      e.mon = resolveMon(raw, names, nicks) ?? resolveMon(asNick(raw) ?? '', names, nicks);
+      // A name that can't be read: the reader decides (one of theirs we haven't seen by its nickname, or a garbled
+      // name of one out there).
+      const unread = e.kind === 'move' ? !/opp?os/i.test(raw) && raw : e.them && asNick(raw);
+      if (!e.mon && !unread) return null;
+      if (!e.mon) Object.defineProperty(e, 'unread', { value: unread });
     }
     if (e.mons) {
+      const fresh = [];
       e.mons = e.mons.map((n) => {
-        const found = resolveMon(n, names, nicks);
-        if (found || e.kind !== 'in' || !NICK.test(n.trim())) return found;
-        nicks.add(n.trim());
-        return n.trim();
+        const found = resolveMon(n, names, nicks) ?? resolveMon(asNick(n) ?? '', names, nicks);
+        const nick = !found && e.kind === 'in' && asNick(n);
+        if (!nick) return found;
+        // A misread of a nickname we know ("dmpal" for "Impa").
+        const known = [...nicks].filter((k) => nickLike(nick, k));
+        if (known.length === 1) return known[0];
+        fresh.push(nick);
+        return nick;
       });
+      // Names that would be new nicknames: the reader takes them once they read the same twice.
+      if (fresh.length) Object.defineProperty(e, 'fresh', { value: fresh });
+      // A message read while it's still being written ("Go! Whimsicott and Garch") reads again in full.
       if (e.mons.some((n) => !n)) return null;
+    }
+    // The species behind a nickname, from a Mega Stone or a Mega Evolution message (only theirs matter).
+    if (e.kind === 'identify') {
+      e.species = e.them ? stoneSpecies(e.stone, names.species) : null;
+      delete e.stone;
+      if (!e.species) return null;
+    }
+    if (e.into) {
+      const s = e.them && resolveMon(e.into, { species: names.species.filter((n) => !n.includes('-')) });
+      delete e.into;
+      if (s) e.species = s;
     }
     if (e.move) {
       const raw = clean(e.move);
@@ -308,10 +352,40 @@ export function createReader(names) {
     const could = [...field[them]].filter((m) => names.abilitiesOf?.[m]?.includes(ability));
     return could.length === 1 ? could[0] : null;
   };
+  // Names of theirs we couldn't place, and how many frames read them: a nickname reads the same in two.
+  const unplaced = new Map();
+  const twice = (nick) => {
+    const seen = (unplaced.get(nick) ?? 0) + 1;
+    unplaced.set(nick, seen);
+    return seen >= 2;
+  };
   const add = (e) => {
-    if (e.kind === 'move' && !e.mon) {
-      e.mon = mover(e);
+    if (e.fresh) {
+      if (!e.fresh.map(twice).every(Boolean)) return;
+      e.fresh.forEach((n) => nicks.add(n));
+    }
+    if (!e.mon && e.unread) {
+      const raw = e.unread;
+      const nick = e.them && asNick(raw);
+      // A garbled read of a nicknamed one out there ("Sheiky" for "Sheik").
+      const like = nick ? [...field[e.them]].filter((m) => nicks.has(m) && nickLike(nick, m)) : [];
+      if (like.length === 1) e.mon = like[0];
+      // With a spot of theirs unaccounted for, it's the one out there we haven't seen, by its nickname.
+      else if (nick && field.true.size < 2) {
+        if (!twice(nick)) return;
+        nicks.add(nick);
+        e.mon = nick;
+      } else if (e.kind === 'move') e.mon = mover(e);
       if (!e.mon) return;
+    }
+    if (e.kind === 'mega') {
+      // "…Mega Evolved into Mega Abs" and the full line: it Mega Evolves once a battle, with the species once it reads.
+      const start = events.findLastIndex((x) => x.kind === 'newbattle' || x.kind === 'preview');
+      const prev = events.slice(start + 1).findLast((x) => x.kind === 'mega' && x.them === e.them && x.mon === e.mon);
+      if (prev) {
+        if (!prev.species && e.species) prev.species = e.species;
+        return;
+      }
     }
     if (e.kind === 'ability') {
       const k = `${e.them}:${e.mon}:${e.ability}`;
@@ -339,7 +413,7 @@ export function createReader(names) {
     const key = JSON.stringify(e);
     // "Get ready to battle …" stays up for a few frames and the name reads a little differently each time.
     if (key === last || (e.kind === 'newbattle' && lastKind === 'newbattle') || (e.kind === 'result' && ended)) return;
-    if (e.them && e.mon && ['move', 'protect', 'status', 'mega', 'ability'].includes(e.kind)) implyIn(e.mon);
+    if (e.them && e.mon && ['move', 'protect', 'status', 'mega', 'ability', 'identify'].includes(e.kind)) implyIn(e.mon);
     last = key;
     lastKind = e.kind;
     if (e.kind === 'result') ended = true;
@@ -353,6 +427,7 @@ export function createReader(names) {
       flushed.clear();
       plates.length = 0;
       nicks.clear();
+      unplaced.clear();
       field.true.clear();
       field.false.clear();
     }
@@ -451,6 +526,9 @@ export function createReader(names) {
 //   "my garchomp stat atk-1", "their corviknight stat atk+1 def+1"; "camera blocked" ({ blocked: true }) when someone stands in front of the TV;
 //   { result: 'win' | 'loss', forfeit } when the battle ends, { newBattle: true, opponent } when the next one is found,
 //   { preview: [six species] } when team preview shows their team, { picks: [four ids] } when ours are locked in.
+// Clues to who a nickname of theirs is: { identify: species } on "their sheik is absol" (its Mega Stone reacting) and on
+// a Mega Evolution into a named Mega; a move's note has { move } and { effects: [{ them, mon, nick, eff }] } from
+// "It's super effective on …" ('super' | 'extremely' | 'not').
 // ids are stable (from the event's index; a double switch-in gives two). A move's note is final once a later move,
 // switch or the move menu follows it; it ends the turn ('next') when the move menu comes back after moves.
 export function notesFrom(events, nicks = new Set()) {
@@ -472,9 +550,14 @@ export function notesFrom(events, nicks = new Set()) {
     }
     const refs = [];
     if (e.kind === 'move') {
-      lastMove = { id, text: `${who(e, e.mon, refs)} ${e.move.toLowerCase()}`, final: false, refs };
+      lastMove = { id, text: `${who(e, e.mon, refs)} ${e.move.toLowerCase()}`, final: false, refs, move: e.move };
       notes.push(lastMove);
       moved = true;
+    } else if (e.kind === 'info' && /effective$/.test(e.text) && lastMove) {
+      // "It's super effective on the opposing Auru!": a clue to who a nickname is.
+      lastMove.effects = [...(lastMove.effects ?? []), { them: e.them, mon: e.mon, nick: nicks.has(e.mon), eff: e.text.split(' ')[0] }];
+    } else if (e.kind === 'identify') {
+      if (nicks.has(e.mon)) note(id, `${who(e, e.mon, refs)} is ${e.species.toLowerCase()}`, refs, { identify: e.species });
     } else if (e.kind === 'hp' && e.cause) {
       // Burn, sand or an item, on its own: "their torkoal 63% sand".
       note(id, `${who(e, e.mon, refs)} ${e.value}${e.unit} ${e.cause}`, refs);
@@ -483,7 +566,7 @@ export function notesFrom(events, nicks = new Set()) {
       if (lastMove && !self) lastMove.text += ` ${who(e, e.mon, lastMove.refs)} ${e.kind === 'protect' ? 'protected' : `${e.value}${e.unit}`}`;
     } else if (e.kind === 'faint') note(id, `${who(e, e.mon, refs)} ko`, refs);
     else if (e.kind === 'crit') note(id, e.mon ? `${who(e, e.mon, refs)} crit` : 'crit', refs);
-    else if (e.kind === 'mega') note(id, `${who(e, e.mon, refs)} mega`, refs);
+    else if (e.kind === 'mega') note(id, `${who(e, e.mon, refs)} mega`, refs, e.species && nicks.has(e.mon) ? { identify: e.species } : {});
     else if (e.kind === 'ability') note(id, `${who(e, e.mon, refs)} ability ${e.ability.toLowerCase()}`, refs, { ability: e.ability });
     else if (e.kind === 'status') note(id, `${who(e, e.mon, refs)} ${e.status ?? 'cured'}`, refs);
     else if (e.kind === 'boost' && e.stats.length) e.mons.forEach((m, k) => {

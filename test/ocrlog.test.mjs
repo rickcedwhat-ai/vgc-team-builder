@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closest, createReader, nickLike, notesFrom, ourHp, readMessage } from '../public/ocrlog.js';
+import { closest, createReader, nickLike, notesFrom, ourHp, readMessage, stoneSpecies } from '../public/ocrlog.js';
 import { parseClause } from '../public/quicklog.js';
 
 const names = {
@@ -91,7 +91,7 @@ test('the last move stays open until something else happens', () => {
   const reader = createReader(names);
   reader.push([line('Garchomp used Earthquake!')]);
   assert.deepEqual(notesFrom(reader.events), [
-    { id: 0, text: 'my garchomp earthquake', final: false, refs: [{ them: false, mon: 'Garchomp', nick: false }] },
+    { id: 0, text: 'my garchomp earthquake', final: false, refs: [{ them: false, mon: 'Garchomp', nick: false }], move: 'Earthquake' },
   ]);
 });
 
@@ -99,11 +99,10 @@ test('misread switch-ins, cut-off names and nicknames', () => {
   assert.deepEqual(readMessage('122Tsent out Charizardl', names), { kind: 'in', them: true, mons: ['Charizard'] });
   assert.deepEqual(readMessage('seht outGengar and Whimsico', names), { kind: 'in', them: true, mons: ['Gengar', 'Whimsicott'] });
   assert.deepEqual(readMessage('-Gol Garchomp and: Arcanine!"', names), { kind: 'in', them: false, mons: ['Garchomp', 'Arcanine'] });
-  const nicks = new Set();
-  assert.deepEqual(readMessage('ari_16 sent out Sparky!', names, nicks), { kind: 'in', them: true, mons: ['Sparky'] });
-  assert.ok(nicks.has('Sparky'));
-  assert.deepEqual(readMessage('The opposing Sparky used Shadow Ball!', names, nicks), { kind: 'move', them: true, mon: 'Sparky', move: 'Shadow Ball' });
-  const out = notes([[line('ari_16 sent out Sparky!')], [line('The opposing Sparky used Shadow Ball!')], [line('Communicating...')]]);
+  const e = readMessage('ari_16 sent out Sparky!', names);
+  assert.deepEqual([e, e.fresh], [{ kind: 'in', them: true, mons: ['Sparky'] }, ['Sparky']]);
+  assert.deepEqual(readMessage('The opposing Sparky used Shadow Ball!', names, new Set(['Sparky'])), { kind: 'move', them: true, mon: 'Sparky', move: 'Shadow Ball' });
+  const out = notes([[line('ari_16 sent out Sparky!')], [line('ari_16 sent out Sparky!')], [line('The opposing Sparky used Shadow Ball!')], [line('Communicating...')]]);
   assert.deepEqual(out.map((n) => n.text), ['their sparky in', 'their sparky shadow ball', 'next']);
   assert.deepEqual(out[0].refs, [{ them: true, mon: 'Sparky', nick: true }]);
 });
@@ -322,4 +321,40 @@ test('a garbled nickname reads like the one it is, not like others', () => {
   assert.ok(!nickLike('ujny', 'AUW'));
   assert.ok(!nickLike('El Sapo', 'aquafalo'));
   assert.ok(!nickLike('--', 'AUW'));
+});
+
+test('nicknames: titles from marks, misreads of known ones, one-frame misreads, ones we never saw come out', () => {
+  const n = { ...names, species: [...names.species, 'Absol', 'Indeedee-F', 'Armarouge', 'Sneasler', 'Greninja'], moves: [...names.moves, 'Psycho Cut', 'Helping Hand', 'Close Combat', 'Expanding Force', 'Earth Power'] };
+  const twice = (text) => [[line(text)], [line(text)]];
+  const out = notes([
+    ...twice('Lyra sent out Lefte and Sheik the Kalos Champion!'),
+    [line('Go! Garchomp and Arcanine!')],
+    ...twice("The opposing Sheik's Absolite Z is reacting to Lyra's Omni Ring!"),
+    [line('The opposing Sheik has Mega Evolved into Mega Abs')],
+    [line('The opposing Sheik has Mega Evolved into Mega Absol!')],
+    [line('The opposing Sheik used Psycho Cut!')],
+    [line('The opposing Sheik fainted!')],
+    // One frame of a misread name is not a Pokémon; two of a misread of a known one is that one.
+    [line('Lyra sent out ujny)')],
+    ...twice('Lyra sent out Auru!'),
+    [line('Lyra sent outAurv!')],
+    [line('Garchomp used Earth Power!')],
+    [line("It's super effective on the opposing Auru!")],
+    [line('The opposing Auru used Expanding Force!')],
+    [line('The opposing Auru fainted!')],
+    // Its switch-in went unread: a name that acts with a spot of theirs open is that one.
+    [line('The opposing Impa used Close Combat!')],
+    [line('The opposing Impa used Close Combat!')],
+    [line('The opposing Greninja\'s Greninjite is reacting to =7\'s Omni Ring!')],
+  ], n);
+  assert.deepEqual(out.map((x) => x.text), [
+    'their lefte in', 'their sheik in', 'my garchomp in', 'my arcanine in', 'their sheik is absol', 'their sheik mega', 'their sheik psycho cut',
+    'their sheik ko', 'their auru in', 'my garchomp earth power', 'their auru expanding force', 'their auru ko', 'their impa in', 'their impa close combat',
+  ]);
+  assert.deepEqual(out.filter((x) => x.identify).map((x) => [x.text, x.identify]), [['their sheik is absol', 'Absol'], ['their sheik mega', 'Absol']]);
+  assert.deepEqual(out.find((x) => x.move === 'Earth Power').effects, [{ them: true, mon: 'Auru', nick: true, eff: 'super' }]);
+  assert.ok(out.filter((x) => x.text.startsWith('their impa')).every((x) => x.refs[0].nick));
+  assert.equal(stoneSpecies('Charizardite X', ['Charizard', 'Charmander']), 'Charizard');
+  assert.equal(stoneSpecies('Frosassite', ['Froslass', 'Frosmoth']), 'Froslass');
+  assert.equal(stoneSpecies('Lucarionite', ['Lucario']), 'Lucario');
 });

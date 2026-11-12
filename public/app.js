@@ -5,6 +5,7 @@ import {
 } from './battle.js';
 import { parseClause } from './quicklog.js';
 import { nickLike } from './ocrlog.js';
+import { nickOdds, pickNick } from './nicknames.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
 const MAX_SP_TOTAL = 66;
@@ -3156,17 +3157,95 @@ function unnamed(n) {
   return r ? { side: r.them ? 'them' : 'you', nick: r.mon } : null;
 }
 
-// An ability popup from a nickname nobody has named: the one of their team not named yet that can have it.
-function nickFromAbility(n) {
-  const ask = n.ability && unnamed(n);
-  if (!ask || ask.side !== 'them') return;
+// What a note tells about who their nicknamed ones are, kept in battle.nickClues ({ 'them:<nick>': [clue…] }, each
+// with the note's id so a note read again adds nothing): its Mega Stone or Mega Evolution, its moves and abilities,
+// and how effective our moves were on it.
+function nickClues(n) {
   const b = state.data.battle;
-  const named = new Set(Object.values(b.nicknames ?? {}));
-  const can = state.data.opponent.filter((name) => {
-    const m = metaFor(name);
-    return !named.has(name) && m && [...m.abilities.map((a) => a.name), ...m.megas.map((x) => x.ability)].includes(n.ability);
-  });
-  if (can.length === 1) b.nicknames = { ...b.nicknames, [`them:${ask.nick}`]: can[0] };
+  const add = (nick, clue) => {
+    const k = `them:${nick}`;
+    const list = b.nickClues?.[k] ?? [];
+    if (list.some((c) => c.id === clue.id)) return;
+    b.nickClues = { ...b.nickClues, [k]: [...list, clue] };
+  };
+  const actor = n.refs?.[0];
+  if (actor?.them && actor.nick) {
+    if (n.identify) add(actor.mon, { id: `${n.id}s`, species: n.identify });
+    if (n.move) add(actor.mon, { id: `${n.id}m`, move: n.move });
+    if (n.ability) add(actor.mon, { id: `${n.id}a`, ability: n.ability });
+  }
+  for (const [i, x] of (n.effects ?? []).entries()) {
+    if (!x.them || !x.nick || actor?.them) continue;
+    const m = battleCtx().mine.find((o) => o.p.id === ourId(actor.mon));
+    const mv = m?.f.moves.find((v) => v.name === n.move);
+    if (mv) add(x.mon, { id: `${n.id}e${i}`, eff: x.eff, type: moveType(m.f, mv), move: n.move });
+  }
+}
+
+// Their team as nickname candidates: types of each form, abilities, usual moves.
+function nickCandidate(name) {
+  const m = metaFor(name);
+  if (!m) return null;
+  return {
+    name,
+    forms: [m.types, ...(m.megas ?? []).map((x) => x.types)],
+    abilities: [...m.abilities.map((a) => a.name), ...(m.megas ?? []).map((x) => x.ability)],
+    moves: m.moves,
+    usage: m.usage,
+  };
+}
+
+// Who a nickname of theirs could be: their team, less the ones that are someone else.
+function nickOptions(key) {
+  const b = state.data.battle;
+  const now = b.nicknames?.[key];
+  const others = new Set(Object.entries(b.nicknames ?? {}).filter(([k]) => k !== key && k.startsWith('them:')).map(([, v]) => v));
+  const present = new Set([...b.field.them, ...b.fainted, ...b.log.flatMap((e) => [e.by, e.target]), ...Object.keys(b.hp)]
+    .filter((t) => t?.startsWith('them:')).map((t) => t.slice(5)));
+  return state.data.opponent.filter((s) => s === now || (!others.has(s) && !present.has(s))).map(nickCandidate).filter(Boolean);
+}
+
+// Name a nickname of theirs from its clues: a guess (battle.nickGuess) until a Mega Stone, a Mega Evolution, the
+// clues leaving only one, or you say so. A guess that changes renames it everywhere in the battle.
+function guessNick(nick) {
+  const b = state.data.battle;
+  const key = `them:${nick}`;
+  const clues = b.nickClues?.[key] ?? [];
+  const now = b.nicknames?.[key];
+  const sure = clues.find((c) => c.species);
+  if (now && !b.nickGuess?.[key] && (!sure || sure.species === now)) return;
+  const odds = nickOdds(clues, nickOptions(key));
+  const pick = pickNick(odds, now);
+  if (!pick) return;
+  if (now && now !== pick) renameTheirs(b, now, pick);
+  b.nicknames = { ...b.nicknames, [key]: pick };
+  const guess = { ...b.nickGuess };
+  if (sure || (odds.length === 1 && clues.length)) delete guess[key];
+  else guess[key] = true;
+  b.nickGuess = guess;
+}
+
+// One of theirs was logged as the wrong species: move everything it did to the right one.
+function renameTheirs(b, from, to) {
+  const json = JSON.stringify({ ...b, nicknames: undefined }).split(`"them:${from}"`).join(`"them:${to}"`);
+  const next = JSON.parse(json);
+  const plain = (list) => list?.map((x) => (x === from ? to : x));
+  next.field.them = plain(next.field.them);
+  next.leads = plain(next.leads);
+  next.seen = plain(next.seen);
+  for (const s of next.snapshots ?? []) if (s.field) s.field.them = plain(s.field.them);
+  Object.assign(b, next, { nicknames: b.nicknames });
+}
+
+// You said who a nickname is.
+function confirmNick(key, name) {
+  const b = state.data.battle;
+  const now = b.nicknames?.[key];
+  if (now && now !== name && key.startsWith('them:')) renameTheirs(b, now, name);
+  b.nicknames = { ...b.nicknames, [key]: name };
+  const guess = { ...b.nickGuess };
+  delete guess[key];
+  b.nickGuess = guess;
 }
 
 // A nickname nobody has named that reads like one already named ("AD" for "AUW"): the one it's like, if only one is,
@@ -3189,8 +3268,9 @@ async function autoLog(notes) {
     ready.push(n);
   }
   for (const n of ready) {
-    nickFromAbility(n);
     nickFromKnown(n);
+    nickClues(n);
+    for (const r of [...(n.refs ?? []), ...(n.effects ?? [])]) if (r.them && r.nick) guessNick(r.mon);
   }
   const stop = ready.findIndex(unnamed);
   state.camera.ask = stop < 0 ? null : unnamed(ready[stop]);
@@ -3468,18 +3548,41 @@ function nameNick(value) {
     if (!s) return toast(`No Pokémon called ${value}`);
     name = s.name;
   }
-  b.nicknames = { ...b.nicknames, [`${ask.side}:${ask.nick}`]: name };
+  confirmNick(`${ask.side}:${ask.nick}`, name);
   state.camera.ask = null;
   markEdited();
   requestRender();
   pollCamera();
 }
 
+// Nicknames of theirs named by a guess: what it's going on, and a tap to say who it really is (logging goes on).
+function nickGuesses() {
+  const b = state.data.battle;
+  const keys = Object.keys(b.nickGuess ?? {}).filter((k) => b.nicknames?.[k]);
+  return keys.map((key) => {
+    const now = b.nicknames[key];
+    const clues = b.nickClues?.[key] ?? [];
+    const why = [
+      ...new Set(clues.filter((c) => c.move && !c.eff).map((c) => `used ${c.move}`)),
+      ...clues.filter((c) => c.eff).map((c) => `${c.move} was ${c.eff === 'not' ? 'not very' : c.eff} effective`),
+      ...clues.filter((c) => c.ability).map((c) => `has ${c.ability}`),
+    ];
+    const odds = nickOdds(clues, nickOptions(key)).map((o) => o.name);
+    const rest = [...odds, ...nickOptions(key).map((c) => c.name)].filter((n, i, all) => n !== now && all.indexOf(n) === i);
+    return `
+      <div class="cam-ask cam-guess">
+        <b>“${esc(key.slice(5))}” looks like ${esc(now)}</b>
+        <span class="muted">${why.length ? `It ${esc(why.join(', '))}.` : 'Nothing to go on yet: their most used one left.'} Logged as ${esc(now)} until something shows otherwise.</span>
+        <span class="cam-ask-row"><button class="small primary" data-nick-fix="${esc(key)}" data-name="${esc(now)}">It is ${esc(now)}</button>${rest.map((n) => `<button class="small" data-nick-fix="${esc(key)}" data-name="${esc(n)}"${odds.includes(n) ? '' : ' title="Doesn\'t fit what it did"'}>${esc(n)}</button>`).join('')}</span>
+      </div>`;
+  }).join('');
+}
+
 // The camera read a nickname it can't place: logging waits for an answer.
 function nickAsk() {
   const { ask } = state.camera;
-  if (!ask) return '';
-  return `
+  if (!ask) return nickGuesses();
+  return nickGuesses() + `
       <div class="cam-ask">
         <b>Who's “${esc(ask.nick)}”?</b> <span class="muted">${ask.side === 'them' ? 'Their' : 'Your'} Pokémon has a nickname. Logging waits here until you say.</span>
         ${ask.side === 'them'
@@ -3492,7 +3595,7 @@ function nickAsk() {
 function cameraBox() {
   const { live, blocked, notes, failed } = state.camera;
   const reading = notes.filter((n) => !n.final);
-  if (!live && !failed.length && !state.camera.ask) return '';
+  if (!live && !failed.length && !state.camera.ask && !Object.keys(state.data.battle.nickGuess ?? {}).length) return '';
   return `
     <div class="cam">
       <div class="cam-head"><b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small></div>
@@ -3578,6 +3681,11 @@ function battleClick(t) {
     return true;
   } else if (d.camNick !== undefined) {
     nameNick(d.camNick || document.querySelector('[data-key="cam-nick"]')?.value.trim());
+    return true;
+  } else if (d.nickFix !== undefined) {
+    confirmNick(d.nickFix, d.name);
+    markEdited();
+    requestRender();
     return true;
   } else if (d.camDoubt !== undefined) {
     answerDoubt(Number(d.camDoubt), d.name);
@@ -4189,7 +4297,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-bt-info], [data-bt-view], [data-battle-result], [data-cam-nick], [data-cam-doubt], [data-cam-other]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-bt-info], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();

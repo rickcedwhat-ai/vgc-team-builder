@@ -3,7 +3,7 @@
 //
 // mons: [{ tag, side: 'you' | 'them', names: [species, nickname...], field: bool, moves: [move names] }]
 // A clause becomes one of:
-//   { kind: 'move', by, move, known, target, hp: [{ tag, value, unit: 'pct' | 'raw' | null, drop }], miss }
+//   { kind: 'move', by, move, known, target, hp: [{ tag, value, unit: 'pct' | 'raw' | null, drop }], miss, spread? }
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
 //   { kind: 'hp', tag, hp: [...], cause? ('sand' | 'burn' | 'poison' | 'item': not a move's damage) }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
 //   { kind: 'weather' | 'terrain', value } (value null = it ended)   { kind: 'crit', tag? } (the last move crit it, or its target)
@@ -227,6 +227,8 @@ export function parseClause(text, live) {
     i++;
   }
   const out = { text, kind: 'move', by: who.tag, move, known, target: target?.tag ?? null, hp, miss, ambiguous };
+  // HP on two Pokémon besides the user: it hit both (a spread move, even one we don't know).
+  if (new Set(hp.map((h) => h.tag).filter((t) => t && t !== who.tag)).size > 1) out.spread = true;
   if (unread.length) out.unread = unread.join(' ');
   return out;
 }

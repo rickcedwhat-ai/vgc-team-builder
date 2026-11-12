@@ -103,6 +103,8 @@ test('unknown moves are kept as typed, unknown Pokémon are errors', () => {
   assert.deepEqual([c.move, c.known], ['Calm Mind', false]);
   const b = parseClause('their glimmora blizzard my gliscor 100hp my whimsicott 0hp', mons);
   assert.deepEqual([b.move, b.target, b.hp.map((h) => h.tag)], ['Blizzard', 'you:gliscor', ['you:gliscor', 'you:whimsicott']]);
+  assert.equal(b.spread, true, 'HP on two of ours: it hit both');
+  assert.equal(parseClause('my arcanine extreme speed my arcanine 171hp their glimmora 0%', mons).spread, undefined, 'its own HP is not a second target');
   assert.match(parseClause('zzz protect', mons).error, /Who's/);
   assert.match(parseClause('sylv', mons).error, /What did/);
 });

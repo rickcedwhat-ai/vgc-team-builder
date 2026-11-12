@@ -1,7 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm,
+  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { matchScore, norm as normQuery, parseClause, splitClauses } from './quicklog.js';
 
@@ -1566,6 +1566,9 @@ const duelCtx = (ctx, m, o) => ({
 const ourSpe = (ctx, m) => speedOf(m.f, ctx.tw);
 const theirSpe = (ctx, o) => speedOf(o.f, ctx.ttw);
 const goesFirst = (ctx, a, b) => (ctx.tr ? a < b : a > b);
+const fighterOf = (ctx, tag) => (ctx.mine.find((m) => m.tag === tag) ?? ctx.opps.find((o) => o.tag === tag))?.f ?? null;
+// Ours always; theirs once the game has shown it (an ability popup).
+const abilityKnown = (ctx, tag) => tag.startsWith('you:') || !!ctx.b.abilities?.[tag];
 const tagName = (ctx, tag) => ctx.mine.find((m) => m.tag === tag)?.f.name ?? ctx.opps.find((o) => o.tag === tag)?.info.name ?? tag.split(':').slice(1).join(':');
 
 function moveOf(ctx, tag, name) {
@@ -2559,13 +2562,16 @@ function insertAt(b) {
   return k;
 }
 
-// Could this logged move have hit that Pokémon? (Status moves and moves aimed elsewhere can't.)
+// Could this logged move have hit that Pokémon? (Status moves, moves aimed elsewhere and type immunities can't.)
+// e.spread: the camera saw a move we don't know yet hit more than one.
 function canHit(ctx, e, tag) {
   if (!e || e.by === tag) return false;
   if (e.dmg?.[tag]) return true;
   const mv = moveOf(ctx, e.by, e.move);
   if (mv?.cls === 'status' || NO_TARGET.has(e.move)) return false;
+  if (mv && !canAffect(fighterOf(ctx, e.by), fighterOf(ctx, tag), mv, abilityKnown(ctx, tag))) return false;
   if (e.target) return e.target === tag;
+  if (e.spread && !mv) return true;
   if (tag.slice(0, 3) === e.by.slice(0, 3)) return !!mv?.ally;
   return !!mv?.spread || needsTarget(ctx, e);
 }
@@ -2593,7 +2599,7 @@ function setEntryHp(b, e, tag, v) {
   if (before - v > 0) dmg[tag] = { drop: round2(before - v), left: v };
   else delete dmg[tag];
   e.dmg = dmg;
-  if (e.target === undefined && tag !== e.by && needsTarget(battleCtx(), e)) e.target = tag;
+  if (e.target === undefined && !e.spread && tag !== e.by && needsTarget(battleCtx(), e)) e.target = tag;
   b.hp[tag] = now;
   if (now === 0) faint(b, tag);
   else unfaint(b, tag);
@@ -2976,16 +2982,20 @@ function applyClause(b, c) {
     case 'terrain': b.terrain = c.value ? { kind: c.value, turns: b.terrain?.kind === c.value ? b.terrain.turns : TERRAIN_TURNS } : null; return null;
     default: {
       const e = logMove(b, c.by, c.move, true);
-      const spread = moveOf(ctx, c.by, c.move)?.spread;
-      if (c.target && !spread && c.target !== c.by) e.target = c.target;
+      const mv = moveOf(ctx, c.by, c.move);
+      if (c.spread && !mv) {
+        e.spread = true;
+        delete e.target;
+      } else if (c.target && !mv?.spread && !c.spread && c.target !== c.by) e.target = c.target;
       const foe = c.by.startsWith('you:') ? 'them' : 'you';
       const F = battleField(ctx);
+      const hitTags = c.hp.map((h) => h.tag).filter((t) => t && t !== c.by);
       for (const h of c.hp) {
         const tag = h.tag ?? e.target ?? (F[foe].length === 1 ? `${foe}:${F[foe][0]}` : null);
         if (!tag) return `Whose HP is ${h.value}? Put a name before the number`;
         // HP this move can't have caused (Trick Room, or read late after a partner's hit) goes on the move that could.
-        // Its own HP only stays on a damaging move (recoil).
-        const recoil = tag === e.by && moveOf(ctx, e.by, e.move)?.cls !== 'status';
+        // Its own HP only stays on a move that costs HP (recoil, Life Orb, contact into Rough Skin).
+        const recoil = tag === e.by && hurtsUser(fighterOf(ctx, e.by), mv, (hitTags.length ? hitTags : [e.target]).map((t) => t && fighterOf(ctx, t)));
         if (!recoil && !canHit(ctx, e, tag)) {
           setHp(b, tag, typedHp(ctx, tag, h, hpOf(tag)));
           continue;

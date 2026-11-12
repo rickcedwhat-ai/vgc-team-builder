@@ -114,6 +114,13 @@ const TYPE_ITEMS = {
   'Silver Powder': 'Bug', 'Hard Stone': 'Rock', 'Spell Tag': 'Ghost', 'Dragon Fang': 'Dragon', 'Black Glasses': 'Dark',
   'Metal Coat': 'Steel', 'Silk Scarf': 'Normal', 'Fairy Feather': 'Fairy',
 };
+// Halve the first super-effective hit of their type (Chilan: any Normal hit), then they're eaten.
+const RESIST_BERRIES = {
+  'Occa Berry': 'Fire', 'Passho Berry': 'Water', 'Wacan Berry': 'Electric', 'Rindo Berry': 'Grass', 'Yache Berry': 'Ice',
+  'Chople Berry': 'Fighting', 'Kebia Berry': 'Poison', 'Shuca Berry': 'Ground', 'Coba Berry': 'Flying', 'Payapa Berry': 'Psychic',
+  'Tanga Berry': 'Bug', 'Charti Berry': 'Rock', 'Kasib Berry': 'Ghost', 'Haban Berry': 'Dragon', 'Colbur Berry': 'Dark',
+  'Babiri Berry': 'Steel', 'Roseli Berry': 'Fairy', 'Chilan Berry': 'Normal',
+};
 // Moves whose listed power is 0 / variable, at a typical value.
 const POWER = { 'Heavy Slam': 100, 'Heat Crash': 100, 'Low Kick': 80, 'Grass Knot': 80, Eruption: 150, 'Water Spout': 150, 'Knock Off': 97 };
 const FIXED = { 'Seismic Toss': 50, 'Night Shade': 50 };
@@ -128,7 +135,7 @@ function intimidated(ability, physical) {
   return physical && !IGNORE_INTIMIDATE.has(ability) ? 2 / 3 : 1;
 }
 
-// Average damage as % of the defender's max HP. ctx: { weather, terrain }.
+// Average damage as % of the defender's max HP. ctx: { weather, terrain, firstHit } (firstHit: a resist berry is still there).
 export function damage(att, def, move, ctx = {}) {
   if (move.cls !== 'status') att = bladed(att);
   const w = WEATHER[ctx.weather];
@@ -161,6 +168,7 @@ export function damage(att, def, move, ctx = {}) {
   // Mirror Armor bounces our Intimidate back onto us.
   if (physical && att.ability === 'Intimidate' && def.ability === 'Mirror Armor') a *= 2 / 3;
   if (w?.guard && move.cls === w.guard.cls && def.types.includes(w.guard.type)) d *= 1.5;
+  if (!physical && def.item === 'Assault Vest') d *= 1.5;
   if (att.ability === 'Technician' && power <= 60) power *= 1.5;
   if (att.ability === 'Tough Claws' && physical) power *= 1.3;
   if (att.ability === 'Sand Force' && ctx.weather === 'sand' && ['Rock', 'Ground', 'Steel'].includes(type)) power *= 1.3;
@@ -176,8 +184,43 @@ export function damage(att, def, move, ctx = {}) {
   dmg *= 0.925 * stab * eff;
   if (att.item === 'Life Orb') dmg *= 1.3;
   if (att.item === 'Expert Belt' && eff > 1) dmg *= 1.2;
+  if (ctx.firstHit && RESIST_BERRIES[def.item] === type && (eff > 1 || type === 'Normal')) dmg *= 0.5;
   const hits = !move.hits ? 1 : typeof move.hits === 'number' ? move.hits : att.ability === 'Skill Link' ? move.hits[1] : 3;
   return (dmg * hits * 100) / def.stats.hp;
+}
+
+// Moves that cost the user HP when they're used (recoil, crash damage, Mind Blown, Steel Beam).
+const RECOIL_MOVES = new Set([
+  'Flare Blitz', 'Brave Bird', 'Double-Edge', 'Wood Hammer', 'Head Smash', 'Wild Charge', 'Volt Tackle', 'Take Down',
+  'Submission', 'Head Charge', 'Light of Ruin', 'Wave Crash', 'Chloroblast', 'Mind Blown', 'Steel Beam', 'High Jump Kick',
+  'Jump Kick', 'Supercell Slam', 'Struggle',
+]);
+// Physical moves that don't make contact (no Rough Skin, Iron Barbs or Rocky Helmet).
+const NON_CONTACT = new Set([
+  'Earthquake', 'Rock Slide', 'Stone Edge', 'Bulldoze', 'Rock Blast', 'Rock Tomb', 'Smack Down', 'Bullet Seed', 'Seed Bomb',
+  'Icicle Crash', 'Icicle Spear', 'Ice Shard', 'Gunk Shot', 'Poison Sting', 'Scale Shot', 'Dragon Darts', 'Precipice Blades',
+  'Thousand Arrows', 'Diamond Storm', 'Glacial Lance', 'Explosion', 'Self-Destruct', 'Pin Missile', 'Bone Rush', 'Bonemerang',
+  'Fling', 'Magnet Bomb', 'Egg Bomb', 'Sacred Fire', 'Pyro Ball', 'Beak Blast', 'Rage Fist', 'Tera Blast', 'Salt Cure',
+  'Spirit Shackle', 'Mountain Gale', 'Bitter Blade', 'Ivy Cudgel', 'Stone Axe', 'Ceaseless Edge', 'Dire Claw',
+]);
+const CONTACT_HURTS = new Set(['Rough Skin', 'Iron Barbs']);
+// Can this hit cost the user HP? Recoil moves, Life Orb, or contact into Rough Skin, Iron Barbs or a Rocky Helmet.
+// An unknown move (null) might.
+export function hurtsUser(user, move, targets = []) {
+  if (!move) return true;
+  if (move.cls === 'status') return false;
+  if (RECOIL_MOVES.has(move.name) || user?.item === 'Life Orb') return true;
+  return move.cls === 'physical' && !NON_CONTACT.has(move.name) && targets.some((t) => CONTACT_HURTS.has(t?.ability) || t?.item === 'Rocky Helmet');
+}
+
+// Can this move touch that Pokémon at all? Type immunities (with the defender's ability when it's known), Air Balloon,
+// -ate abilities (Pixilate Hyper Voice is Fairy) and Scrappy.
+export function canAffect(att, def, move, knownAbility = true) {
+  if (!move?.type || move.cls === 'status' || !def) return true;
+  const type = ATE_ABILITIES[att?.ability] && move.type === 'Normal' ? ATE_ABILITIES[att.ability] : move.type;
+  if (type === 'Ground' && def.item === 'Air Balloon' && move.name !== 'Thousand Arrows') return false;
+  if (att?.ability === 'Scrappy' && ['Normal', 'Fighting'].includes(type)) return effectiveness(type, def.types.filter((t) => t !== 'Ghost'), knownAbility ? def.ability : null) > 0;
+  return effectiveness(type, def.types, knownAbility ? def.ability : null) > 0;
 }
 
 const usable = (mon, ctx) => mon.moves.filter((m) => m.cls !== 'status' && !FIRST_TURN_ONLY.has(m.name) && !(SUN_ONLY.has(m.name) && ctx.weather !== 'sun'));
@@ -257,11 +300,13 @@ export function duel(us, them, ctx = {}) {
   const theirSpe = speedOf(them, ctx.theirTailwind);
   const ourHp = ctx.ourHp ?? 100;
   // pct: the first hit (into a Shield Forme Aegislash that hasn't attacked yet); later: once it has.
-  const hits = (att, def) => usable(att, ctx).map((m) => ({ m, pct: damage(att, def, m, ctx), later: damage(att, bladed(def), m, ctx) }));
+  // Both first-hit numbers count a resist berry, which is gone after that.
+  const firstCtx = { ...ctx, firstHit: true };
+  const hits = (att, def) => usable(att, ctx).map((m) => ({ m, pct: damage(att, def, m, firstCtx), laterFirst: damage(att, bladed(def), m, firstCtx), later: damage(att, bladed(def), m, ctx) }));
   const ours = hits(us, them);
   const theirs = hits(them, us);
   // The first hit on def: Disguise soaks it; Aegislash is still in Shield Forme if def hasn't moved yet.
-  const firstOn = (h, def, hp, movedFirst) => (!h ? 0 : def.ability === 'Disguise' && hp >= 100 && h.later > 0 ? DISGUISE_HIT : movedFirst ? h.pct : h.later);
+  const firstOn = (h, def, hp, movedFirst) => (!h ? 0 : def.ability === 'Disguise' && hp >= 100 && h.later > 0 ? DISGUISE_HIT : movedFirst ? h.pct : h.laterFirst);
   const outcome = (o, t) => {
     const op = o ? priorityOf(us, o.m, ctx.terrain) : 0;
     const tp = t ? priorityOf(them, t.m, ctx.terrain) : 0;

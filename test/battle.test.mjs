@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -173,6 +173,53 @@ test('orderClue: Grassy Glide from a Grassy Surge Pokémon is priority, not a Sp
   assert.ok(speedOf(rilla) < speedOf(chomp));
   assert.equal(orderClue({ mon: rilla, move: glide }, { mon: chomp, move: slide }), null);
   assert.ok(orderClue({ mon: { ...rilla, ability: 'Overgrow' }, move: glide }, { mon: chomp, move: slide }));
+});
+
+test('resist berries halve the first super-effective hit only; Assault Vest cuts special hits', () => {
+  const ttar = ours('tyranitar');
+  const star = theirs('Staraptor');
+  const cc = star.moves.find((m) => m.name === 'Close Combat');
+  const plain = { ...ttar, item: '' };
+  const chople = { ...ttar, item: 'Chople Berry' };
+  assert.ok(Math.abs(damage(star, chople, cc, { firstHit: true }) / damage(star, plain, cc) - 0.5) < 0.01);
+  assert.equal(damage(star, chople, cc), damage(star, plain, cc), 'eaten after the first hit');
+  const d = duel(chople, star);
+  assert.ok(d.theirHits >= 2 || damage(star, chople, cc, { firstHit: true }) < 100, 'the berry should let it take one Close Combat');
+  const sylv = ours('sylveon');
+  const voice = sylv.moves.find((m) => m.name === 'Hyper Voice');
+  const gar = theirs('Garchomp');
+  assert.ok(Math.abs(damage(sylv, { ...gar, item: 'Assault Vest' }, voice) / damage(sylv, { ...gar, item: '' }, voice) - 2 / 3) < 0.03);
+});
+
+test('hurtsUser: recoil, Life Orb and contact into Rough Skin cost HP; Earthquake does not', () => {
+  const chomp = ours('garchomp');
+  const arc = ours('arcanine');
+  const eq = chomp.moves.find((m) => m.name === 'Earthquake');
+  const blitz = arc.moves.find((m) => m.name === 'Flare Blitz');
+  const es = arc.moves.find((m) => m.name === 'Extreme Speed');
+  const theirChomp = { ...theirs('Garchomp'), ability: 'Rough Skin' };
+  assert.equal(hurtsUser(chomp, eq, [theirs('Tinkaton')]), false);
+  assert.equal(hurtsUser(chomp, eq, [theirChomp]), false, 'Earthquake makes no contact');
+  assert.equal(hurtsUser(arc, blitz, [theirs('Tinkaton')]), true);
+  assert.equal(hurtsUser(arc, es, [theirChomp]), true);
+  assert.equal(hurtsUser({ ...chomp, item: 'Life Orb' }, eq, []), true);
+  assert.equal(hurtsUser(chomp, null, []), true, 'a move we know nothing about might');
+});
+
+test('canAffect: Earthquake never touches Gliscor; Pixilate and Scrappy change who is immune', () => {
+  const chomp = ours('garchomp');
+  const eq = chomp.moves.find((m) => m.name === 'Earthquake');
+  assert.equal(canAffect(chomp, ours('gliscor'), eq), false);
+  assert.equal(canAffect(chomp, ours('arcanine'), eq), true);
+  assert.equal(canAffect(chomp, { ...ours('arcanine'), item: 'Air Balloon' }, eq), false);
+  const voice = { name: 'Hyper Voice', type: 'Normal', cls: 'special', power: 90 };
+  const gengar = theirs('Gengar');
+  assert.equal(canAffect({ ability: 'Pixilate' }, gengar, voice), true);
+  assert.equal(canAffect({ ability: 'Cute Charm' }, gengar, voice), false);
+  assert.equal(canAffect({ ability: 'Scrappy' }, gengar, { name: 'Double-Edge', type: 'Normal', cls: 'physical', power: 120 }), true);
+  const levitate = { ...theirs('Gengar'), types: ['Ghost', 'Poison'], ability: 'Levitate' };
+  assert.equal(canAffect(chomp, levitate, eq, false), true, 'a guessed Levitate does not rule a hit out');
+  assert.equal(canAffect(chomp, levitate, eq, true), false);
 });
 
 test('damageClue: much more or less damage than the usual set suggests', () => {

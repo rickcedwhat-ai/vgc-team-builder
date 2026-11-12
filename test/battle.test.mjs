@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -383,7 +383,7 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const pick = (xs, kind) => xs.find((x) => x.kind === kind);
 
   const spread = pick(synergies([quaker, flyer, fire]), 'spread');
-  assert.equal(spread.points, -0.25, 'Flying partner immune (+0.25), Fire partner weak (-0.5)');
+  assert.equal(spread.points, -0.12, 'Flying partner immune (+0.25), Fire partner weak (-0.5), at half weight');
   assert.match(spread.text, /Fire \(super-effective\).*Flyer is immune/);
 
   assert.equal(pick(synergies([flyer, fire]), 'support').points, 0.5, 'Fake Out next to a Tailwind setter');
@@ -392,18 +392,18 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const sander = mon('Sander', ['Rock'], [], { weather: 'sand' });
   const sash = mon('Sash', ['Grass'], [], { item: 'Focus Sash' });
   const force = mon('Force', ['Ground'], [], { ability: 'Sand Force' });
-  assert.equal(pick(synergies([sander, force]), 'weather').points, 0.5);
-  assert.equal(pick(synergies([sander, sash]), 'weather').points, -0.5, 'sand breaks a Focus Sash');
+  assert.equal(pick(synergies([sander, force]), 'weather').points, 0.25);
+  assert.equal(pick(synergies([sander, sash]), 'weather').points, -0.25, 'sand breaks a Focus Sash');
   const rainer = mon('Rainer', ['Water'], [], { weather: 'rain' });
-  assert.equal(pick(synergies([rainer, fire]), 'weather').points, -0.5, 'rain weakens a Fire attacker');
-  assert.equal(pick(synergies([sander, rainer]), 'weather').points, -0.5, 'two weathers undo each other');
+  assert.equal(pick(synergies([rainer, fire]), 'weather').points, -0.25, 'rain weakens a Fire attacker');
+  assert.equal(pick(synergies([sander, rainer]), 'weather').points, -0.25, 'two weathers undo each other');
 
   const grass = mon('Grass', ['Grass'], []);
   const bug = mon('Bug', ['Bug'], []);
   const them = mon('Them', ['Fire'], [{ name: 'Heat Wave', type: 'Fire', cls: 'special', power: 95, spread: true, pct: 80 }], { lead: 60 });
   const s = synergies([grass, bug], [them]);
-  assert.equal(pick(s, 'leadspread').points, -0.5, 'their likely lead spreads into both our leads');
-  assert.equal(pick(s, 'holes').points, -0.5, 'both weak to a type they carry');
+  assert.equal(pick(s, 'leadspread').points, -0.25, 'their likely lead spreads into both our leads');
+  assert.equal(pick(s, 'holes').points, -0.25, 'both weak to a type they carry');
   assert.equal(pick(synergies([grass, bug]), 'holes'), undefined, 'holes only count against a team that carries the type');
 
   const fast = (name, spe, moves = []) => mon(name, ['Normal'], moves, { stats: { spe } });
@@ -413,6 +413,23 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const fits = evaluatePlan(['garchomp', 'whimsicott', 'arcanine', 'sylveon'].map((id) => ours(id)), [theirs('Garchomp'), theirs('Incineroar')]);
   assert.ok(fits.synergy.length && fits.score === fits.rows.reduce((a, r) => a + r.points, 0) + fits.leads.reduce((a, l) => a + l.points, 0)
     + fits.notes.reduce((a, n) => a + (n.points ?? 0), 0) + fits.synergy.reduce((a, x) => a + x.points, 0), 'synergy points are in the plan score');
+});
+
+test('move habits: how often one of ours really uses a move, and Tailwind credit scaled by it', () => {
+  const log = (moves) => ({ turns: moves.map((move, i) => ({ turn: i + 1, by: 'you:glis', move })) });
+  const h = moveHabits([log(['Knock Off', 'Tailwind']), log(['Knock Off']), log(['High Horsepower']), { turns: [] }, log(['Protect'])], 'glis');
+  assert.equal(h.battles, 4, 'only battles where it made a move');
+  assert.equal(h.rates.Tailwind, (1 + 1) / (4 + 2));
+  assert.equal(usesMove({ habits: h }, 'Tailwind'), 1 / 3);
+  assert.equal(usesMove({ habits: h }, 'Earthquake'), 1 / 6, 'never used: smoothed, not zero');
+  assert.equal(usesMove({}, 'Tailwind'), 1, 'no logged battles: assume it does');
+
+  const lineup = ['whimsicott', 'tyranitar', 'sylveon', 'arcanine'].map((id) => ours(id));
+  const opps = ['Garchomp', 'Incineroar', 'Sneasler', 'Kingambit', 'Dragapult', 'Talonflame'].map((n) => theirs(n));
+  const sure = evaluatePlan(lineup, opps);
+  const rarely = evaluatePlan(lineup.map((p) => ({ ...p, habits: { battles: 10, rates: { Tailwind: 0.1 } } })), opps);
+  assert.ok(rarely.score < sure.score || !sure.rows.some((r) => r.status === 'tailwind'), 'a setter that rarely sets Tailwind earns less for it');
+  assert.ok(!rarely.rows.some((r) => r.status === 'tailwind'));
 });
 
 test('one Mega per battle: with two stones the lineup counts the better choice of Mega', () => {

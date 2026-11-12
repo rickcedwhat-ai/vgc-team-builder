@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
@@ -536,6 +536,13 @@ function ourMega(p, form = null) {
   return form === 'mega' || isMegaStone(buildFor(p).item) ? mega : null;
 }
 
+let habitsCache = { key: null, by: new Map() };
+function habitsOf(id) {
+  if (habitsCache.key !== state.data.updatedAt) habitsCache = { key: state.data.updatedAt, by: new Map() };
+  if (!habitsCache.by.has(id)) habitsCache.by.set(id, moveHabits(state.data.battles, id));
+  return habitsCache.by.get(id);
+}
+
 function ourFighter(p, form = null) {
   const b = buildFor(p);
   const mega = ourMega(p, form);
@@ -545,7 +552,7 @@ function ourFighter(p, form = null) {
     return i && { name, type: i.type, cls: i.cls, power: i.power, priority: i.priority ?? 0, spread: SPREAD_TARGETS.includes(i.target), ally: i.target === 'all-other-pokemon' };
   }).filter(Boolean);
   return {
-    id: p.id, name: p.nickname || p.species, types: mega ? mega.types.filter(Boolean) : defTypesOf(p), ability, item: b.item,
+    id: p.id, name: p.nickname || p.species, types: mega ? mega.types.filter(Boolean) : defTypesOf(p), ability, item: b.item, habits: habitsOf(p.id),
     stats: mega ? calcStats(mega.baseStats, b.statPoints, b.nature) : statsFor(p), moves,
     endure: b.item === 'Focus Sash' || ability === 'Sturdy', weather: WEATHER_ABILITIES[ability] ?? null, terrain: TERRAIN_ABILITIES[ability] ?? null,
   };

@@ -409,9 +409,23 @@ const worse = (a, b) => (!b ? a : a.win !== b.win ? (a.win ? b : a) : b.taken > 
 const duelForms = (p, o, c) => worse(duel(p, o, c), o.alt && duel(p, o.alt, c));
 const beatenBy = (o, p, c) => duel(o, p, c).win || !!(o.alt && duel(o.alt, p, c).win);
 
+// How often one of ours used each move, over the logged battles where it made a move: { battles, rates: { move: share } }.
+// Smoothed toward a coin flip ((used + 1) / (battles + 2)) so a couple of battles don't decide it.
+export function moveHabits(battles, id) {
+  const tag = `you:${id}`;
+  const acted = battles.map((b) => (b.turns ?? []).filter((e) => e.by === tag && !e.planned)).filter((es) => es.length);
+  const counts = {};
+  for (const es of acted) for (const m of new Set(es.map((e) => e.move))) counts[m] = (counts[m] ?? 0) + 1;
+  return { battles: acted.length, rates: Object.fromEntries(Object.entries(counts).map(([m, n]) => [m, (n + 1) / (acted.length + 2)])) };
+}
+// How likely a fighter is to use a move it carries: its habit (p.habits from moveHabits) if it has played, else 1.
+export const usesMove = (p, move) => (p.habits?.battles ? p.habits.rates[move] ?? 1 / (p.habits.battles + 2) : 1);
+
 // When they bring a Trick Room setter, each opponent scores half as it does under Trick Room (row.tr).
+// Tailwind counts as much as the most reliable setter actually sets it (usesMove); below half it doesn't count as an answer.
 export function evaluatePlan(lineup, opps, ctx = {}) {
-  const hasTailwind = lineup.some((p) => p.moves.some((m) => m.name === 'Tailwind'));
+  const twOdds = Math.max(0, ...lineup.filter((p) => p.moves.some((m) => m.name === 'Tailwind')).map((p) => usesMove(p, 'Tailwind')));
+  const hasTailwind = twOdds > 0;
   const setters = trickRoomSetters(opps);
   const judge = (o, trickRoom) => {
     const duels = lineup.map((p) => {
@@ -423,8 +437,10 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
     const answers = duels.filter((x) => x.d.win).sort((a, b) => a.d.taken - b.d.taken || a.d.ourHits - b.d.ourHits);
     const tailwind = duels.filter((x) => x.tw).sort((a, b) => a.tw.taken - b.tw.taken);
     const beats = duels.filter((x) => x.beaten).map((x) => x.p);
-    const status = answers[0]?.d.taken <= 50 ? 'strong' : answers.length ? 'answered' : tailwind.length ? 'tailwind' : 'open';
-    const points = (POINTS[status] ?? (beats.length >= 3 ? -5 : -3)) + (answers.length >= 2 ? 1 : 0);
+    let status = answers[0]?.d.taken <= 50 ? 'strong' : answers.length ? 'answered' : tailwind.length ? 'tailwind' : 'open';
+    const openPoints = beats.length >= 3 ? -5 : -3;
+    const points = (status === 'tailwind' ? twOdds * POINTS.tailwind + (1 - twOdds) * openPoints : POINTS[status] ?? openPoints) + (answers.length >= 2 ? 1 : 0);
+    if (status === 'tailwind' && twOdds < 0.5) status = 'open';
     return { o, status, answers, tailwind, beats, points };
   };
   const rows = opps.map((o) => {
@@ -472,6 +488,9 @@ const WEATHER_FANS = {
   sand: { abilities: ['Sand Force', 'Sand Rush', 'Sand Veil'], bulk: 'Rock' },
   snow: { abilities: ['Slush Rush', 'Ice Body', 'Snow Cloak'], bulk: 'Ice' },
 };
+// Checked against the logged battles (rankAgreement of the brought four, Nov 12, 40 battles): Tailwind scaled by how often
+// the setter really sets it improved the fit; the others lowered it at full weight and were about neutral at half.
+const SYNERGY_WEIGHT = { weather: 0.5, spread: 0.5, holes: 0.5, leadspread: 0.5, intimidate: 0.5 };
 const SAND_PROOF = new Set(['Overcoat', 'Magic Guard', 'Sand Veil', 'Sand Rush', 'Sand Force']);
 const REDIRECT = new Set(['Follow Me', 'Rage Powder']);
 const SPEED_SETUP = new Set(['Tailwind', 'Trick Room']);
@@ -521,10 +540,12 @@ export function synergies(lineup, opps = []) {
     const immune = partners.filter((t) => t.eff === 0).map((t) => name(t.x));
     const weak = partners.filter((t) => t.eff > 1).map((t) => name(t.x));
     const hit = partners.filter((t) => t.eff > 0 && t.eff <= 1).map((t) => name(t.x));
-    const points = sumCapped([immune.length * 0.25, weak.length * -0.5, hit.length * -0.25], -1, 0.5);
+    const use = usesMove(p, m.name);
+    const points = sumCapped([immune.length * 0.25, weak.length * -0.5, hit.length * -0.25], -1, 0.5) * use;
     const struck = [...weak.map((n) => `${n} (super-effective)`), ...hit];
     const parts = [struck.length && `hits ${list(struck)}`, immune.length && `${list(immune)} ${immune.length > 1 ? 'are' : 'is'} immune`].filter(Boolean);
-    out.push({ kind: 'spread', points, text: `${p.name}'s ${m.name} ${parts.join('; ')}` });
+    const habit = p.habits?.battles ? ` (used in ${Math.round(use * 100)}% of battles)` : '';
+    out.push({ kind: 'spread', points, text: `${p.name}'s ${m.name}${habit} ${parts.join('; ')}` });
   }
 
   const leads = lineup.slice(0, 2);
@@ -536,14 +557,17 @@ export function synergies(lineup, opps = []) {
     out.push({ kind: 'support', points: 0.5, text: `${helper.name}'s ${how} covers ${setter.name}'s ${what}` });
   }
 
-  if (!opps.length) return out;
+  if (!opps.length) return weighed(out);
   const used = (m) => m.cls !== 'status' && (m.pct ?? 100) >= 30;
 
-  const tailwinder = lineup.find((p) => has(p, new Set(['Tailwind'])));
+  const tailwinder = lineup.filter((p) => has(p, new Set(['Tailwind']))).sort((a, b) => usesMove(b, 'Tailwind') - usesMove(a, 'Tailwind'))[0];
   if (tailwinder) {
+    const odds = usesMove(tailwinder, 'Tailwind');
     const flips = lineup.filter((p) => p !== tailwinder).map((p) => ({ p, n: opps.filter((o) => speedOf(p) <= speedOf(o) && speedOf(p, true) > speedOf(o)).length })).filter((x) => x.n);
     const n = flips.reduce((s, x) => s + x.n, 0);
-    if (n) out.push({ kind: 'tailwind', points: Math.min(1.5, n * 0.15), text: `${tailwinder.name}'s Tailwind lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs` });
+    const habit = tailwinder.habits?.battles ? ` (sets it in ${Math.round(odds * 100)}% of battles)` : '';
+    const points = Math.round(Math.min(1.5, n * 0.15) * odds * 100) / 100;
+    if (n) out.push({ kind: 'tailwind', points, text: `${tailwinder.name}'s Tailwind${habit} lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs` });
   }
   const theirTypes = new Set(opps.flatMap((o) => o.moves.filter(used).map((m) => moveType(o, m))));
   const holes = typeHoles(lineup).filter((h) => theirTypes.has(h.type));
@@ -567,8 +591,9 @@ export function synergies(lineup, opps = []) {
     });
     if (physical.length) out.push({ kind: 'intimidate', points: physical.length * 0.25, text: `${intimidator.name}'s Intimidate softens ${list(physical.map(name))} for its partner too` });
   }
-  return out;
+  return weighed(out);
 }
+const weighed = (xs) => xs.map((x) => ({ ...x, points: Math.round(x.points * (SYNERGY_WEIGHT[x.kind] ?? 1) * 100) / 100 }));
 
 // One Mega Evolution per battle. members: [{ base, mega }] (mega null without its stone). With two or more stones the
 // lineup is judged once per choice of Mega (the others in base form) and the best one counts; .mega is its index.

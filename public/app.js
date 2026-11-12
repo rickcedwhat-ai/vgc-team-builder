@@ -1,5 +1,5 @@
 import {
-  STATS, NATURES, TYPES, attackType, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
+  STATS, NATURES, TYPES, TR_MIN, attackType, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, sendInPicks, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, speedBound, changesSpeed, SPEED_ABILITIES, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
@@ -2058,14 +2058,26 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const canEncore = (m) => m.f.ability === 'Prankster' && m.f.moves.some((mv) => mv.name === 'Encore') && !moved.has(m.tag) && !newIn.has(m.tag) && hpOf(m.tag) > 0;
   const encorer = trSetter && !encoreBlock ? ours.find(canEncore) : null;
   if (trSetter && encoreBlock && ours.some(canEncore)) out.push(`<span class="muted">Encore won't undo their Trick Room: ${encoreBlock}.</span>`);
-  // Their Trick Room setter out there and able to move: once it's up, Tailwind only makes ours slower.
-  const trComing = ctx.tr ? null : theirs.find((o) => hpOf(o.tag) > 0 && !newIn.has(o.tag) && runs(o, 'Trick Room', 50));
+  // Their Trick Room setter out there and able to move: once it's up, Tailwind only makes ours slower, so hold it
+  // until the setter is gone. Below half, unless its partner outspeeds both of ours (Trick Room would slow it down).
+  const trPct = (o) => (o.revealed.includes('Trick Room') ? 100 : o.f.moves.find((mv) => mv.name === 'Trick Room')?.pct ?? 0);
+  const trPartner = (o) => theirs.find((x) => x !== o && hpOf(x.tag) > 0);
+  const fastPartner = (o) => {
+    const p = trPartner(o);
+    const mine = ours.filter((m) => hpOf(m.tag) > 0);
+    return !!p && mine.length > 0 && mine.every((m) => theirSpe(ctx, p) > ourSpe(ctx, m));
+  };
+  const trSetters = ctx.tr ? [] : theirs.filter((o) => hpOf(o.tag) > 0 && !newIn.has(o.tag) && trPct(o) >= TR_MIN).sort((a, c) => trPct(c) - trPct(a));
+  const trComing = trSetters.find((o) => trPct(o) >= 50 || !fastPartner(o)) ?? null;
+  const trDoubt = trComing ? null : trSetters[0] ?? null;
   if (trComing && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) {
-    const odds = trComing.revealed.includes('Trick Room') ? 'has Trick Room' : `sets Trick Room in ${Math.round(trComing.f.moves.find((mv) => mv.name === 'Trick Room').pct)}% of games`;
-    out.push(`<span class="muted">No Tailwind: ${esc(trComing.f.name)} ${odds}, and under it Tailwind only makes yours slower.</span>`);
+    const pct = trPct(trComing);
+    const p = trPartner(trComing);
+    const odds = trComing.revealed.includes('Trick Room') ? 'has Trick Room' : `sets Trick Room in ${Math.round(pct)}% of games`;
+    const why = pct < 50 && p ? `, and ${esc(p.f.name)} next to it is ${theirSpe(ctx, p) < Math.min(...ours.map((m) => ourSpe(ctx, m))) ? 'slow, a Trick Room partner' : 'no faster than yours'}` : '';
+    out.push(`<span class="muted">No Tailwind until ${esc(trComing.f.name)} is gone: it ${odds}${why}, and under Trick Room Tailwind only makes yours slower.</span>`);
   }
-  const trMaybe = ctx.tr || trComing ? null : theirs.find((o) => hpOf(o.tag) > 0 && !newIn.has(o.tag) && runs(o, 'Trick Room', 20));
-  if (trMaybe) out.push(`⏳ Watch for Trick Room: ${esc(trMaybe.f.name)} sets it in ${Math.round(trMaybe.f.moves.find((mv) => mv.name === 'Trick Room').pct)}% of games. If it goes up, the slowest move first for 5 turns.`);
+  if (trDoubt) out.push(`⏳ Watch for Trick Room: ${esc(trDoubt.f.name)} sets it in ${Math.round(trPct(trDoubt))}% of games, but ${esc(trPartner(trDoubt).f.name)} next to it outspeeds yours, so they're likely not going for it. If it goes up, the slowest move first for 5 turns.`);
   const setsTailwind = (m) => m !== encorer && !trComing && m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
   // A second Protect in a row usually fails; Psychic Terrain already stops Fake Out on a grounded Pokémon.
   const protectedLast = (m) => ctx.b.log.some((e) => e.turn === ctx.b.turn - 1 && e.by === m.tag && PROTECTS.has(e.move));

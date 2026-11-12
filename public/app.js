@@ -1621,15 +1621,42 @@ function stepPreview(ctx) {
   return `${opponentCard()}${speedCard()}${stepNav(null, 'pick', 'Pick your four', !ctx.opps.length)}${battleHistory()}`;
 }
 
+// What this four does against the team you're facing: who takes whom, what's left open, how the leads match up.
+function fitSummary(fit) {
+  const takes = new Map();
+  for (const r of fit.rows) {
+    const a = r.answers[0];
+    if (a) takes.set(a.p.name, [...(takes.get(a.p.name) ?? []), r.o.name]);
+  }
+  const names = (status) => fit.rows.filter((r) => r.status === status).map((r) => r.o.name);
+  const parts = [...takes].map(([p, os]) => `${p} takes ${nameList(os)}`);
+  const only = new Map();
+  for (const r of fit.rows.filter((x) => x.answers.length === 1)) only.set(r.answers[0].p.name, [...(only.get(r.answers[0].p.name) ?? []), r.o.name]);
+  parts.push(...[...only].map(([p, os]) => `only ${p} beats ${nameList(os)}`));
+  if (names('tailwind').length) parts.push(`${nameList(names('tailwind'))} only with Tailwind up`);
+  if (names('open').length) parts.push(`nothing here beats ${nameList(names('open'))}`);
+  const both = fit.leads.filter((l) => l.beatsBoth).map((l) => l.o.name);
+  const met = fit.leads.filter((l) => l.by.length).map((l) => l.o.name);
+  if (both.length) parts.push(`${nameList(both)} beat${both.length > 1 ? '' : 's'} both your leads`);
+  else if (fit.leads.length && met.length === fit.leads.length) parts.push(`your leads handle their likely leads, ${nameList(met)}`);
+  if (fit.trickRoom.length) {
+    const open = fit.rows.filter((r) => r.tr.status === 'open').map((r) => r.o.name);
+    parts.push(open.length ? `under Trick Room, nothing beats ${nameList(open)}` : 'holds up under Trick Room');
+  }
+  const text = parts.join('; ');
+  return text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '';
+}
+
 function pickCard(plan, i, fit, best, active) {
+  const vs = fit ? fitSummary(fit) : '';
   return `
     <article class="plan-card selectable ${active ? 'active' : ''}" data-battle-plan="${i}">
       <header>
         <div class="plan-title-row">
-          <h4>${esc(plan.title || 'Untitled')}</h4>
+          <h4 title="${esc(plan.when)}">${esc(plan.title || 'Untitled')}</h4>
           ${active ? '<span class="plan-badge on">Picked</span>' : '<span class="plan-badge">Pick</span>'}
         </div>
-        ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
+        ${vs ? `<p class="plan-vs">${esc(vs)}</p>` : plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
         ${fit ? fitBlock(fit, best) : ''}
       </header>
       <div class="plan-lineup">

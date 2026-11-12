@@ -120,6 +120,14 @@ const FIXED = { 'Seismic Toss': 50, 'Night Shade': 50 };
 const FIRST_TURN_ONLY = new Set(['Fake Out', 'First Impression']);
 const SUN_ONLY = new Set(['Solar Beam', 'Solar Blade']);
 
+// The attacker's stat multiplier after the defender's Intimidate.
+const IGNORE_INTIMIDATE = new Set(['Hyper Cutter', 'Clear Body', 'White Smoke', 'Full Metal Body', 'Inner Focus', 'Oblivious', 'Own Tempo', 'Scrappy', 'Mirror Armor']);
+function intimidated(ability, physical) {
+  if (ability === 'Defiant' || ability === 'Guard Dog') return physical ? 1.5 : 1;
+  if (ability === 'Competitive') return physical ? 2 / 3 : 2;
+  return physical && !IGNORE_INTIMIDATE.has(ability) ? 2 / 3 : 1;
+}
+
 // Average damage as % of the defender's max HP. ctx: { weather, terrain }.
 export function damage(att, def, move, ctx = {}) {
   if (move.cls !== 'status') att = bladed(att);
@@ -149,7 +157,9 @@ export function damage(att, def, move, ctx = {}) {
   if (physical && att.item === 'Choice Band') a *= 1.5;
   if (!physical && att.item === 'Choice Specs') a *= 1.5;
   if (!physical && att.ability === 'Solar Power' && ctx.weather === 'sun') a *= 1.5;
-  if (physical && def.ability === 'Intimidate' && att.ability !== 'Hyper Cutter') a *= 2 / 3;
+  if (def.ability === 'Intimidate') a *= intimidated(att.ability, physical);
+  // Mirror Armor bounces our Intimidate back onto us.
+  if (physical && att.ability === 'Intimidate' && def.ability === 'Mirror Armor') a *= 2 / 3;
   if (w?.guard && move.cls === w.guard.cls && def.types.includes(w.guard.type)) d *= 1.5;
   if (att.ability === 'Technician' && power <= 60) power *= 1.5;
   if (att.ability === 'Tough Claws' && physical) power *= 1.3;

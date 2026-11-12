@@ -301,3 +301,13 @@ test('vs Trick Room teams (the two Nov 11 losses), the Trick Room plan outscores
   }
   assert.equal(evaluatePlan(trPlan.map((id) => ours(id)), [theirs('Garchomp'), theirs('Gyarados')]).rows[0].tr, undefined, 'no setter, no Trick Room');
 });
+
+test('Intimidate: Mirror Armor bounces it back (Arcanine into Corviknight), Defiant turns it into a boost', () => {
+  const corv = theirs('Corviknight');
+  const flare = ours('arcanine').moves.find((m) => m.name === 'Flare Blitz');
+  const plain = damage(ours('arcanine'), { ...corv, ability: null }, flare);
+  assert.ok(Math.abs(damage(ours('arcanine'), corv, flare) - plain * 2 / 3) < 3);
+  const brave = corv.moves.find((m) => m.name === 'Brave Bird');
+  assert.ok(Math.abs(damage({ ...corv, ability: null }, ours('arcanine'), brave) - damage(corv, ours('arcanine'), brave) * 2 / 3) < 1, 'and ignores ours');
+  assert.ok(damage({ ...corv, ability: 'Defiant' }, ours('arcanine'), brave) > damage({ ...corv, ability: null }, ours('arcanine'), brave) * 2);
+});

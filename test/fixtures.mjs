@@ -32,7 +32,8 @@ export function ours(id, form = null) {
   const p = roster.pokemon.find((x) => x.id === id);
   const b = p.current;
   const stone = !!b.item && b.item !== 'Eviolite' && /ite( [XYZ])?$/.test(b.item);
-  const mega = p.mega && form !== 'base' && (form === 'mega' || stone) ? p.mega : null;
+  const form1 = (p.megas ?? []).find((m) => m.stone === b.item) ?? p.mega;
+  const mega = form1 && form !== 'base' && (form === 'mega' || stone) ? form1 : null;
   const ability = mega?.ability ?? b.ability;
   return {
     name: p.species,

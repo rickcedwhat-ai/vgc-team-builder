@@ -192,17 +192,22 @@ function buildFor(p, mode = state.mode) {
   return mode === 'target' && p.target ? p.target : p.current;
 }
 
-function formFor(p) {
-  if (state.showMega && p.mega) {
-    return { types: p.mega.types, baseStats: p.mega.baseStats, abilityOverride: p.mega.ability, spriteId: p.mega.spriteId ?? p.dexId };
-  }
+// Our Mega form for the build's item: one of `megas` when it's that one's stone (Garchompite Z), else `mega`.
+function megaOf(p, mode = state.mode) {
+  const item = buildFor(p, mode).item;
+  return (p.megas ?? []).find((m) => m.stone === item) ?? p.mega ?? null;
+}
+
+function formFor(p, mode = state.mode) {
+  const mega = state.showMega && megaOf(p, mode);
+  if (mega) return { types: mega.types, baseStats: mega.baseStats, abilityOverride: mega.ability, spriteId: mega.spriteId ?? p.dexId };
   return { types: p.types, baseStats: p.baseStats, abilityOverride: null, spriteId: p.dexId };
 }
 
 
 function statsFor(p, mode = state.mode) {
   const b = buildFor(p, mode);
-  return calcStats(formFor(p).baseStats, b.statPoints, b.nature);
+  return calcStats(formFor(p, mode).baseStats, b.statPoints, b.nature);
 }
 
 function spTotal(sp) {
@@ -526,8 +531,9 @@ const SPREAD_TARGETS = ['all-opponents', 'all-other-pokemon'];
 // Our Mega form: counted when it holds a Mega Stone, unless form says otherwise ('mega' / 'base', see megaForm).
 const isMegaStone = (item) => !!item && item !== 'Eviolite' && MEGA_STONE.test(item);
 function ourMega(p, form = null) {
-  if (!p.mega || form === 'base') return null;
-  return form === 'mega' || isMegaStone(buildFor(p).item) ? p.mega : null;
+  const mega = megaOf(p);
+  if (!mega || form === 'base') return null;
+  return form === 'mega' || isMegaStone(buildFor(p).item) ? mega : null;
 }
 
 function ourFighter(p, form = null) {
@@ -973,7 +979,7 @@ function detail() {
       ${form.spriteId ? `<img class="hero" src="${sprite(form.spriteId)}" alt="">` : '<div class="hero noimg">?</div>'}
       <div class="detail-title">
         <div class="title-line">
-          <h2>${esc(state.showMega && p.mega ? p.mega.name : p.species)}</h2>
+          <h2>${esc(state.showMega && megaOf(p) ? megaOf(p).name : p.species)}</h2>
           ${form.types.map((t) => typeChip(t)).join('')}
         </div>
         <div class="title-controls">
@@ -982,7 +988,7 @@ function detail() {
             ${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${v}</option>`).join('')}
           </select>
           <button data-team-toggle="${p.id}">${inTeam(p) ? '★ On team' : '☆ Add to team'}</button>
-          ${p.mega ? `<button class="${state.showMega ? 'on' : ''}" data-action="toggle-mega">${state.showMega ? 'Showing Mega' : 'Show Mega'}</button>` : ''}
+          ${megaOf(p) ? `<button class="${state.showMega ? 'on' : ''}" data-action="toggle-mega">${state.showMega ? 'Showing Mega' : 'Show Mega'}</button>` : ''}
           <button class="danger" data-action="remove">Remove</button>
         </div>
       </div>
@@ -1906,10 +1912,10 @@ function megaReminder(ctx, ours) {
   const b = ctx.b;
   if (b.mega.some((t) => t.startsWith('you:')) || b.editing) return '';
   const moved = new Set(b.log.filter((e) => e.turn === b.turn && !e.planned).map((e) => e.by));
-  const ready = ours.filter((m) => m.p.mega && isMegaStone(buildFor(m.p).item) && hpOf(m.tag) > 0 && !moved.has(m.tag) && !(b.cameIn ?? []).includes(m.tag));
+  const ready = ours.filter((m) => megaOf(m.p) && isMegaStone(buildFor(m.p).item) && hpOf(m.tag) > 0 && !moved.has(m.tag) && !(b.cameIn ?? []).includes(m.tag));
   if (!ready.length) return '';
   const m = ready[0];
-  const mega = m.p.mega;
+  const mega = megaOf(m.p);
   const spe = [ourFighter(m.p, 'base').stats.spe, ourFighter(m.p, 'mega').stats.spe];
   return `
     <div class="mega-now">

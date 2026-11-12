@@ -42,7 +42,7 @@ Shared source of truth for the user's Pokémon Champions roster. The user edits 
 - `public/meta.json` holds Smogon usage stats for Champions VGC: per species, its types, top moves (with type and %), abilities, items, how often it leads (`lead`, % of its games), its usual level-50 Speed (`speed`: slow / typical / fast), and how often it Mega Evolves (Megas are merged into the base species, since team preview shows the base form). The UI uses it for opponent autocomplete and to judge their likely attacks. Refresh monthly with `npm run meta`. When advising on a matchup, read the opponent's entries there instead of guessing sets.
 - `inventory` holds owned held items, Mega Stones, and Training / Teammate Ticket counts. Item clause: no two team members may hold the same item.
 - Trial Pokémon can carry `trialEndsOn` (YYYY-MM-DD); the sidebar shows days left.
-- `mega` (optional) is the Mega form: `types`, `ability`, `baseStats`, and a PokéAPI `spriteId` (null falls back to the base sprite).
+- `mega` (optional) is the Mega form: `types`, `ability`, `baseStats`, and a PokéAPI `spriteId` (null falls back to the base sprite). `megas` (optional) lists other Mega forms, each with the `stone` that gives it (`Garchompite Z` → Mega Garchomp Z); a build holding that stone uses it instead of `mega`.
 
 ## Champions mechanics
 

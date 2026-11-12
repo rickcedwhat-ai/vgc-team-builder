@@ -197,6 +197,8 @@ export function readHp(lines, names, plates = [], nicks = new Set()) {
   return out;
 }
 
+const megaAbilities = (p) => [p.current?.ability, p.mega?.ability, ...(p.megas ?? []).map((m) => m.ability)];
+
 // The names a reader knows: every species and move in the meta and the roster (and our nicknames), and our max HP (HP = base + SP + 75).
 // allMoves: every other move name, listed last so a misread as close to a common move reads as the common one.
 export function namesFrom(meta, roster, allMoves = []) {
@@ -211,11 +213,11 @@ export function namesFrom(meta, roster, allMoves = []) {
     maxHp: Object.fromEntries(roster.pokemon.filter((p) => p.baseStats).flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, maxHp(p)]))),
     abilities: [...new Set([
       ...meta.species.flatMap((s) => [...(s.abilities ?? []).map((a) => a.name), ...(s.megas ?? []).map((m) => m.ability)]),
-      ...roster.pokemon.flatMap((p) => [p.current?.ability, p.mega?.ability]),
+      ...roster.pokemon.flatMap(megaAbilities),
     ].filter(Boolean))],
     abilitiesOf: Object.fromEntries([
       ...meta.species.map((s) => [s.name, [...(s.abilities ?? []).map((a) => a.name), ...(s.megas ?? []).map((m) => m.ability)]]),
-      ...roster.pokemon.flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, [p.current?.ability, p.mega?.ability].filter(Boolean)])),
+      ...roster.pokemon.flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, megaAbilities(p).filter(Boolean)])),
     ]),
     // The moves each one might use: its usage-stat moves, ours from the build.
     movesOf: Object.fromEntries([

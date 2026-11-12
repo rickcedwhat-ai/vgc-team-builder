@@ -453,14 +453,121 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
     notes.push({ kind: 'slow', leads: theirLeads });
   }
 
+  const synergy = synergies(lineup, opps);
   const score = rows.reduce((s, r) => s + r.points, 0) + leads.reduce((s, l) => s + l.points, 0)
-    + notes.reduce((s, n) => s + (n.points ?? 0), 0);
+    + notes.reduce((s, n) => s + (n.points ?? 0), 0) + synergy.reduce((s, x) => s + x.points, 0);
   return {
-    score, rows, leads, notes, trickRoom: setters,
+    score, rows, leads, notes, synergy, trickRoom: setters,
     open: rows.filter((r) => r.status === 'open').length,
     answered: rows.filter((r) => r.status === 'strong' || r.status === 'answered').length,
     strong: rows.filter((r) => r.status === 'strong').length,
   };
+}
+
+// ---------- synergy: what the four do for (or to) each other in doubles ----------
+
+const WEATHER_FANS = {
+  sun: { abilities: ['Chlorophyll', 'Solar Power', 'Flower Gift', 'Protosynthesis', 'Harvest', 'Leaf Guard'], boosts: 'Fire', weakens: 'Water' },
+  rain: { abilities: ['Swift Swim', 'Rain Dish', 'Hydration', 'Dry Skin'], boosts: 'Water', weakens: 'Fire' },
+  sand: { abilities: ['Sand Force', 'Sand Rush', 'Sand Veil'], bulk: 'Rock' },
+  snow: { abilities: ['Slush Rush', 'Ice Body', 'Snow Cloak'], bulk: 'Ice' },
+};
+const SAND_PROOF = new Set(['Overcoat', 'Magic Guard', 'Sand Veil', 'Sand Rush', 'Sand Force']);
+const REDIRECT = new Set(['Follow Me', 'Rage Powder']);
+const SPEED_SETUP = new Set(['Tailwind', 'Trick Room']);
+const attacks = (p) => p.moves.filter((m) => m.cls !== 'status');
+const moveType = (p, m) => (ATE_ABILITIES[p.ability] && m.type === 'Normal' ? ATE_ABILITIES[p.ability] : m.type);
+const has = (p, names) => p.moves.some((m) => names.has(m.name));
+const sumCapped = (xs, lo, hi) => Math.max(lo, Math.min(hi, xs.reduce((s, x) => s + x, 0)));
+const list = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+// [{ kind, points, text }]: positive helps, negative hurts. Without opps only the lineup's own synergies count.
+// weather: our setter's weather and who it helps or hurts. spread: a move that also hits the partner (Earthquake).
+// support: Fake Out or redirection next to a Tailwind / Trick Room setter. With opps: holes (a type several of ours are
+// weak to that they attack with), leadspread (their likely leads' spread move hits both our leads super-effectively),
+// intimidate (our lead's Intimidate softens their physical leads for its partner too).
+export function synergies(lineup, opps = []) {
+  const out = [];
+  const name = (p) => p.name;
+
+  const kinds = [...new Set(lineup.map((p) => p.weather).filter(Boolean))];
+  if (kinds.length > 1) out.push({ kind: 'weather', points: -0.5, text: `${list(kinds)} setters undo each other` });
+  for (const kind of kinds.length === 1 ? kinds : []) {
+    const fan = WEATHER_FANS[kind];
+    const setter = lineup.find((p) => p.weather === kind);
+    const helped = [];
+    const hurt = [];
+    for (const p of lineup.filter((x) => x !== setter)) {
+      const types = attacks(p).map((m) => moveType(p, m));
+      if (fan.abilities.includes(p.ability)) helped.push(`${p.name}'s ${p.ability}`);
+      else if (fan.boosts && types.includes(fan.boosts)) helped.push(`${p.name}'s ${fan.boosts} moves`);
+      else if (fan.bulk && p.types.includes(fan.bulk)) helped.push(`${p.name}'s bulk`);
+      if (fan.weakens && p.types.includes(fan.weakens) && types.includes(fan.weakens)) hurt.push({ p, points: -0.5, why: `${p.name}'s ${fan.weakens} moves` });
+      if (kind === 'sand' && !['Rock', 'Ground', 'Steel'].some((t) => p.types.includes(t)) && !SAND_PROOF.has(p.ability) && p.item !== 'Safety Goggles') {
+        const sash = p.item === 'Focus Sash';
+        hurt.push({ p, points: sash ? -0.5 : -0.25, why: sash ? `${p.name}'s Focus Sash` : `${p.name} (chip damage)` });
+      }
+    }
+    const points = sumCapped([helped.length * 0.5, ...hurt.map((h) => h.points)], -1.5, 1.5);
+    if (!helped.length && !hurt.length) continue;
+    const parts = [helped.length && `helps ${list(helped)}`, hurt.length && `hurts ${list(hurt.map((h) => h.why))}`].filter(Boolean);
+    out.push({ kind: 'weather', points, text: `${setter.name}'s ${kind} ${parts.join(', ')}` });
+  }
+
+  for (const p of lineup) {
+    const m = attacks(p).find((x) => x.ally);
+    if (!m) continue;
+    const partners = lineup.filter((x) => x !== p).map((x) => ({ x, eff: x.ability === 'Telepathy' ? 0 : effectiveness(moveType(p, m), x.types, x.ability) }));
+    const immune = partners.filter((t) => t.eff === 0).map((t) => name(t.x));
+    const weak = partners.filter((t) => t.eff > 1).map((t) => name(t.x));
+    const hit = partners.filter((t) => t.eff > 0 && t.eff <= 1).map((t) => name(t.x));
+    const points = sumCapped([immune.length * 0.25, weak.length * -0.5, hit.length * -0.25], -1, 0.5);
+    const struck = [...weak.map((n) => `${n} (super-effective)`), ...hit];
+    const parts = [struck.length && `hits ${list(struck)}`, immune.length && `${list(immune)} ${immune.length > 1 ? 'are' : 'is'} immune`].filter(Boolean);
+    out.push({ kind: 'spread', points, text: `${p.name}'s ${m.name} ${parts.join('; ')}` });
+  }
+
+  const leads = lineup.slice(0, 2);
+  const setter = leads.find((p) => has(p, SPEED_SETUP));
+  const helper = setter && leads.find((p) => p !== setter && (has(p, new Set(['Fake Out'])) || has(p, REDIRECT)));
+  if (helper) {
+    const how = has(helper, new Set(['Fake Out'])) ? 'Fake Out' : helper.moves.find((m) => REDIRECT.has(m.name)).name;
+    const what = setter.moves.find((m) => SPEED_SETUP.has(m.name)).name;
+    out.push({ kind: 'support', points: 0.5, text: `${helper.name}'s ${how} covers ${setter.name}'s ${what}` });
+  }
+
+  if (!opps.length) return out;
+  const used = (m) => m.cls !== 'status' && (m.pct ?? 100) >= 30;
+
+  const tailwinder = lineup.find((p) => has(p, new Set(['Tailwind'])));
+  if (tailwinder) {
+    const flips = lineup.filter((p) => p !== tailwinder).map((p) => ({ p, n: opps.filter((o) => speedOf(p) <= speedOf(o) && speedOf(p, true) > speedOf(o)).length })).filter((x) => x.n);
+    const n = flips.reduce((s, x) => s + x.n, 0);
+    if (n) out.push({ kind: 'tailwind', points: Math.min(1.5, n * 0.15), text: `${tailwinder.name}'s Tailwind lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs` });
+  }
+  const theirTypes = new Set(opps.flatMap((o) => o.moves.filter(used).map((m) => moveType(o, m))));
+  const holes = typeHoles(lineup).filter((h) => theirTypes.has(h.type));
+  if (holes.length) {
+    const points = sumCapped(holes.map((h) => -0.5 - (h.x4.length ? 0.25 : 0)), -1.5, 0);
+    out.push({ kind: 'holes', points, text: `${holes.map((h) => `${h.type} hits ${list(h.weak.map(name))}`).join('; ')}, and they carry it` });
+  }
+
+  const theirLeads = opps.filter((o) => o.lead != null).sort((a, b) => b.lead - a.lead).slice(0, 2);
+  if (leads.length === 2) {
+    const both = theirLeads.flatMap((o) => o.moves.filter((m) => used(m) && m.spread && leads.every((p) => effectiveness(moveType(o, m), p.types, p.ability) > 1)).map((m) => `${o.name}'s ${m.name}`));
+    if (both.length) out.push({ kind: 'leadspread', points: Math.max(-1, both.length * -0.5), text: `${list(both)} hit${both.length > 1 ? '' : 's'} both your leads super-effectively` });
+  }
+
+  const intimidator = leads.find((p) => p.ability === 'Intimidate');
+  if (intimidator) {
+    const physical = theirLeads.filter((o) => {
+      const hits = o.moves.filter(used);
+      const phys = hits.filter((m) => m.cls === 'physical').reduce((s, m) => s + (m.pct ?? 100), 0);
+      return hits.length && phys >= 0.6 * hits.reduce((s, m) => s + (m.pct ?? 100), 0) && !IGNORE_INTIMIDATE.has(o.ability) && !['Defiant', 'Competitive', 'Guard Dog'].includes(o.ability);
+    });
+    if (physical.length) out.push({ kind: 'intimidate', points: physical.length * 0.25, text: `${intimidator.name}'s Intimidate softens ${list(physical.map(name))} for its partner too` });
+  }
+  return out;
 }
 
 // One Mega Evolution per battle. members: [{ base, mega }] (mega null without its stone). With two or more stones the

@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
@@ -710,7 +710,7 @@ function backtestCard() {
         <div><b>${w(bt.target)}</b><small>with planned changes <span class="${diff > 0.05 ? 'pos' : diff < -0.05 ? 'neg' : 'muted'}">${sign(diff)}</span></small></div>
         <div><b>${bt.wins}</b><small>actual wins of ${n}</small></div>
       </div>
-      <p class="hint">Each battle: their six as logged (with the Megas and moves they showed), the plan the pick step would choose, and its score as a win chance fitted to your results. One Mega per battle: a lineup with two stones counts the better one. The score tracks results, but loosely: a win outscored a loss in ${pct(bt.agreement)} of pairs (50% would mean it says nothing). It judges one-on-one duels, so Tailwind, spread moves and Fake Out only count a little. Differences under about one win are noise.</p>
+      <p class="hint">Each battle: their six as logged (with the Megas and moves they showed), the plan the pick step would choose, and its score as a win chance fitted to your results. One Mega per battle: a lineup with two stones counts the better one. The score tracks results, but loosely: a win outscored a loss in ${pct(bt.agreement)} of pairs (50% would mean it says nothing). It judges one-on-one duels plus a few doubles synergies (team weather, Tailwind, spread moves that hit partners, Fake Out support, shared weaknesses). Differences under about one win are noise.</p>
       <div class="bt-swaps">
         <button class="small" data-action="backtest-swaps" ${swaps?.running ? 'disabled' : ''}>${swaps?.running ? `Trying swaps… ${swaps.done}/${swaps.total}` : 'Try each benched Pokémon in for each member'}</button>
         <span class="muted">${state.mode === 'target' ? 'planned builds' : 'in-game builds'}</span>
@@ -734,13 +734,24 @@ function planHoles(plan) {
     const top = state.meta.species.slice(0, META_THREATS).map((s) => theirFighter(oppInfo(s.name))).filter(Boolean);
     const fit = evaluateLineup(forms, top);
     const rows = fit.rows;
+    const chosen = forms.map((f, i) => (i === fit.mega ? f.mega : f.base));
     holesCache.plans.set(k, {
-      types: typeHoles(forms.map((f, i) => (i === fit.mega ? f.mega : f.base))),
+      types: typeHoles(chosen),
+      synergy: synergies(chosen),
       open: rows.filter((r) => r.status === 'open'),
       tailwind: rows.filter((r) => r.status === 'tailwind'),
     });
   }
   return holesCache.plans.get(k);
+}
+
+// What the four do for (+) or to (−) each other: team weather, partner-hitting spread moves, Fake Out support…
+const signed = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(2).replace(/\.?0+$/, '')}`;
+function synergyLine(items) {
+  const shown = (items ?? []).filter((x) => x.points);
+  if (!shown.length) return '';
+  const chip = (x) => `<span class="syn ${x.points > 0 ? 'pos' : 'neg'}">${esc(x.text)} <b>${signed(x.points)}</b></span>`;
+  return `<p><b>Together</b>${shown.map(chip).join('')}</p>`;
 }
 
 function holesBlock(plan) {
@@ -751,6 +762,7 @@ function holesBlock(plan) {
   const threat = (r) => `<span class="threat" title="${esc(r.o.name)} beats ${r.beats.length ? names(r.beats) : 'none of them'} one-on-one, and nothing in this four beats it${r.status === 'tailwind' ? ' without Tailwind' : ''}">${esc(r.o.name)}</span>`;
   const more = (xs, n) => (xs.length > n ? ` <span class="muted">+${xs.length - n}</span>` : '');
   const lines = [
+    synergyLine(h.synergy),
     types && `<p><b>Weak to</b>${types}</p>`,
     h.open.length && `<p><b>No answer to</b>${h.open.slice(0, 5).map(threat).join('')}${more(h.open, 5)}</p>`,
     h.tailwind.length && `<p><b>Only with Tailwind</b>${h.tailwind.slice(0, 4).map(threat).join('')}${more(h.tailwind, 4)}</p>`,
@@ -3837,12 +3849,14 @@ function fitBlock(fit, best) {
   const open = names('open');
   const tw = names('tailwind');
   const trOpen = fit.trickRoom.length ? fit.rows.filter((r) => r.tr.status === 'open').map((r) => esc(r.o.name)) : null;
+  const syn = Math.round(fit.synergy.reduce((s, x) => s + x.points, 0) * 100) / 100;
   return `
     <div class="plan-fit">
       <span class="fit-pos" title="Opponents a Pokémon in this lineup beats one-on-one">Beats ${fit.answered}/${fit.rows.length}</span>
       ${tw.length ? `<span class="fit-mid" title="Only beaten once Tailwind is up">Needs Tailwind: ${tw.join(', ')}</span>` : ''}
       ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
       ${trOpen ? `<span class="${trOpen.length ? 'fit-neg' : 'fit-pos'}" title="${esc(nameList(fit.trickRoom.map((o) => o.name)))} usually set${fit.trickRoom.length > 1 ? '' : 's'} Trick Room, so each of theirs counts half as it goes under Trick Room">Trick Room: ${trOpen.length ? `open ${trOpen.join(', ')}` : 'beats all'}</span>` : ''}
+      ${syn ? `<span class="${syn > 0 ? 'fit-pos' : 'fit-neg'}" title="${esc(fit.synergy.filter((x) => x.points).map((x) => `${signed(x.points)} ${x.text}`).join('\n'))}">Together ${signed(syn)}</span>` : ''}
       ${best ? '<span class="fit-best">Best fit</span>' : ''}
     </div>
     <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>`;
@@ -3850,7 +3864,8 @@ function fitBlock(fit, best) {
 
 const fitWhy = (fit) => `
   <ul class="plan-why">${fit.rows.map((r) => `<li class="pt-${r.status}">${esc(fitRowText(r))}</li>`).join('')}</ul>
-  ${fit.leads.length ? `<p class="plan-leads">${esc(fitLeadText(fit))}</p>` : ''}`;
+  ${fit.leads.length ? `<p class="plan-leads">${esc(fitLeadText(fit))}</p>` : ''}
+  ${synergyLine(fit.synergy) && `<div class="plan-holes">${synergyLine(fit.synergy)}</div>`}`;
 
 function inventoryCard() {
   const inv = state.data.inventory;

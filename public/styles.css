@@ -819,3 +819,7 @@ details summary { cursor: pointer; }
 .swap-table { width: 100%; font-size: 13px; margin-top: 4px; }
 .swap-table th { text-align: left; padding: 3px 12px 3px 0; white-space: nowrap; width: 1%; }
 .swap-table td { padding: 3px 0; }
+.syn { padding: 2px 7px; border-radius: 10px; border: 1px solid var(--border); }
+.syn.pos { border-color: rgba(76,195,138,.4); }
+.syn.neg { border-color: rgba(229,90,90,.4); }
+.syn b { margin-left: 3px; }

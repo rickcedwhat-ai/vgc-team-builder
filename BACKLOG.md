@@ -7,6 +7,7 @@ Ideas to pick up later, newest first.
   - Remove the manual controls entirely: the typing box, HP inputs, ⋯ menus, End turn, and the Tailwind / Trick Room / weather / terrain buttons.
   - Tapping one of our moves opens a panel: type, power, category, priority, spread or ally hit; expected damage to each foe on the field as % of its HP with a KO verdict ("likely KO", "2 hits"); who moves first (Tailwind, Trick Room, Paralysis); warnings (Wide Guard likely, Levitate / type immunity, Psychic Terrain blocks priority). Tapping one of their moves shows the reverse, what it does to each of ours. The collapsed damage tables fold into these panels.
   - Hide the left sidebar (the roster list) during a battle; it's no use there.
+  - Show every Pokémon's types at a glance on the field cards (both sides, Mega form once it has Mega Evolved, Tera-style changes like Libero/Protean if they come up).
 - **Abilities.** Show ours on the field cards, and theirs as usage odds from `meta.json`. The game shows an ability popup that OCR already reads as two lines (`Salamence's` / `Intimidate`): turn it into a camera note, mark the ability revealed, and use it in the math. A revealed ability also names a nickname the camera can't place (Drizzle → Pelipper).
 - **Camera logging fixes** (with tests in `test/ocrlog.test.mjs` / app logic):
   - A note giving HP for two foes after a move the app doesn't know yet sets the first as its single target and drops the second. HP on 2+ distinct non-self tags should make it a spread move.

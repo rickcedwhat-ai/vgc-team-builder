@@ -1,7 +1,7 @@
 import {
-  STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
+  STATS, NATURES, TYPES, attackType, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, sendInPicks, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
+  priorityOf, orderClue, speedBound, changesSpeed, SPEED_ABILITIES, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
 import { nickLike } from './ocrlog.js';
@@ -66,6 +66,8 @@ const state = {
   oppReplace: null, // index in opponent being swapped for the next one picked
   oppTypes: [],
   btMoveInfo: null, // { tag, move }: the move whose damage panel is open on the Battle page
+  btAbility: null, // { tag, kind: ability | item, name }: the ability or item whose description is open on a field card
+  btReplay: null, // { from: index into battles, turn }: a saved battle shown on the Battle page as it was at that turn
   // unsaved: camera notes logged here since the last save (re-applied if the save is refused, since they're claimed).
   camera: { live: false, notes: [], ask: null, failed: [], busy: false, unsaved: [] },
   btHistory: [],
@@ -441,11 +443,11 @@ function oppInfo(name, form = null) {
     const top = [...m.megas].sort((a, c) => c.pct - a.pct)[0] ?? null;
     const mega = form === 'base' ? null : form === 'mega' ? top : top?.pct >= 50 ? top : null;
     const ability = m.abilities[0]?.pct >= 50 ? m.abilities[0].name : null;
-    const ate = ATE_ABILITIES[mega?.ability ?? ability];
+    const user = { ability: mega?.ability ?? ability };
     const stab = new Set([...m.types, ...(mega?.types ?? [])]);
     const attacks = m.moves
       .filter((mv, i) => mv.cat !== 'Status' && (i < 4 || mv.pct >= (stab.has(mv.type) ? 10 : 20)))
-      .map((mv) => ({ name: mv.name, pct: mv.pct, cls: mv.cat.toLowerCase(), type: ate && mv.type === 'Normal' ? ate : mv.type }))
+      .map((mv) => ({ name: mv.name, pct: mv.pct, cls: mv.cat.toLowerCase(), type: attackType(user, { name: mv.name, cls: mv.cat.toLowerCase(), type: mv.type }) }))
       .filter((a, i, all) => all.findIndex((b) => moveKey(b) === moveKey(a)) === i);
     const megaSetter = form ? (WEATHER_ABILITIES[mega?.ability] ? mega : null) : m.megas.find((x) => x.pct >= 30 && WEATHER_ABILITIES[x.ability]);
     const moveSetter = m.moves.find((mv) => WEATHER_MOVES[mv.name] && mv.pct >= 20);
@@ -511,7 +513,7 @@ function attackMoves(p) {
   return buildFor(p).moves
     .map((name) => {
       const i = name ? ready(lookup('move', name)) : null;
-      return i && i.cls !== 'status' ? { name, cls: i.cls, type: effectiveMoveType(p, i) } : null;
+      return i && i.cls !== 'status' ? { name, cls: i.cls, type: effectiveMoveType(p, i, name) } : null;
     })
     .filter(Boolean);
 }
@@ -608,8 +610,10 @@ function withRevealed(f, info, revealed = []) {
 // revealed: { species: [moves they showed] } (a logged battle). auto: ignore the weather picked on the page.
 function planFit(plan, opps, { revealed = null, auto = false } = {}) {
   const lineup = plan.slots.map(byId).filter(Boolean);
-  const theirs = opps.map((o) => withRevealed(theirFighter(o), o, revealed?.[o.name])).filter(Boolean);
+  let theirs = opps.map((o) => withRevealed(theirFighter(o), o, revealed?.[o.name])).filter(Boolean);
   if (lineup.length < 2 || !theirs.length) return null;
+  // With their own terrain setter, an Unburden Pokémon's seed goes on turn 1: it plays at double Speed.
+  if (theirs.some((o) => o.terrain)) theirs = theirs.map((o) => (o.ability === 'Unburden' ? { ...o, item: null, stats: { ...o.stats, spe: o.stats.spe * 2 } } : o));
   const fixed = !auto && state.weather !== 'auto';
   const fit = evaluateLineup(lineupForms(lineup), theirs, { fixed, weather: fixed ? weatherFor(lineup, opps) : autoWeather(lineup, opps).theirs ?? null });
   return { ...fit, megaId: fit.mega != null ? lineup[fit.mega].id : null };
@@ -780,9 +784,8 @@ function holesBlock(plan) {
 
 const activePlan = () => state.data.team.plans[state.data.team.activePlan] ?? null;
 
-function effectiveMoveType(p, info) {
-  const ate = ATE_ABILITIES[activeAbility(p)];
-  return ate && info.type === 'Normal' && info.cls !== 'status' ? ate : info.type;
+function effectiveMoveType(p, info, name) {
+  return attackType({ ability: activeAbility(p) }, { ...info, name });
 }
 
 function getLearnset(p) {
@@ -1207,7 +1210,7 @@ function moveTags(p, info, type, changed) {
 function moveField(p, m, i, prefix, planMode) {
   const raw = m ? lookup('move', m) : null;
   const info = ready(raw);
-  const type = info ? effectiveMoveType(p, info) : null;
+  const type = info ? effectiveMoveType(p, info, m) : null;
   const changed = planMode && m && !p.current.moves.some((x) => norm(x) === norm(m));
   const effect = info ? info.effect : raw === 'pending' ? 'Loading move data…' : m ? 'Move not found on PokéAPI' : 'Empty slot';
   const stats = info
@@ -1243,7 +1246,7 @@ function movePicker(p, current, slot, planMode) {
   const q = state.pickerFilter.trim().toLowerCase();
   const rows = learnset.map((name) => {
     const info = ready(lookup('move', name));
-    return { name, info, type: info ? effectiveMoveType(p, info) : null };
+    return { name, info, type: info ? effectiveMoveType(p, info, name) : null };
   }).filter(({ name, info, type }) =>
     !q || name.toLowerCase().includes(q) || type?.toLowerCase() === q || info?.cls === q);
 
@@ -1420,6 +1423,7 @@ function oppChip(o, i) {
       <span class="opp-name">${esc(o.name)}</span>
       <span class="opp-types">${o.types.map((t) => typeIcon(t)).join('')}</span>
       ${o.setter ? `<div class="opp-weather" title="${esc(o.setter.by)}, ${Math.round(o.setter.pct)}% of players">${WEATHER[o.setter.kind].icon} ${o.setter.sure ? 'Sets' : 'May set'} ${WEATHER[o.setter.kind].label.toLowerCase()}${o.setter.sure ? '' : ` (${esc(o.setter.by)} ${Math.round(o.setter.pct)}%)`}</div>` : ''}
+      ${trPctOf(o) >= 10 ? `<div class="opp-tr" title="${Math.round(trPctOf(o))}% of ${esc(o.name)} players run Trick Room: if it goes up, the slowest move first for 5 turns">⏳ ${trPctOf(o) >= 50 ? 'Sets' : 'May set'} Trick Room (${Math.round(trPctOf(o))}%)</div>` : ''}
       ${megaLine}
       ${o.speed || o.lead != null ? `<div class="opp-pace">${o.lead != null ? `<span title="How often it's one of the two leads when on a team (average is about 33%)">Leads ${o.lead}%</span>` : ''}${o.speed ? `<span title="Speed at level 50: half of players are at or above ${o.speed.typical}; range ${o.speed.slow}–${o.speed.fast}${o.mega ? ' (as Mega)' : ''}">Spe ~${o.speed.typical}</span>` : ''}</div>` : ''}
       ${m ? `
@@ -1683,20 +1687,95 @@ function battleCtx() {
     }
     const revealed = [...new Set(b.log.filter((e) => e.by === tag).map((e) => e.move))];
     f = withRevealed(f, info, revealed);
-    return { key, tag, info, f: withBoosts(withStatus(f, b.status[tag]), live ? b.boosts?.[tag] ?? {} : null), revealed };
+    if (live && f?.ability === 'Unburden' && itemUsedUp(b, key)) f = { ...f, item: null, unburden: true, stats: { ...f.stats, spe: f.stats.spe * 2 } };
+    return { key, tag, info, base: f, f: withBoosts(withStatus(f, b.status[tag]), live ? b.boosts?.[tag] ?? {} : null), revealed };
   });
   const infos = opps.map((o) => o.info).filter((o) => o.attacks);
   const fixed = state.weather !== 'auto';
   const weather = fixed ? weatherFor(lineup, infos) : autoWeather(lineup, infos).theirs ?? null;
-  return {
+  const ctx = {
     b, plan, lineup, opps, wctx: live ? { fixed: true, weather: b.weather?.kind ?? null } : { fixed, weather }, terrain: live ? b.terrain?.kind ?? null : null,
     mine: lineup.map((p) => {
       const tag = `you:${p.id}`;
       const form = live ? megaForm(b, tag) : null;
-      return { p, tag, mega: ourMega(p, form), f: withBoosts(withStatus(ourFighter(p, form), b.status[tag], b.maxHp[tag]), live ? b.boosts?.[tag] ?? {} : null) };
+      const base = ourFighter(p, form);
+      return { p, tag, mega: ourMega(p, form), base, f: withBoosts(withStatus(base, b.status[tag], b.maxHp[tag]), live ? b.boosts?.[tag] ?? {} : null) };
     }),
     tw: b.tailwind > 0, ttw: b.theirTailwind > 0, tr: b.trickRoom > 0,
+    speedNotes: [],
   };
+  if (live) learnSpeed(ctx);
+  for (const o of opps.filter((x) => x.f?.unburden)) {
+    ctx.speedNotes.push({ text: `<b>${esc(o.f.name)}</b>'s Unburden: its item is likely used up (a terrain seed once terrain went up, or a White Herb after its own stat drop), so its Speed is doubled to ${Math.round(speedOf(o.f))}.` });
+  }
+  return ctx;
+}
+
+// Moves that lower the user's own stats (a White Herb undoes it and is gone).
+const SELF_DROP = new Set([
+  'Close Combat', 'Superpower', 'Draco Meteor', 'Leaf Storm', 'Overheat', 'Fleur Cannon', 'Psycho Boost', 'Make It Rain',
+  'Armor Cannon', 'Headlong Rush', 'Hammer Arm', 'Ice Hammer', 'V-create', 'Dragon Ascent', 'Clanging Scales', 'Spin Out',
+]);
+// Has their Pokémon likely used up its item? A terrain seed goes as soon as terrain is up while it's out; a White Herb
+// after a move that drops its own stats.
+function itemUsedUp(b, key) {
+  const tag = `them:${key}`;
+  const outIn = (s) => s?.terrain && s.field?.them?.includes(key);
+  return outIn(b) || (b.snapshots ?? []).some(outIn) || b.log.some((e) => e.by === tag && !e.planned && SELF_DROP.has(e.move));
+}
+
+// Their Speed from the turn order so far: one of theirs that moved before one of ours it shouldn't outspeed (same
+// priority) is at least that fast, and one that moved after one of ours it should outspeed is at most that fast.
+// Turns where a Speed-changing move came first, a status or Mega Evolution changed, or a weather/item Speed ability
+// is around are skipped. The rest replace their usual Speed stat for the advice.
+function learnSpeed(ctx) {
+  const b = ctx.b;
+  const megaNow = new Set(b.mega ?? []);
+  const bounds = {};
+  for (const snap of b.snapshots ?? []) {
+    const t = snap.turn;
+    const entries = b.log.filter((e) => e.turn === t && !e.planned);
+    if (!entries.length) continue;
+    const after = (b.snapshots ?? []).find((s) => s.turn === t + 1) ?? b;
+    const megaThen = new Set(after.mega ?? b.mega ?? []);
+    const steady = (tag) => megaThen.has(tag) === megaNow.has(tag) && (snap.status?.[tag] ?? null) === (after.status?.[tag] ?? null);
+    const asThen = (x) => withBoosts(withStatus(x.base, snap.status?.[x.tag]), snap.boosts?.[x.tag] ?? {});
+    const at = entries.map((e) => {
+      const x = ctx.mine.find((m) => m.tag === e.by) ?? ctx.opps.find((o) => o.tag === e.by);
+      const move = x?.base ? moveOf(ctx, e.by, e.move) : null;
+      return move && steady(e.by) && !SPEED_ABILITIES.has(x.base.ability) ? { e, x, move, mine: e.by.startsWith('you:') } : null;
+    });
+    const sctx = { tailwind: snap.tailwind > 0, theirTailwind: snap.theirTailwind > 0, trickRoom: snap.trickRoom > 0, terrain: snap.terrain?.kind ?? null };
+    for (let j = 0; j < entries.length; j++) {
+      for (let i = 0; i < j; i++) {
+        const [a, c] = [at[i], at[j]];
+        if (!a || !c || a.mine === c.mine) continue;
+        const [them, us] = a.mine ? [c, a] : [a, c];
+        const bound = speedBound({ mon: asThen(them.x), move: them.move }, { mon: asThen(us.x), move: us.move }, them.x.base.stats.spe, !a.mine, sctx);
+        if (!bound) continue;
+        const k = (bounds[them.x.tag] ??= { min: 0, max: Infinity, why: {} });
+        if (bound.min > k.min) Object.assign(k, { min: bound.min }, { why: { ...k.why, min: { turn: t, us: us.x.f.name } } });
+        if (bound.max < k.max) Object.assign(k, { max: bound.max }, { why: { ...k.why, max: { turn: t, us: us.x.f.name } } });
+      }
+      if (changesSpeed(entries[j].move)) break;
+    }
+  }
+  for (const o of ctx.opps) {
+    const k = bounds[o.tag];
+    if (!k || !o.base || k.min > k.max) continue;
+    const usual = o.base.stats.spe;
+    const spe = Math.max(k.min, Math.min(k.max, usual));
+    if (spe === usual) continue;
+    const base = { ...o.base, stats: { ...o.base.stats, spe } };
+    o.base = base;
+    o.f = withBoosts(withStatus(base, b.status[o.tag]), b.boosts?.[o.tag] ?? {});
+    const w = spe > usual ? k.why.min : k.why.max;
+    const scarf = spe > usual && o.info.speed?.fast && spe > o.info.speed.fast ? ` (faster than most players run it, ~${o.info.speed.fast} at most: max Speed or a Choice Scarf)` : '';
+    ctx.speedNotes.push({
+      turn: w.turn,
+      text: `<b>${esc(o.f.name)}</b> moved ${spe > usual ? 'before' : 'after'} your ${esc(w.us)} on turn ${w.turn}, so its Speed is counted as ${spe > usual ? 'at least' : 'at most'} ${spe} from here on, not ${usual}${scarf}.`,
+    });
+  }
 }
 
 const maxHpOf = (ctx, tag) => ctx.mine.find((m) => m.tag === tag)?.f.stats.hp ?? null;
@@ -1751,6 +1830,7 @@ const needsTarget = (ctx, e) => {
 };
 
 function battlePage() {
+  if (state.btReplay) return replayPage(state.btReplay);
   const b = state.data.battle;
   const ctx = battleCtx();
   const step = BATTLE_STEPS.some(([k]) => k === b.step) ? b.step : 'preview';
@@ -1771,6 +1851,22 @@ function battlePage() {
     ${doubtBox()}
     ${step === 'play' ? '' : nickAsk()}
     ${body(ctx)}`;
+}
+
+// A saved battle, turn by turn, on the live layout. The camera keeps logging the battle going on meanwhile.
+function replayPage({ from, turn }) {
+  const r = state.data.battles[from];
+  const head = r ? `${r.result === 'win' ? `Win${r.score ? ` ${r.score}` : ''}` : r.result === 'loss' ? 'Loss' : 'No result'} · ${esc(r.date)} vs ${(r.opponent ?? []).map(esc).join(', ')}${r.plan ? ` · ${esc(r.plan)}` : ''}` : '';
+  return `
+    <div class="page-head">
+      <div><h2>Battle replay</h2><p class="muted">${head}</p></div>
+      <span class="step-end">
+        ${state.camera.live ? '<small class="cam-live">● Camera live: still logging the battle going on</small>' : ''}
+        <button class="small" data-bt-replay="">Close the replay</button>
+      </span>
+    </div>
+    ${r?.note ? `<p class="replay-note">${esc(r.note)}</p>` : ''}
+    ${replayView(from, turn)}`;
 }
 
 const stepNav = (back, next, label, disabled = false) => `
@@ -1829,6 +1925,19 @@ function pickCard(plan, i, fit, best, active, tie = []) {
     </article>`;
 }
 
+const REDIRECTS = ['Follow Me', 'Rage Powder'];
+
+// % of its players that run Trick Room (an opponent info from oppInfo).
+const trPctOf = (o) => o.meta?.moves.find((mv) => mv.name === 'Trick Room')?.pct ?? 0;
+
+// Their Trick Room setters, said up front so a slow-looking team isn't mistaken for just slow.
+function trickRoomBanner(infos) {
+  const setters = infos.filter((o) => trPctOf(o) >= 10).sort((a, c) => trPctOf(c) - trPctOf(a));
+  if (!setters.length) return '';
+  const list = nameList(setters.map((o) => `<b>${esc(o.name)}</b> (${Math.round(trPctOf(o))}% run it)`));
+  return `<div class="tr-banner"><b>⏳ Trick Room on their team:</b> ${list}. If it goes up, the slowest move first for 5 turns and your Tailwind only makes yours slower. Each card's “Trick Room” chip says what's left open under it.</div>`;
+}
+
 function stepPick(ctx) {
   const plans = state.data.team.plans;
   const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
@@ -1844,6 +1953,7 @@ function stepPick(ctx) {
       <h3>Pick your four <span class="muted">best fit first · the first two lead</span></h3>
       <a data-page="team">Edit plans on Team overview</a>
     </div>
+    ${trickRoomBanner(infos)}
     ${ctx.b.picks?.length ? `<p class="hint">The camera saw you bring ${nameList(ctx.b.picks.map((id) => esc(byId(id)?.species ?? id)))}.</p>` : ''}
     <div class="plan-grid">${order.map((i) => pickCard(plans[i], i, fits[i], i === ranked[0], i === sel, ties(i))).join('') || '<div class="card muted">No game plans yet: add some on Team overview.</div>'}</div>
     ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
@@ -1954,6 +2064,8 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     const odds = trComing.revealed.includes('Trick Room') ? 'has Trick Room' : `sets Trick Room in ${Math.round(trComing.f.moves.find((mv) => mv.name === 'Trick Room').pct)}% of games`;
     out.push(`<span class="muted">No Tailwind: ${esc(trComing.f.name)} ${odds}, and under it Tailwind only makes yours slower.</span>`);
   }
+  const trMaybe = ctx.tr || trComing ? null : theirs.find((o) => hpOf(o.tag) > 0 && !newIn.has(o.tag) && runs(o, 'Trick Room', 20));
+  if (trMaybe) out.push(`⏳ Watch for Trick Room: ${esc(trMaybe.f.name)} sets it in ${Math.round(trMaybe.f.moves.find((mv) => mv.name === 'Trick Room').pct)}% of games. If it goes up, the slowest move first for 5 turns.`);
   const setsTailwind = (m) => m !== encorer && !trComing && m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
   // A second Protect in a row usually fails; Psychic Terrain already stops Fake Out on a grounded Pokémon.
   const protectedLast = (m) => ctx.b.log.some((e) => e.turn === ctx.b.turn - 1 && e.by === m.tag && PROTECTS.has(e.move));
@@ -1971,15 +2083,40 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   for (const x of endeavors.filter((e) => e.doomed)) {
     for (const { m } of x.hits) if (!protectedLast(m) && m.f.moves.some((mv) => mv.name === 'Protect')) waitOut.set(m.tag, x);
   }
-  // Their likely attacks that knock m out before it moves (priority counts; ourPri: the priority of what m would use).
-  const koThreats = (m, ourPri = 0) => {
+  // Their likely attacks that knock m out before it moves (priority counts; ourPri: the priority of what m would use),
+  // in at least `min` of the damage rolls.
+  // Their partner's Helping Hand (1.5×): certain once used this turn, else how often it's carried, discounted for the
+  // turns it does something else.
+  const handOf = (o) => {
+    const x = theirs.find((y) => y !== o && hpOf(y.tag) > 0 && !newIn.has(y.tag));
+    if (!x) return null;
+    const done = ctx.b.log.find((e) => e.turn === ctx.b.turn && !e.planned && e.by === x.tag);
+    const mv = x.f.moves.find((y) => y.name === 'Helping Hand');
+    const odds = done ? (done.move === 'Helping Hand' ? 1 : 0) : mv ? (x.revealed.includes(mv.name) ? 1 : (mv.pct ?? 100) / 100) * 0.6 : 0;
+    return odds ? { x, odds } : null;
+  };
+  const koThreats = (m, ourPri = 0, min = 0.5) => {
     const hp = hpOf(m.tag);
     return theirs.filter((o) => hpOf(o.tag) > 0 && !moved.has(o.tag) && !newIn.has(o.tag)).flatMap((o) => o.f.moves
       .filter((mv) => mv.cls !== 'status' && !FIRST_TURN.has(mv.name) && (o.revealed.includes(mv.name) || (mv.pct ?? 100) >= 20))
-      .map((mv) => ({ o, mv, pri: priorityOf(o.f, mv, ctx.terrain), pct: damage(o.f, m.f, mv, duelCtx(ctx, m, o)) }))
-      .filter((x) => x.pct >= hp && !(hp >= 100 && m.f.endure) && !(x.pri > 0 && ctx.terrain === 'psychic' && grounded(m.f))
+      .map((mv) => {
+        const pct = damage(o.f, m.f, mv, duelCtx(ctx, m, o));
+        const hand = handOf(o);
+        const alone = koChance(pct, hp);
+        const helped = hand ? koChance(pct * 1.5, hp) : alone;
+        const chance = hand ? alone * (1 - hand.odds) + helped * hand.odds : alone;
+        return { o, mv, pri: priorityOf(o.f, mv, ctx.terrain), pct, chance, hand: helped > alone ? hand : null };
+      })
+      .filter((x) => x.chance > 0 && x.chance >= min && !(hp >= 100 && m.f.endure) && !(x.pri > 0 && ctx.terrain === 'psychic' && grounded(m.f))
         && (x.pri > ourPri || (x.pri === ourPri && goesFirst(ctx, theirSpe(ctx, o), ourSpe(ctx, m))))));
   };
+  // The ones of theirs left that only m beats one-on-one: losing it to a 1-in-4 roll costs more than a turn of Protect.
+  const seenNow = battleField(ctx).seen;
+  const aliveOurs = ctx.mine.filter((x) => hpOf(x.tag) > 0);
+  const soleFor = (m) => ctx.opps.filter((o) => o.f && hpOf(o.tag) > 0 && (seenNow.has(o.key) || seenNow.size < 4)).filter((o) => {
+    const wins = aliveOurs.filter((x) => duel(x.f, o.f, duelCtx(ctx, x, o)).win);
+    return wins.length === 1 && wins[0] === m;
+  });
   const ownPri = (m) => (setsTailwind(m) ? priorityOf(m.f, m.f.moves.find((mv) => mv.name === 'Tailwind'), ctx.terrain) : 0);
   const protectOf = (m) => m.f.moves.find((mv) => PROTECTS.has(mv.name));
   const canGuard = (m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && hpOf(m.tag) > 0 && !waitOut.has(m.tag) && !guards(m) && !protectedLast(m) && protectOf(m);
@@ -2002,14 +2139,27 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   // in the order they'll move, so they split KOs, double into what neither takes alone and back up a shaky KO.
   const foesUp = theirs.filter((o) => hpOf(o.tag) > 0);
   const firstTurnOut = (m) => !ctx.b.log.some((e) => e.by === m.tag && !e.planned);
+  // Follow Me / Rage Powder: certain once used this turn, else how often it's carried, discounted for the turns it
+  // does something else.
+  const redirectOf = (o) => o.f.moves.find((mv) => REDIRECTS.includes(mv.name)) ?? null;
+  const pullOf = (o) => {
+    if (newIn.has(o.tag) || foesUp.length < 2) return 0;
+    const done = ctx.b.log.find((e) => e.turn === ctx.b.turn && !e.planned && e.by === o.tag);
+    if (done) return REDIRECTS.includes(done.move) ? 1 : 0;
+    const mv = redirectOf(o);
+    return mv ? (o.revealed.includes(mv.name) ? 1 : (mv.pct ?? 100) / 100) * 0.6 : 0;
+  };
+  const unpulled = (m) => ['Stalwart', 'Propeller Tail'].includes(m.f.ability)
+    || (foesUp.some((o) => redirectOf(o)?.name === 'Rage Powder') && (m.f.types.includes('Grass') || m.f.ability === 'Overcoat' || m.f.item === 'Safety Goggles'));
   const planWithout = (skip) => {
     const actors = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag) && !skip.has(m.tag) && hpOf(m.tag) > 0).map((m) => ({
       id: m.tag,
       speed: ourSpe(ctx, m),
+      unpulled: unpulled(m),
       options: attackOptions(ctx, m, foesUp, { moves: safeMoves(m).moves, firstOut: firstTurnOut(m), allyHit }),
     })).filter((a) => a.options.length);
     return actors.length && foesUp.length
-      ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag) })), { trickRoom: ctx.tr })
+      ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag), pull: pullOf(o) })), { trickRoom: ctx.tr })
       : null;
   };
   // Knocked out (90%+ sure) before they get to move.
@@ -2018,11 +2168,17 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   let gone = goneIn(plan);
   // One of ours that would be knocked out before it moves (by a foe the partner doesn't take out first) Protects, and
   // the partner plays the turn alone.
-  const endangered = new Map(ours.filter(canGuard).map((m) => [m.tag, koThreats(m, ownPri(m)).filter((x) => !gone.has(x.o.tag))]).filter(([, xs]) => xs.length));
+  const sole = new Map(ours.map((m) => [m.tag, soleFor(m)]));
+  const endangered = new Map(ours.filter(canGuard).map((m) => [m.tag, koThreats(m, ownPri(m), sole.get(m.tag).length ? 0.25 : 0.5).filter((x) => !gone.has(x.o.tag))]).filter(([, xs]) => xs.length));
   if (endangered.size) {
     for (const tag of endangered.keys()) shielded.add(tag);
     plan = planWithout(new Set(endangered.keys()));
     gone = goneIn(plan);
+  }
+  // Smaller risks that don't call for Protect on their own: said, so the call is yours.
+  for (const m of ours.filter((x) => canGuard(x) && !endangered.has(x.tag))) {
+    const x = koThreats(m, ownPri(m), 0.2).filter((t) => !gone.has(t.o.tag)).sort((a, c) => c.chance - a.chance)[0];
+    if (x) out.push(`⚠ ${esc(x.o.f.name)}'s ${esc(x.mv.name)}${x.hand ? ` with ${esc(x.hand.x.f.name)}'s Helping Hand` : ''} can knock out ${esc(m.f.name)} before it moves (${Math.round(x.chance * 100)}% chance this turn). Protect if you can't afford to lose it.`);
   }
   const pickOf = (m) => plan?.picks.find((p) => p.id === m.tag) ?? null;
   const main = [];
@@ -2053,7 +2209,9 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     if (endangered.has(m.tag)) {
       const byFoe = [...new Map(endangered.get(m.tag).sort((a, c) => c.pri - a.pri || c.pct - a.pct).map((x) => [x.o.tag, x])).values()];
       picks.push({ by: m.tag, move: protectOf(m).name });
-      main.push(`${head(`${esc(protectOf(m).name)}.`)} ${nameList(byFoe.map((x) => `${esc(x.o.f.name)}'s ${esc(x.mv.name)}${x.pri > 0 ? ' (priority)' : ''}`))} can knock it out${hp < 100 ? ` (~${Math.round(hp)}% left)` : ''} before it moves. Switch it out next turn if that's still true.`);
+      const odds = Math.max(...byFoe.map((x) => x.chance));
+      const only = sole.get(m.tag);
+      main.push(`${head(`${esc(protectOf(m).name)}.`)} ${nameList(byFoe.map((x) => `${esc(x.o.f.name)}'s ${esc(x.mv.name)}${x.pri > 0 ? ' (priority)' : ''}${x.hand ? ` (with ${esc(x.hand.x.f.name)}'s Helping Hand)` : ''}`))} can knock it out${hp < 100 ? ` (~${Math.round(hp)}% left)` : ''} before it moves${odds < 0.9 ? ` (${Math.round(odds * 100)}% chance)` : ''}${odds < 0.5 && only.length ? `, and it's your only answer to ${nameList(only.map((o) => esc(o.f.name)))}` : ''}. Switch it out next turn if that's still true.`);
       continue;
     }
     if (setsTailwind(m)) {
@@ -2179,7 +2337,7 @@ function onField(ctx) {
 // Order and damage surprises in one turn's log (what happened, not what's only planned).
 function turnClues(ctx, all) {
   const entries = all.filter((e) => !e.planned);
-  const out = new Set();
+  const out = new Set((ctx.speedNotes ?? []).map((n) => n.text));
   const read = (e) => {
     const m = ctx.mine.find((x) => x.tag === e.by);
     const o = ctx.opps.find((x) => x.tag === e.by);
@@ -2216,73 +2374,143 @@ function turnTabs(b, shown) {
   return `<div class="turn-tabs"><span class="sp-label">Turns</span>${n.map((t) => `<button class="small ${t === shown ? 'on' : ''}" data-bt-view="${t}">${t === b.turn && !b.result ? `${t} · ${b.editing ? 'fixing' : 'now'}` : t}</button>`).join('')}</div>`;
 }
 
-// A past turn, read-only: the field as it started, the moves logged, and the HP each Pokémon ended on.
-function replayTurn(ctx, n) {
-  const b = ctx.b;
-  const snap = b.snapshots.find((s) => s.turn === n);
-  const next = b.snapshots.find((s) => s.turn === n + 1);
-  const endHp = (tag) => (next ? next.hp[tag] : b.hp[tag]) ?? 100;
-  const entries = b.log.filter((e) => e.turn === n);
-  const rctx = snap ? {
-    ...ctx, wctx: { fixed: true, weather: snap.weather?.kind ?? null }, terrain: snap.terrain?.kind ?? null, tw: snap.tailwind > 0, ttw: snap.theirTailwind > 0, tr: snap.trickRoom > 0,
-  } : ctx;
-  const hpText = (tag, v) => (maxHpOf(ctx, tag) ? `${rawHp(ctx, tag, v)}` : `${Math.round(v)}%`);
-  const mon = (side, key) => {
-    const tag = `${side}:${key}`;
-    const m = side === 'you' ? ctx.mine.find((x) => x.p.id === key) : ctx.opps.find((x) => x.key === key);
-    if (!m) return '';
-    const start = snap.hp[tag] ?? 100;
-    const end = endHp(tag);
-    const st = snap.status[tag];
-    const name = side === 'you' ? m.f.name : m.info.name;
-    const img = side === 'you' ? monSprite(m.p) : m.info.sprite;
-    return `
-      <div class="fd-mon">
-        <div class="fd-top">
-          <img src="${img ?? ''}" alt="">
-          <div class="fd-name"><b>${esc(name)}${st ? `<span class="st st-${st}" title="${STATUSES[st]}">${st.toUpperCase()}</span>` : ''}</b>
-            <small>${hpText(tag, start)}${end !== start ? ` → ${end === 0 ? 'fainted' : hpText(tag, end)}` : ''}${maxHpOf(ctx, tag) ? ` / ${maxHpOf(ctx, tag)}` : ''}</small></div>
-        </div>
-        <div class="hp ${end <= 25 ? 'low' : end <= 50 ? 'mid' : ''}"><b class="lost" style="width:${start}%"></b><i style="width:${end}%"></i></div>
-      </div>`;
+// ---------- replay: a past turn on the live layout, read-only ----------
+
+// What a replay is built from: the battle going on now ('live') or a saved one (its index in battles).
+function replaySource(from) {
+  if (from === 'live') {
+    const b = state.data.battle;
+    return {
+      log: b.log.filter((e) => !e.planned), snapshots: b.snapshots ?? [], leads: b.leads, lineup: battleCtx().mine.map((m) => m.p.id),
+      opponent: state.data.opponent, mega: b.mega, abilities: b.abilities ?? {}, maxHp: b.maxHp ?? {}, blocked: b.blocked ?? [],
+      advice: Object.fromEntries((b.snapshots ?? []).filter((s) => s.advice?.length).map((s) => [s.turn, s.advice])),
+      last: b.turn, activePlan: state.data.team.activePlan, result: b.result,
+    };
+  }
+  const r = state.data.battles[from];
+  if (!r) return null;
+  const plan = state.data.team.plans.findIndex((p) => p.title === r.plan);
+  return {
+    log: r.turns ?? [], snapshots: r.snapshots ?? [], leads: r.leads ?? [], lineup: r.lineup ?? [], opponent: r.opponent ?? [],
+    mega: r.mega ?? [], abilities: r.abilities ?? {}, maxHp: r.maxHp ?? {}, blocked: r.blocked ?? [], advice: r.advice ?? {},
+    last: Math.max(1, ...(r.turns ?? []).map((e) => e.turn)), activePlan: plan >= 0 ? plan : null, result: r.result, record: r,
   };
-  const effects = snap ? [
-    snap.tailwind && `Your Tailwind (${snap.tailwind} left)`,
-    snap.theirTailwind && `Their Tailwind (${snap.theirTailwind} left)`,
-    snap.trickRoom && `Trick Room (${snap.trickRoom} left)`,
-    snap.weather && `${WEATHER[snap.weather.kind].icon} ${WEATHER[snap.weather.kind].label} (${snap.weather.turns} left)`,
-    snap.terrain && `${TERRAIN[snap.terrain.kind].icon} ${TERRAIN[snap.terrain.kind].label} (${snap.terrain.turns} left)`,
-  ].filter(Boolean) : [];
-  const fieldSide = (side, label) => `
-    <div class="fd-side ${side}">
-      <span class="fd-label">${label}</span>
-      <div class="fd-slots">${snap.field[side].map((k) => mon(side, k)).join('') || '<div class="fd-mon empty"><span>Empty</span></div>'}</div>
-    </div>`;
-  const clues = turnClues(rctx, entries);
+}
+
+// Renders fn() as if view were the battle on the page. Only for rendering: nothing may save in between.
+function withBattle(view, fn) {
+  const d = state.data;
+  const keep = [d.battle, d.opponent, d.team.activePlan];
+  d.battle = view.battle;
+  d.opponent = view.opponent;
+  d.team.activePlan = view.activePlan;
+  try {
+    return fn();
+  } finally {
+    [d.battle, d.opponent, d.team.activePlan] = keep;
+  }
+}
+
+// Turn-start states for a battle saved without them, rebuilt from its log: who was out (those that moved or were hit,
+// the rest carried over), HP and KOs, Tailwind / Trick Room / weather / terrain from the moves and setters coming in.
+// Status and stat stages weren't logged, so they're missing.
+function rebuildSnapshots(src) {
+  const view = { battle: { ...newBattle(), step: 'play', lineup: [...src.lineup], leads: [...src.leads] }, opponent: src.opponent, activePlan: src.activePlan };
+  const setterOf = withBattle(view, () => {
+    const ctx = battleCtx();
+    return (tag, key) => fighterOf(ctx, tag)?.[key] ?? null;
+  });
+  const b = { field: { you: src.lineup.slice(0, 2), them: src.leads.slice(0, 2) }, hp: {}, fainted: [], weather: null, terrain: null, tailwind: 0, theirTailwind: 0, trickRoom: 0 };
+  const enter = (tag) => {
+    for (const key of ['weather', 'terrain']) {
+      const kind = setterOf(tag, key);
+      if (kind && b[key]?.kind !== kind) b[key] = { kind, turns: key === 'weather' ? WEATHER_TURNS : TERRAIN_TURNS };
+    }
+  };
+  [...b.field.you.map((k) => `you:${k}`), ...b.field.them.map((k) => `them:${k}`)].forEach(enter);
+  const snaps = [];
+  const last = Math.max(0, ...src.log.map((e) => e.turn));
+  for (let t = 1; t <= last; t++) {
+    const entries = src.log.filter((e) => e.turn === t);
+    for (const side of ['you', 'them']) {
+      const pre = `${side}:`;
+      const here = [...new Set(entries.flatMap((e) => [e.by, e.target, ...Object.keys(e.dmg ?? {})]).filter((x) => x?.startsWith(pre)).map((x) => x.slice(pre.length)))]
+        .filter((k) => !b.fainted.includes(pre + k));
+      const f = b.field[side].filter((k) => !b.fainted.includes(pre + k));
+      for (const k of here.filter((x) => !f.includes(x))) {
+        if (f.length < 2) f.push(k);
+        else {
+          const out = f.findIndex((x) => !here.includes(x));
+          if (out < 0) continue;
+          f[out] = k;
+        }
+        enter(pre + k);
+      }
+      b.field[side] = f;
+    }
+    snaps.push(structuredClone({ turn: t, field: b.field, hp: b.hp, status: {}, fainted: b.fainted, weather: b.weather, terrain: b.terrain, tailwind: b.tailwind, theirTailwind: b.theirTailwind, trickRoom: b.trickRoom, boosts: {} }));
+    for (const e of entries) {
+      applyEffects(b, { ...e });
+      for (const [k, v] of Object.entries(e.dmg ?? {})) {
+        b.hp[k] = v.left;
+        if (v.left === 0 && !b.fainted.includes(k)) b.fainted.push(k);
+      }
+    }
+    for (const k of Object.keys(EFFECTS)) b[k] = Math.max(0, b[k] - 1);
+    if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
+    if (b.terrain) b.terrain = b.terrain.turns > 1 ? { ...b.terrain, turns: b.terrain.turns - 1 } : null;
+  }
+  return snaps;
+}
+
+// The battle as turn n started: its snapshot, the moves logged before it, and who had been seen by then.
+function replayState(src, n) {
+  const rebuilt = !src.snapshots.length;
+  const snaps = rebuilt ? rebuildSnapshots(src) : src.snapshots.map(({ advice, ...s }) => s);
+  const s = snaps.filter((x) => x.turn <= n).at(-1) ?? { field: { you: src.lineup.slice(0, 2), them: src.leads.slice(0, 2) }, hp: {}, fainted: [] };
+  const log = structuredClone(src.log.filter((e) => e.turn < n));
+  const seen = new Set(src.leads);
+  for (const x of snaps.filter((y) => y.turn <= n)) x.field.them.forEach((k) => seen.add(k));
+  for (const e of log) if (e.by.startsWith('them:')) seen.add(e.by.slice(5));
+  const battle = {
+    ...newBattle(), step: 'play', turn: n, log, leads: [...src.leads], seen: [...seen], lineup: [...src.lineup], maxHp: src.maxHp, blocked: src.blocked,
+    snapshots: snaps.filter((x) => x.turn <= n), field: structuredClone(s.field), hp: { ...s.hp }, status: { ...(s.status ?? {}) }, fainted: [...s.fainted],
+    weather: s.weather ?? null, terrain: s.terrain ?? null, tailwind: s.tailwind ?? 0, theirTailwind: s.theirTailwind ?? 0, trickRoom: s.trickRoom ?? 0,
+    boosts: structuredClone(s.boosts ?? {}), abilities: s.abilities ?? src.abilities,
+    // Old snapshots don't say when a Mega happened: count it from the first turn it had moved by.
+    mega: s.mega ?? src.mega.filter((t) => log.some((e) => e.by === t)),
+  };
+  return { battle, opponent: src.opponent, activePlan: src.activePlan, rebuilt };
+}
+
+// Turn n of a battle (from: 'live' or a saved one's index) on the live layout, as it started.
+function replayView(from, n) {
+  const src = replaySource(from);
+  if (!src) return '<section class="card"><p class="muted">That battle isn\'t in the log any more.</p></section>';
+  const turn = Math.min(Math.max(1, n), src.last);
+  const view = replayState(src, turn);
+  return withBattle(view, () => stepPlay(battleCtx(), { from, src, turn, rebuilt: view.rebuilt, entries: src.log.filter((e) => e.turn === turn) }));
+}
+
+const replayGo = (from, t, label, cls = '') => (from === 'live'
+  ? `<button class="${cls}" data-bt-view="${t}">${label}</button>`
+  : `<button class="${cls}" data-bt-replay="${from}" data-bt-turn="${t}">${label}</button>`);
+
+function replayTabs({ from, src, turn }) {
+  const nowTab = from === 'live' && !src.result;
+  return `<div class="turn-tabs"><span class="sp-label">Turns</span>${Array.from({ length: src.last }, (_, i) => i + 1)
+    .map((t) => replayGo(from, t, t === src.last && nowTab ? `${t} · now` : `${t}`, `small ${t === turn ? 'on' : ''}`)).join('')}</div>`;
+}
+
+function replayNav({ from, src, turn }) {
+  const nowNext = from === 'live' && !src.result && turn + 1 === src.last;
+  const exit = from !== 'live' ? '<button data-bt-replay="">Close the replay</button>'
+    : src.result ? '<button data-battle-step="done">Back to the result</button>'
+      : nowNext ? '' : `<button data-bt-view="${src.last}">Back to now</button>`;
   return `
-    <section class="card field-card replay">
-      <div class="bt-head">
-        <h3>Turn ${n} <span class="muted">as it started</span></h3>
-      </div>
-      ${turnTabs(b, n)}
-      ${snap ? `
-        <div class="fd-sides">${fieldSide('you', 'You')}${fieldSide('them', 'Them')}</div>
-        <p class="hint">${effects.length ? `Up: ${effects.join(' · ')}. ` : ''}Bars show the HP each one ended the turn on (faded: where it started).${snap.fainted.length ? ` Fainted before this turn: ${nameList(snap.fainted.map((t) => esc(tagName(ctx, t))))}.` : ''}</p>`
-        : '<p class="muted">No field snapshot for this turn (it was logged before turn history existed), but its moves are below.</p>'}
-    </section>
-    <section class="card turn-card">
-      <h3>What happened in turn ${n}</h3>
-      ${b.blocked?.includes(n) ? `<p class="cam-blocked">${BLOCKED_NOTE}</p>` : ''}
-      <ol class="turn-log">${entries.map((e) => logLine(ctx, e)).join('') || '<li class="muted">Nothing was logged this turn.</li>'}</ol>
-      ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
-    </section>
     <div class="step-nav">
-      ${n > 1 ? `<button data-bt-view="${n - 1}">← Turn ${n - 1}</button>` : '<span></span>'}
-      <span class="step-end">
-        ${n < b.turn ? `<button data-bt-view="${n + 1}">${n + 1 === b.turn && !b.result ? `Turn ${n + 1} (now)` : `Turn ${n + 1}`} →</button>` : ''}
-        ${b.result ? '<button class="primary" data-battle-step="done">Back to the result</button>'
-          : n + 1 === b.turn ? '' : `<button class="primary" data-bt-view="${b.turn}">Back to now</button>`}
-      </span>
+      ${turn > 1 ? replayGo(from, turn - 1, `← Turn ${turn - 1}`) : '<span></span>'}
+      <span class="step-end">${exit}${turn < src.last ? replayGo(from, turn + 1, `Turn ${turn + 1}${nowNext ? ' (now)' : ''} →`, 'primary') : ''}</span>
     </div>`;
 }
 
@@ -2309,8 +2537,15 @@ const BOOST_LABELS = { atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe
 const BLOCKED_NOTE = 'Someone stood in front of the TV during this turn, so the camera may have missed moves or HP changes.';
 const turnsLeft = (n) => `${n} turn${n === 1 ? '' : 's'} left`;
 // The type a move hits with (Pixilate Hyper Voice is Fairy).
-const moveType = (f, mv) => (ATE_ABILITIES[f?.ability] && mv.type === 'Normal' && mv.cls !== 'status' ? ATE_ABILITIES[f.ability] : mv.type);
+const moveType = (f, mv) => attackType(f, mv);
 const runsMove = (o, name, min = 20) => o.revealed?.includes(name) || (o.info?.meta?.moves.find((mv) => mv.name === name)?.pct ?? 0) >= min;
+
+// The share of damage rolls (85–100% of the top roll; avg: the middle one, in % of max HP) that take hp% or more.
+function koChance(avg, hp) {
+  const lo = (avg * 0.85) / 0.925;
+  const hi = avg / 0.925;
+  return hi < hp ? 0 : lo >= hp ? 1 : (hi - hp) / (hi - lo);
+}
 
 // The damage one move does to each Pokémon on the field it can hit (the foes, and its own partner for moves like
 // Earthquake): [{ tag, label, range, verdict, cls }], ours in HP and theirs in %, with a KO verdict (cls: ko / maybe /
@@ -2334,7 +2569,7 @@ function moveHits(ctx, att, mv, { oursOn, theirsOn } = onField(ctx)) {
     const label = `${t === partner ? (you ? 'Your ' : 'Their ') : ''}${esc(tagName(ctx, t.tag))}`;
     const blocked = ctx.terrain === 'psychic' && pri > 0 && grounded(t.f);
     const avg = !blocked && canAffect(att.f, t.f, mv, abilityKnown(ctx, t.tag)) ? damage(att.f, t.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain, firstHit: left >= 100 }) : 0;
-    if (!avg) return { tag: t.tag, label, range: 'No effect', verdict: esc(why(t)), cls: 'none' };
+    if (!avg) return { tag: t.tag, label, range: 'No effect', verdict: esc(why(t)), cls: 'none', short: '' };
     const lo = (avg * 0.85) / 0.925;
     const hi = avg / 0.925;
     const sash = left >= 100 && t.f.endure;
@@ -2410,9 +2645,10 @@ function movePanel(ctx, sel) {
     </div>`;
 }
 
-function stepPlay(ctx) {
+// replay: { from, src, turn, rebuilt, entries } when showing a past turn (see replayView), read-only.
+function stepPlay(ctx, replay = null) {
   const b = ctx.b;
-  if (state.btView && (state.btView < b.turn || b.result)) return replayTurn(ctx, state.btView);
+  if (!replay && state.btView && (state.btView < b.turn || b.result)) return replayView('live', state.btView);
   const F = battleField(ctx);
   const { fainted, seen } = F;
   const mineBy = (id) => ctx.mine.find((m) => m.p.id === id);
@@ -2448,10 +2684,17 @@ function stepPlay(ctx) {
     const types = x.f?.types ?? x.info?.types ?? [];
     const boosts = Object.entries(b.boosts?.[x.tag] ?? {}).map(([k, n]) => `<span class="boost ${n > 0 ? 'up' : 'down'}">${BOOST_LABELS[k]} ${n > 0 ? '+' : ''}${n}</span>`).join('');
     const shown = b.abilities?.[x.tag];
-    const abilities = you || megaOn || shown ? `<b>${esc(you || megaOn ? x.f.ability : shown)}</b>${!you && shown ? ' <small>shown</small>' : ''}`
-      : (x.info.meta?.abilities ?? []).filter((a, i) => i === 0 || a.pct >= 5).slice(0, 3).map((a) => `${esc(a.name)} <small>${Math.round(a.pct)}%</small>`).join(' · ') || '?';
-    const item = you ? (buildFor(x.p).item ? esc(buildFor(x.p).item) : '<span class="muted">none</span>')
-      : (x.info.meta?.items ?? []).filter((i) => !(x.info.meta.megas.length && MEGA_STONE.test(i.name))).slice(0, 2).map((i) => `${esc(i.name)} <small>${Math.round(i.pct)}%</small>`).join(' · ') || '?';
+    const link = (kind, name, bold = false) => {
+      const on = state.btAbility?.tag === x.tag && state.btAbility.name === name;
+      return `<button class="info-link ${on ? 'on' : ''}" data-bt-ab="${esc(name)}" data-bt-kind="${kind}" data-bt-tag="${esc(x.tag)}" title="What it does">${bold ? `<b>${esc(name)}</b>` : esc(name)}</button>`;
+    };
+    const abilities = you || megaOn || shown ? `${link('ability', you || megaOn ? x.f.ability : shown, true)}${!you && shown ? ' <small>shown</small>' : ''}`
+      : (x.info.meta?.abilities ?? []).filter((a, i) => i === 0 || a.pct >= 5).slice(0, 3).map((a) => `${link('ability', a.name)} <small>${Math.round(a.pct)}%</small>`).join(' · ') || '?';
+    const item = you ? (buildFor(x.p).item ? link('item', buildFor(x.p).item) : '<span class="muted">none</span>')
+      : (x.info.meta?.items ?? []).filter((i) => !(x.info.meta.megas.length && MEGA_STONE.test(i.name))).slice(0, 2).map((i) => `${link('item', i.name)} <small>${Math.round(i.pct)}%</small>`).join(' · ') || '?';
+    const open = state.btAbility?.tag === x.tag ? state.btAbility : null;
+    const what = open ? lookup(open.kind, open.name) : null;
+    const note = open ? `<p class="ab-desc"><b>${esc(open.name)}</b> ${esc(ready(what)?.effect || (what === 'pending' ? 'Loading…' : 'No description found.'))}</p>` : '';
     const moves = you ? buildFor(x.p).moves.filter(Boolean).map((name) => ({ name })) : theirMoves(x);
     const tag = esc(x.tag);
     return `
@@ -2465,15 +2708,17 @@ function stepPlay(ctx) {
         <div class="hp-row"><div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}"><i style="width:${hp}%"></i></div><span class="hp-text">${you ? `${rawHp(ctx, x.tag)} / ${x.f.stats.hp}` : `${Math.round(hp)}%`}</span></div>
         ${boosts ? `<div class="fd-boosts">${boosts}</div>` : ''}
         <dl class="fd-facts"><dt>Ability</dt><dd>${abilities}</dd><dt>Item</dt><dd>${item}</dd></dl>
+        ${note}
         <ul class="mvl">
           ${you && megaNow.includes(x) ? megaRow(x, megaNow) : ''}
           ${moves.map(({ name: mvName, pct }) => {
             const mv = moveOf(ctx, x.tag, mvName);
             const t = mv ? moveType(x.f, mv) : null;
-            const used = thisTurn.some((e) => e.by === x.tag && e.move === mvName && !e.planned);
-            const sug = you && !used ? picks.find((p) => p.by === x.tag && p.move === mvName) : null;
+            // Replaying: what it really used that turn.
+            const used = (replay ? replay.entries : thisTurn).some((e) => e.by === x.tag && e.move === mvName && !e.planned);
+            const sug = you && (!used || replay) ? picks.find((p) => p.by === x.tag && p.move === mvName) : null;
             const on = sel?.tag === x.tag && sel.move === mvName;
-            const cls = [used ? 'used' : sug ? 'sug' : !you && x.revealed.includes(mvName) ? 'seen' : '', on ? 'open' : ''].join(' ');
+            const cls = [sug ? 'sug' : used ? 'used' : !you && x.revealed.includes(mvName) ? 'seen' : '', on ? 'open' : ''].join(' ');
             const l = mv ? ready(lookup('move', mv.name)) : null;
             const pri = mv && x.f ? priorityOf(x.f, mv, ctx.terrain) : mv?.priority ?? 0;
             const meta = mv ? [
@@ -2486,9 +2731,9 @@ function stepPlay(ctx) {
             const aimed = (h) => sug && (sug.target ? sug.target === h.tag : !h.tag.startsWith(x.tag.split(':')[0]));
             return `<li class="mvl-row ${cls}" ${t ? `style="--c:${TYPE_COLORS[t]}"` : ''}>
               <button class="mvl-head" data-bt-info="${tag}" data-bt-mv="${esc(mvName)}" title="${used ? 'Used this turn. ' : sug ? 'Suggested. ' : ''}${mv ? `${cap(mv.cls)}${mv.power ? `, ${mv.power} power` : ''}${l?.accuracy ? `, ${l.accuracy}% accurate` : ''}${pri ? `, priority ${pri > 0 ? '+' : ''}${pri}` : ''}. ` : ''}Tap for the damage numbers, who it moves before and what could stop it">
-                ${t ? typeIcon(t) : ''}<b>${esc(mvName)}</b><span class="mvl-meta">${meta}</span>${sug ? '<span class="mvl-tag">Suggested</span>' : used ? '<span class="mvl-tag used">Used</span>' : ''}${pct != null ? `<small class="mvl-pct" title="Share of players who run it">${Math.round(pct)}%</small>` : ''}
+                ${t ? typeIcon(t) : ''}<b>${esc(mvName)}</b><span class="mvl-meta">${meta}</span>${sug ? '<span class="mvl-tag">Suggested</span>' : ''}${used ? `<span class="mvl-tag used">${replay ? 'Used then' : 'Used'}</span>` : ''}${pct != null ? `<small class="mvl-pct" title="Share of players who run it">${Math.round(pct)}%</small>` : ''}
               </button>
-              ${hits.length ? `<ul class="mvl-hits">${hits.map((h) => `<li class="${h.cls} ${aimed(h) ? 'aim' : ''}" title="${h.range}: ${h.verdict}"><span>${h.label}</span>${h.bar ? dmgBar(h.bar) : `<em>${h.verdict}</em>`}<b>${h.short}</b></li>`).join('')}</ul>` : ''}
+              ${hits.length ? `<ul class="mvl-hits">${hits.map((h) => `<li class="${h.cls} ${aimed(h) ? 'aim' : ''}" title="${h.range}: ${h.verdict}"><span>${h.label}</span>${h.bar ? dmgBar(h.bar) : `<em>${h.range}</em>`}<b>${h.short}</b></li>`).join('')}</ul>` : ''}
             </li>`;
           }).join('')}
         </ul>
@@ -2522,8 +2767,13 @@ function stepPlay(ctx) {
     b.terrain && `${TERRAIN[b.terrain.kind].icon} ${TERRAIN[b.terrain.kind].label} · ${turnsLeft(b.terrain.turns)}`,
   ].filter(Boolean).map((t) => `<span class="fx-chip">${t}</span>`).join('');
 
-  const now = b.log.filter((e) => e.turn === b.turn && !e.planned);
+  const now = replay ? replay.entries : b.log.filter((e) => e.turn === b.turn && !e.planned);
   const clues = turnClues(ctx, now);
+  // Replaying: what the page suggested as the turn started back then, where it differs from what it suggests now.
+  const then = replay?.src.advice[b.turn] ?? [];
+  const sameAdvice = then.length === picks.length && then.every((p) => picks.some((q) => q.by === p.by && q.move === p.move && (q.target ?? null) === (p.target ?? null)));
+  const thenText = then.length && !sameAdvice
+    ? `<p class="advice-then"><b>Suggested back then</b>${then.map((p) => `${esc(tagName(ctx, p.by))}: ${esc(p.move)}${p.target ? ` on ${esc(tagName(ctx, p.target))}` : ''}`).join(' · ')}</p>` : '';
   // Turn 1: the plan's opening and their support moves.
   const support = b.turn === 1 ? theirsOn.map((o) => {
     const list = (o.info.meta?.moves ?? []).filter((mv) => SUPPORT_MOVES.includes(mv.name) && mv.pct >= 25);
@@ -2557,12 +2807,14 @@ function stepPlay(ctx) {
 
   return `
     ${b.editing ? `<section class="card fix-banner"><b>A fix to turn ${b.turn} was left open.</b> <button class="primary small" data-action="end-turn">Finish it: back to turn ${b.editing.saved.turn} →</button></section>` : ''}
+    ${replay ? '<div class="replay-view">' : ''}
     <section class="card field-card">
       <div class="bt-head">
-        <h3>Turn ${b.turn}</h3>
+        <h3>Turn ${b.turn}${replay ? ' <span class="muted">as it started</span>' : ''}</h3>
         <div class="effects">${effects}</div>
       </div>
-      ${turnTabs(b, b.turn)}
+      ${replay ? replayTabs(replay) : turnTabs(b, b.turn)}
+      ${replay?.rebuilt ? '<p class="hint">This battle was saved before turn states were kept, so who was out, HP and field effects are rebuilt from its log (status and stat changes are missing).</p>' : ''}
       ${sendInAdvice(ctx, oursOn, theirsOn)}
       <div class="fd-sides">
         ${sideBox('You', 'you', ourSlots, ourBack, ourOut)}
@@ -2571,18 +2823,19 @@ function stepPlay(ctx) {
       ${sel ? movePanel(ctx, sel) : '<p class="hint">Tap a move for its damage to each Pokémon on the field and who it moves before.</p>'}
     </section>
     <section class="card turn-card">
-      ${cameraBox()}
+      ${replay ? '' : cameraBox()}
       <div class="turn-grid">
         <div>
-          <h4>Suggested</h4>
+          <h4>Suggested${replay ? ' <span class="muted">(today\'s advice)</span>' : ''}</h4>
           <ul class="t1-advice">${advice.map((s) => `<li>${s}</li>`).join('') || '<li class="muted">Waiting for both sides to be on the field.</li>'}</ul>
+          ${thenText}
           ${b.turn === 1 && ctx.plan?.turn1 ? `<p class="plan-turn1"><b>Plan</b>${esc(ctx.plan.turn1)}</p>` : ''}
           ${support ? `<h4>Their support moves</h4><ul class="t1-support">${support}</ul>` : ''}
         </div>
         <div>
-          <h4>This turn</h4>
+          <h4>${replay ? 'What happened' : 'This turn'}</h4>
           ${b.blocked?.includes(b.turn) ? `<p class="cam-blocked">${BLOCKED_NOTE}</p>` : ''}
-          <ol class="turn-log">${now.map((e) => logLine(ctx, e)).join('') || '<li class="muted">Nothing yet: the camera logs moves as the game shows them.</li>'}</ol>
+          <ol class="turn-log">${now.map((e) => logLine(ctx, e)).join('') || `<li class="muted">${replay ? 'Nothing was logged this turn.' : 'Nothing yet: the camera logs moves as the game shows them.'}</li>`}</ol>
           ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
         </div>
       </div>
@@ -2593,10 +2846,11 @@ function stepPlay(ctx) {
         <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.on ? 'lead' : ''} ${r.unseen ? 'unseen' : ''}"><b>${Math.round(r.spe)}</b><img src="${r.img}" alt="">${esc(r.name)}${r.on ? '<small>on field</small>' : ''}</li>`).join('')}</ol>
       </section>
     </div>
+    ${replay ? `${replayNav(replay)}</div>` : `
     <div class="step-nav">
       <button data-battle-step="pick">← Back</button>
       <span class="step-end"><button data-battle-result="loss">We lost</button><button class="primary" data-battle-result="win">We won</button></span>
-    </div>`;
+    </div>`}`;
 }
 
 function battleSummary(ctx) {
@@ -2628,15 +2882,18 @@ function stepDone(ctx) {
 }
 
 function battleHistory() {
-  const list = state.data.battles.slice(-8).reverse();
+  const all = state.data.battles;
+  const shown = state.btHistoryAll ? all.length : 8;
+  const list = all.map((x, i) => ({ x, i })).slice(-shown).reverse();
   if (!list.length) return '';
   return `
     <section class="card">
-      <h3>Recent battles</h3>
-      <ul class="bt-history">${list.map((x) => `
+      <h3>Recent battles${all.length > 8 ? ` <button class="link" data-action="history-all">${state.btHistoryAll ? 'Show the last 8' : `Show all ${all.length}`}</button>` : ''}</h3>
+      <ul class="bt-history">${list.map(({ x, i }) => `
         <li class="${x.result}">
           <b>${x.result === 'win' ? 'Win' : x.result === 'loss' ? 'Loss' : 'No result'}${x.score ? ` ${x.score}` : ''}</b>
           <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
+          ${x.turns?.length ? `<button class="small replay-btn" data-bt-replay="${i}" data-bt-turn="1" title="Step through it turn by turn on the battle layout">▶ Replay</button>` : ''}
           ${x.note ? `<p>${esc(x.note)}</p>` : ''}
           ${x.turns?.length ? pastTurns(x.turns, x.advice, x.blocked) : ''}
         </li>`).join('')}</ul>
@@ -2690,6 +2947,10 @@ function saveBattle() {
     ...(b.mega.length ? { mega: [...b.mega] } : {}),
     turns: b.log.filter((e) => !e.planned).map((e) => ({ ...e })),
     ...(Object.keys(advice).length ? { advice } : {}),
+    // Each turn as it started, for the replay (the advice is kept above).
+    ...(b.snapshots?.length ? { snapshots: b.snapshots.map(({ advice: _, ...s }) => s) } : {}),
+    ...(Object.keys(b.abilities ?? {}).length ? { abilities: { ...b.abilities } } : {}),
+    ...(Object.keys(b.maxHp ?? {}).length ? { maxHp: { ...b.maxHp } } : {}),
     ...(b.blocked?.length ? { blocked: [...b.blocked] } : {}),
     note: b.note.trim(),
   });
@@ -2785,7 +3046,7 @@ function setEntryHp(b, e, tag, v) {
 }
 
 // The field as a turn starts, so past turns can be looked at again.
-const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'terrain', 'tailwind', 'theirTailwind', 'trickRoom', 'boosts'];
+const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'terrain', 'tailwind', 'theirTailwind', 'trickRoom', 'boosts', 'mega', 'abilities'];
 function takeSnapshot(b) {
   if (b.editing) return;
   const snap = JSON.parse(JSON.stringify(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]]))));
@@ -3642,6 +3903,19 @@ function battleClick(t) {
     state.btMoveInfo = same ? null : { tag: d.btInfo, move: d.btMv };
     requestRender();
     return true;
+  } else if (d.btAb) {
+    const same = state.btAbility?.tag === d.btTag && state.btAbility.name === d.btAb;
+    state.btAbility = same ? null : { tag: d.btTag, kind: d.btKind, name: d.btAb };
+    requestRender();
+    return true;
+  } else if (d.btReplay !== undefined) {
+    state.btReplay = d.btReplay === '' ? null : { from: Number(d.btReplay), turn: Number(d.btTurn ?? 1) };
+    state.btMoveInfo = null;
+    state.btAbility = null;
+    if (state.btReplay) state.page = 'battle';
+    requestRender();
+    window.scrollTo(0, 0);
+    return true;
   } else if (d.battleStep) {
     b.step = d.battleStep;
     if (b.step === 'play') {
@@ -3689,6 +3963,10 @@ function battleClick(t) {
     if (!state.camera.live) cameraTab = window.open('/capture.html?start', 'vgc-camera');
     else if (cameraTab && !cameraTab.closed) cameraTab.focus();
     else toast('The camera is running in another tab or device');
+    return true;
+  } else if (d.action === 'history-all') {
+    state.btHistoryAll = !state.btHistoryAll;
+    requestRender();
     return true;
   } else if (d.action === 'cam-dismiss') {
     state.camera.failed = [];
@@ -3880,7 +4158,7 @@ function teamPage() {
       if (!m) continue;
       const info = lookup('move', m);
       if (info === 'pending') pendingMoves = true;
-      else if (info && info.cls !== 'status') attackTypes.add(effectiveMoveType(p, info));
+      else if (info && info.cls !== 'status') attackTypes.add(effectiveMoveType(p, info, m));
     }
   }
   const coverage = TYPES.map((def) => {
@@ -3969,7 +4247,7 @@ function teamSheet() {
     const itemInfo = b.item ? ready(lookup('item', b.item)) : null;
     const moves = b.moves.map((m) => {
       const info = m ? ready(lookup('move', m)) : null;
-      const t = info ? effectiveMoveType(p, info) : null;
+      const t = info ? effectiveMoveType(p, info, m) : null;
       return `<li style="--c:${t ? TYPE_COLORS[t] : '#4a5263'}">${t ? typeIcon(t) : '<span class="ticon"></span>'}<span>${esc(m || '—')}</span></li>`;
     }).join('');
     return `
@@ -4101,7 +4379,7 @@ function fitBlock(fit, best) {
       <span class="fit-pos" title="Opponents a Pokémon in this lineup beats one-on-one">Beats ${fit.answered}/${fit.rows.length}</span>
       ${tw.length ? `<span class="fit-mid" title="Only beaten once Tailwind is up">Needs Tailwind: ${tw.join(', ')}</span>` : ''}
       ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
-      ${trOpen ? `<span class="${trOpen.length ? 'fit-neg' : 'fit-pos'}" title="${esc(nameList(fit.trickRoom.map((o) => o.name)))} usually set${fit.trickRoom.length > 1 ? '' : 's'} Trick Room, so each of theirs counts half as it goes under Trick Room">Trick Room: ${trOpen.length ? `open ${trOpen.join(', ')}` : 'beats all'}</span>` : ''}
+      ${trOpen ? `<span class="${trOpen.length ? 'fit-neg' : 'fit-pos'}" title="${esc(nameList(fit.trickRoom.map((o) => `${o.name} (${Math.round(o.moves.find((mv) => mv.name === 'Trick Room')?.pct ?? 100)}% run it)`)))} may set Trick Room, so each of theirs counts ${Math.round(fit.trickRoomWeight * 100)}% as it goes under Trick Room">Trick Room: ${trOpen.length ? `open ${trOpen.join(', ')}` : 'beats all'}</span>` : ''}
       ${syn ? `<span class="${syn > 0 ? 'fit-pos' : 'fit-neg'}" title="${esc(fit.synergy.filter((x) => x.points).map((x) => `${signed(x.points)} ${x.text}`).join('\n'))}">Together ${signed(syn)}</span>` : ''}
       ${best ? '<span class="fit-best">Best fit</span>' : ''}
     </div>
@@ -4312,8 +4590,10 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-bt-info], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-bt-info], [data-bt-ab], [data-bt-replay], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other]');
   if (!t) return;
+  // A replayed turn is read-only: only looking around and moving between turns.
+  if (t.closest('.replay-view') && !['btInfo', 'btAb', 'btReplay', 'btView', 'battleStep'].some((k) => k in t.dataset)) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
 

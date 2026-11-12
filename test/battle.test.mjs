@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan, sendInPicks } from '../public/battle.js';
+import { attackType, speedBound, changesSpeed, bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, trickRoomWeight, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan, sendInPicks } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -175,6 +175,26 @@ test('orderClue: Grassy Glide from a Grassy Surge Pokémon is priority, not a Sp
   assert.ok(orderClue({ mon: { ...rilla, ability: 'Overgrow' }, move: glide }, { mon: chomp, move: slide }));
 });
 
+test('speedBound: moving first sets a floor on their Speed, moving second a ceiling; Trick Room, Tailwind, paralysis and priority count', () => {
+  const whim = ours('whimsicott');
+  const venu = theirs('Venusaur');
+  const moonblast = whim.moves.find((m) => m.name === 'Moonblast');
+  const sludge = venu.moves.find((m) => m.name === 'Sludge Bomb');
+  const raw = venu.stats.spe;
+  const ourSpe = speedOf(whim);
+  const v = { mon: venu, move: sludge };
+  const w = { mon: whim, move: moonblast };
+  assert.deepEqual(speedBound(v, w, raw, true), { min: ourSpe });
+  assert.deepEqual(speedBound(v, w, raw, false), { max: ourSpe });
+  assert.deepEqual(speedBound(v, w, raw, true, { trickRoom: true }), { max: ourSpe });
+  assert.deepEqual(speedBound(v, w, raw, true, { tailwind: true }), { min: ourSpe * 2 });
+  assert.deepEqual(speedBound(v, w, raw, true, { theirTailwind: true }), { min: Math.ceil(ourSpe / 2) });
+  assert.ok(speedBound({ mon: withStatus(venu, 'par'), move: sludge }, w, raw, true).min >= ourSpe * 2 - 2, 'paralysed and still first: twice as fast');
+  assert.equal(speedBound(v, { mon: whim, move: whim.moves.find((m) => m.name === 'Tailwind') }, raw, false), null, 'Prankster decided it');
+  assert.equal(changesSpeed('Icy Wind'), true);
+  assert.equal(changesSpeed('Moonblast'), false);
+});
+
 test('resist berries halve the first super-effective hit only; Assault Vest cuts special hits', () => {
   const ttar = ours('tyranitar');
   const star = theirs('Staraptor');
@@ -220,6 +240,20 @@ test('canAffect: Earthquake never touches Gliscor; Pixilate and Scrappy change w
   const levitate = { ...theirs('Gengar'), types: ['Ghost', 'Poison'], ability: 'Levitate' };
   assert.equal(canAffect(chomp, levitate, eq, false), true, 'a guessed Levitate does not rule a hit out');
   assert.equal(canAffect(chomp, levitate, eq, true), false);
+});
+
+test('Liquid Voice: Primarina’s Hyper Voice is Water, super effective on Arcanine and no longer stopped by Ghosts', () => {
+  const prim = theirs('Primarina');
+  assert.equal(prim.ability, 'Liquid Voice');
+  const voice = prim.moves.find((m) => m.name === 'Hyper Voice');
+  assert.equal(attackType(prim, voice), 'Water');
+  assert.equal(attackType({ ability: 'Torrent' }, voice), 'Normal');
+  assert.equal(attackType(prim, prim.moves.find((m) => m.name === 'Moonblast')), 'Fairy', 'only sound moves change');
+  assert.equal(canAffect(prim, theirs('Gengar'), voice), true);
+  const arc = ours('arcanine');
+  const water = damage(prim, arc, voice);
+  const normal = damage({ ...prim, ability: 'Torrent' }, arc, voice);
+  assert.ok(water > normal * 1.9, `${water} vs ${normal}`);
 });
 
 test('damageClue: much more or less damage than the usual set suggests', () => {
@@ -347,6 +381,36 @@ test('vs Trick Room teams (the two Nov 11 losses), the Trick Room plan outscores
     for (const s of others) assert.ok(fit.score > evaluatePlan(s.map((id) => ours(id)), opps).score, `${trPlan} vs ${s} on ${six}`);
   }
   assert.equal(evaluatePlan(trPlan.map((id) => ours(id)), [theirs('Garchomp'), theirs('Gyarados')]).rows[0].tr, undefined, 'no setter, no Trick Room');
+});
+
+test('pairPlan: Follow Me pulls single-target hits onto the redirector, so a spread move wins; Stalwart ignores it', () => {
+  const options = [
+    { move: 'Close Combat', target: 'B', pri: 0, dmg: { A: 30, B: 100 } },
+    { move: 'Close Combat', target: 'A', pri: 0, dmg: { A: 30, B: 100 } },
+    { move: 'Rock Slide', target: null, pri: 0, dmg: { A: 60, B: 60 } },
+  ];
+  const foes = (pull) => [{ id: 'A', left: 100, speed: 50, pull }, { id: 'B', left: 100, speed: 50 }];
+  const pick = (pull, extra = {}) => pairPlan([{ id: 'x', speed: 100, options, ...extra }], foes(pull)).picks[0].opt;
+  assert.equal(pick(0).target, 'B');
+  assert.equal(pick(0.9).move, 'Rock Slide');
+  assert.equal(pick(0.9, { unpulled: true }).target, 'B');
+});
+
+test('Trick Room counts as often as they run it: Chandelure (under half) still counts, two setters add up, at most half', () => {
+  const chand = theirs('Chandelure');
+  const pct = chand.moves.find((m) => m.name === 'Trick Room').pct;
+  assert.ok(pct >= 20 && pct < 50);
+  assert.equal(trickRoomSetters([chand]).length, 0, 'not a usual setter');
+  assert.ok(Math.abs(trickRoomWeight([chand]) - pct / 100) < 1e-9);
+  const tr = (p) => ({ name: 'X', moves: [{ name: 'Trick Room', pct: p }] });
+  assert.equal(trickRoomWeight([tr(10)]), 0, 'too rare to count');
+  assert.ok(Math.abs(trickRoomWeight([tr(20), tr(20)]) - 0.36) < 1e-9);
+  assert.equal(trickRoomWeight([tr(90)]), 0.5);
+  const opps = ['Blastoise', 'Scizor', 'Chandelure', 'Sylveon', 'Bellibolt', 'Rillaboom'].map((n) => theirs(n));
+  const fit = evaluatePlan(['whimsicott', 'sylveon', 'tyranitar', 'arcanine'].map((id) => ours(id)), opps);
+  assert.ok(fit.rows.every((r) => r.tr), 'each of theirs is also judged under Trick Room');
+  assert.deepEqual(fit.trickRoom.map((o) => o.name), ['Chandelure']);
+  assert.ok(Math.abs(fit.trickRoomWeight - pct / 100) < 1e-9);
 });
 
 test('Intimidate: Mirror Armor bounces it back (Arcanine into Corviknight), Defiant turns it into a boost', () => {

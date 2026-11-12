@@ -48,6 +48,19 @@ export const ABILITY_DEFENSE = {
 };
 
 export const ATE_ABILITIES = { Pixilate: 'Fairy', Aerilate: 'Flying', Refrigerate: 'Ice', Galvanize: 'Electric' };
+// Sound moves: Liquid Voice makes them Water (no power boost).
+const SOUND_MOVES = new Set([
+  'Hyper Voice', 'Boomburst', 'Bug Buzz', 'Snarl', 'Disarming Voice', 'Echoed Voice', 'Round', 'Sparkling Aria', 'Overdrive',
+  'Clanging Scales', 'Psychic Noise', 'Alluring Voice', 'Uproar', 'Relic Song', 'Torch Song', 'Eerie Spell',
+]);
+
+// The type an attack hits with: -ate abilities turn Normal moves (Pixilate Hyper Voice is Fairy), Liquid Voice turns
+// sound moves into Water (Primarina's Hyper Voice).
+export function attackType(att, move) {
+  if (!move || move.cls === 'status') return move?.type;
+  if (att?.ability === 'Liquid Voice' && SOUND_MOVES.has(move.name)) return 'Water';
+  return ATE_ABILITIES[att?.ability] && move.type === 'Normal' ? ATE_ABILITIES[att.ability] : move.type;
+}
 
 export const WEATHER_ABILITIES = { Drought: 'sun', Drizzle: 'rain', 'Sand Stream': 'sand', 'Snow Warning': 'snow', 'Orichalcum Pulse': 'sun' };
 export const WEATHER = {
@@ -152,6 +165,7 @@ export function damage(att, def, move, ctx = {}) {
     type = ate;
     power *= 1.2;
   }
+  if (att.ability === 'Liquid Voice' && SOUND_MOVES.has(move.name) && move.cls !== 'status') type = 'Water';
   const eff = type === 'Ground' && def.item === 'Air Balloon' && move.name !== 'Thousand Arrows' ? 0 : effectiveness(type, def.types, def.ability);
   if (!eff) return 0;
   if (FIXED[move.name]) return Math.min(100, (FIXED[move.name] / def.stats.hp) * 100);
@@ -217,7 +231,7 @@ export function hurtsUser(user, move, targets = []) {
 // -ate abilities (Pixilate Hyper Voice is Fairy) and Scrappy.
 export function canAffect(att, def, move, knownAbility = true) {
   if (!move?.type || move.cls === 'status' || !def) return true;
-  const type = ATE_ABILITIES[att?.ability] && move.type === 'Normal' ? ATE_ABILITIES[att.ability] : move.type;
+  const type = attackType(att, move);
   if (type === 'Ground' && def.item === 'Air Balloon' && move.name !== 'Thousand Arrows') return false;
   if (att?.ability === 'Scrappy' && ['Normal', 'Fighting'].includes(type)) return effectiveness(type, def.types.filter((t) => t !== 'Ghost'), knownAbility ? def.ability : null) > 0;
   return effectiveness(type, def.types, knownAbility ? def.ability : null) > 0;
@@ -362,10 +376,13 @@ const koChance = (avgs, left) => {
 // Returns { score, picks: [{ id, opt, hits: [{ foe, pct, ko, chance, step, first }] }] } in actors' order (chance: the
 // foe's KO chance once this hit lands, counting earlier hits on it this turn; step: 0 for the one that moves first;
 // first: it lands before that foe moves).
+// A foe with `pull` (the chance it uses Follow Me / Rage Powder this turn) takes the single-target hits aimed at its
+// partner that often: each choice scores as the mix of both outcomes. Actors with `unpulled` aren't redirected.
 export function pairPlan(actors, foes, ctx = {}) {
   const faster = (a, b) => (ctx.trickRoom ? a < b : a > b);
   const first = (pri, speed, f) => !f.moved && (pri > 0 || (pri === 0 && faster(speed, f.speed)));
-  const run = (choice) => {
+  const puller = foes.filter((f) => f.pull > 0 && f.left > 0).sort((a, b) => b.pull - a.pull)[0] ?? null;
+  const run = (choice, pulledTo = null) => {
     const order = [...choice].sort((x, y) => y.opt.pri - x.opt.pri || (faster(x.actor.speed, y.actor.speed) ? -1 : faster(y.actor.speed, x.actor.speed) ? 1 : 0));
     const left = Object.fromEntries(foes.map((f) => [f.id, f.left]));
     const sash = Object.fromEntries(foes.map((f) => [f.id, f.endure && f.left >= 100]));
@@ -373,7 +390,8 @@ export function pairPlan(actors, foes, ctx = {}) {
     const hits = new Map();
     let redirects = 0;
     for (const [step, { actor, opt }] of order.entries()) {
-      let ids = (opt.target ? [opt.target] : foes.map((f) => f.id)).filter((id) => left[id] > 0);
+      const aim = opt.target && pulledTo && !actor.unpulled && left[pulledTo] > 0 ? pulledTo : opt.target;
+      let ids = (aim ? [aim] : foes.map((f) => f.id)).filter((id) => left[id] > 0);
       if (opt.target && !ids.length) {
         ids = foes.filter((f) => left[f.id] > 0).map((f) => f.id);
         redirects += ids.length;
@@ -408,6 +426,7 @@ export function pairPlan(actors, foes, ctx = {}) {
   let best = null;
   for (const choice of combos) {
     const r = run(choice);
+    if (puller) r.score = r.score * (1 - puller.pull) + run(choice, puller.id).score * puller.pull;
     if (!best || r.score > best.score + 1e-9) best = { ...r, choice };
   }
   if (!best) return null;
@@ -463,6 +482,29 @@ export function orderClue(a, b, ctx = {}) {
   return { first: a.mon.name, second: b.mon.name, sa, sb };
 }
 
+// Moves that change someone's Speed (or the order) as the turn goes, so whoever moves after one says nothing about
+// the Speed it started the turn with.
+const SPEED_CHANGERS = new Set([
+  'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Bulldoze', 'Rock Tomb', 'Mud Shot', 'Low Sweep', 'Pounce', 'Scary Face',
+  'String Shot', 'Cotton Spore', 'Dragon Dance', 'Quiver Dance', 'Shift Gear', 'Agility', 'Rock Polish', 'Autotomize', 'Flame Charge',
+  'Trailblaze', 'Aqua Step', 'Esper Wing', 'Rapid Spin', 'Thunder Wave', 'Glare', 'Nuzzle', 'Stun Spore', 'Quash', 'After You', 'Instruct', 'Sticky Web', 'Tar Shot',
+]);
+export const changesSpeed = (move) => SPEED_CHANGERS.has(move);
+// Abilities whose Speed the plain stat doesn't show (weather, terrain, items, status).
+export const SPEED_ABILITIES = new Set([
+  'Swift Swim', 'Chlorophyll', 'Sand Rush', 'Slush Rush', 'Surge Surfer', 'Unburden', 'Quick Feet', 'Protosynthesis', 'Quark Drive',
+  'Quick Draw', 'Stall', 'Slow Start', 'Mycelium Might',
+]);
+
+// What one of theirs moving before (themFirst) or after one of ours in the same priority bracket says about its plain
+// Speed stat (raw). them/us: { mon, move } as they were that turn (status and stat stages applied).
+// ctx: { tailwind, theirTailwind, trickRoom, terrain }. Returns { min } or { max } on raw, or null when priority decided it.
+export function speedBound(them, us, raw, themFirst, ctx = {}) {
+  if (!(raw > 0) || priorityOf(them.mon, them.move, ctx.terrain) !== priorityOf(us.mon, us.move, ctx.terrain)) return null;
+  const limit = speedOf(us.mon, ctx.tailwind) / (speedOf(them.mon, ctx.theirTailwind) / raw);
+  return themFirst !== !!ctx.trickRoom ? { min: Math.ceil(limit - 1e-9) } : { max: Math.floor(limit + 1e-9) };
+}
+
 // HP actually lost (drop, % of max) vs the estimate. left = HP % after the hit.
 // Returns { kind: 'more' | 'less', expected } or null when it's in the normal range.
 export function damageClue(att, def, move, drop, left, ctx = {}) {
@@ -501,8 +543,12 @@ export function typeHoles(lineup) {
 
 // How a four-Pokémon plan handles one opponent team. lineup is in slot order (first two lead).
 // Fighters may carry `weather` (the weather their ability sets).
-// Their likely Trick Room setters: half or more of their players run it.
-export const trickRoomSetters = (opps) => opps.filter((o) => o.moves.some((m) => m.name === 'Trick Room' && (m.pct ?? 100) >= 50));
+// Their possible Trick Room setters (min: % of their players that run it), most likely first.
+const trPct = (o) => o.moves.find((m) => m.name === 'Trick Room')?.pct ?? (o.moves.some((m) => m.name === 'Trick Room') ? 100 : 0);
+export const trickRoomSetters = (opps, min = 50) => opps.filter((o) => trPct(o) >= min).sort((a, b) => trPct(b) - trPct(a));
+// How much a plan's Trick Room side counts: the odds that any of their setters (20%+) runs it, at most half.
+export const TR_MIN = 20;
+export const trickRoomWeight = (opps) => Math.min(0.5, 1 - trickRoomSetters(opps, TR_MIN).reduce((p, o) => p * (1 - trPct(o) / 100), 1));
 
 // o.alt: its other form (a Mega some players skip), judged too: a duel counts at its worse of the two.
 const worse = (a, b) => (!b ? a : a.win !== b.win ? (a.win ? b : a) : b.taken > a.taken ? b : a);
@@ -526,7 +572,8 @@ export const usesMove = (p, move) => (p.habits?.battles ? p.habits.rates[move] ?
 export function evaluatePlan(lineup, opps, ctx = {}) {
   const twOdds = Math.max(0, ...lineup.filter((p) => p.moves.some((m) => m.name === 'Tailwind')).map((p) => usesMove(p, 'Tailwind')));
   const hasTailwind = twOdds > 0;
-  const setters = trickRoomSetters(opps);
+  const setters = trickRoomSetters(opps, TR_MIN);
+  const trWeight = trickRoomWeight(opps);
   const judge = (o, trickRoom) => {
     const duels = lineup.map((p) => {
       const c = { weather: duelWeather(p, o, ctx), trickRoom };
@@ -547,7 +594,7 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
     const row = judge(o, false);
     if (!setters.length) return row;
     const tr = judge(o, true);
-    return { ...row, tr, points: (row.points + tr.points) / 2 };
+    return { ...row, tr, points: row.points * (1 - trWeight) + tr.points * trWeight };
   });
 
   const ourLeads = lineup.slice(0, 2);
@@ -573,7 +620,7 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
   const score = rows.reduce((s, r) => s + r.points, 0) + leads.reduce((s, l) => s + l.points, 0)
     + notes.reduce((s, n) => s + (n.points ?? 0), 0) + synergy.reduce((s, x) => s + x.points, 0);
   return {
-    score, rows, leads, notes, synergy, trickRoom: setters,
+    score, rows, leads, notes, synergy, trickRoom: setters, trickRoomWeight: trWeight,
     open: rows.filter((r) => r.status === 'open').length,
     answered: rows.filter((r) => r.status === 'strong' || r.status === 'answered').length,
     strong: rows.filter((r) => r.status === 'strong').length,
@@ -595,7 +642,7 @@ const SAND_PROOF = new Set(['Overcoat', 'Magic Guard', 'Sand Veil', 'Sand Rush',
 const REDIRECT = new Set(['Follow Me', 'Rage Powder']);
 const SPEED_SETUP = new Set(['Tailwind', 'Trick Room']);
 const attacks = (p) => p.moves.filter((m) => m.cls !== 'status');
-const moveType = (p, m) => (ATE_ABILITIES[p.ability] && m.type === 'Normal' ? ATE_ABILITIES[p.ability] : m.type);
+const moveType = attackType;
 const has = (p, names) => p.moves.some((m) => names.has(m.name));
 const sumCapped = (xs, lo, hi) => Math.max(lo, Math.min(hi, xs.reduce((s, x) => s + x, 0)));
 const list = (names) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
@@ -666,10 +713,11 @@ export function synergies(lineup, opps = []) {
     const flips = lineup.filter((p) => p !== tailwinder).map((p) => ({ p, n: opps.filter((o) => speedOf(p) <= speedOf(o) && speedOf(p, true) > speedOf(o)).length })).filter((x) => x.n);
     const n = flips.reduce((s, x) => s + x.n, 0);
     const habit = tailwinder.habits?.battles ? ` (sets it in ${Math.round(odds * 100)}% of battles)` : '';
-    // Against a Trick Room setter it only counts for the half of the game it isn't up (under it, Tailwind slows ours).
-    const tr = trickRoomSetters(opps);
-    const points = Math.round(Math.min(1.5, n * 0.15) * odds * (tr.length ? 0.5 : 1) * 100) / 100;
-    const half = tr.length ? ` (half: under ${list(tr.map(name))}'s Trick Room it only makes yours slower)` : '';
+    // Against a Trick Room setter it only counts for the part of the game it isn't up (under it, Tailwind slows ours).
+    const tr = trickRoomSetters(opps, TR_MIN);
+    const trW = trickRoomWeight(opps);
+    const points = Math.round(Math.min(1.5, n * 0.15) * odds * (1 - trW) * 100) / 100;
+    const half = tr.length ? ` (${trW >= 0.5 ? 'half' : `${Math.round((1 - trW) * 100)}%`}: under ${list(tr.map(name))}'s Trick Room it only makes yours slower)` : '';
     if (n) out.push({ kind: 'tailwind', points, text: `${tailwinder.name}'s Tailwind${habit} lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs${half}` });
   }
   // Each hole costs more the more of theirs carry the type and the more of ours it hits (4× counts extra).

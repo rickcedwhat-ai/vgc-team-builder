@@ -1363,7 +1363,9 @@ function speedCard() {
     const list = uses(move);
     if (list.length) notes.push(`<b>${move}:</b> ${nameList(list.map(({ o, mv }) => `${esc(o.name)} (${Math.round(mv.pct)}%)`))}. ${text}`);
   };
-  usageNote('Fake Out', 'Only works on its first turn out. Protect whichever of yours they want to stop (usually your Tailwind setter), or keep Whimsicott in the back.');  usageNote('Trick Room', 'If it goes up, the slowest Pokémon move first for 5 turns. Hit the setter hard or stall it out with Protect.');
+  usageNote('Fake Out', 'Only works on its first turn out. Protect whichever of yours they want to stop (usually your Tailwind setter), or keep Whimsicott in the back.');
+  const encorer = mine.find((m) => buildFor(m.p).ability === 'Prankster' && buildFor(m.p).moves.includes('Encore'));
+  usageNote('Trick Room', `If it goes up, the slowest Pokémon move first for 5 turns. ${encorer ? `${esc(encorer.name)} can undo it: Encore the setter the turn after (Prankster goes first), so it has to use Trick Room again, which ends it. Otherwise hit` : 'Hit'} the setter hard or stall it out with Protect.`);
   usageNote('Tailwind', 'They can double their Speed too. If both sides have it up, the normal Speed order is back.');
   for (const o of opps) {
     const form = FORM_NOTES[o.defAbility];
@@ -1718,7 +1720,17 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const spread = [];
   const moved = new Set(ctx.b.log.filter((e) => e.turn === ctx.b.turn && !e.planned).map((e) => e.by));
   if (ctx.tr) out.push(`Trick Room is up (${ctx.b.trickRoom} turn${ctx.b.trickRoom === 1 ? '' : 's'} left): the slowest move first.`);
-  const setsTailwind = (m) => m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
+  // Their Trick Room: a Prankster Encore goes first and makes the setter use it again, which ends it.
+  const lastMove = (tag) => ctx.b.log.findLast((e) => e.by === tag && !e.planned)?.move;
+  const trSetter = ctx.tr && ctx.b.trickRoom >= 3 ? theirs.find((o) => hpOf(o.tag) > 0 && !newIn.has(o.tag) && lastMove(o.tag) === 'Trick Room') : null;
+  const encoreBlock = trSetter && (trSetter.f.types.includes('Dark') ? `${esc(trSetter.f.name)} is Dark-type, and Prankster moves fail on it`
+    : ['Magic Bounce', 'Aroma Veil'].includes(trSetter.f.ability) ? `${esc(trSetter.f.name)}'s ${esc(trSetter.f.ability)} stops it`
+    : theirs.find((x) => ['Armor Tail', 'Queenly Majesty', 'Dazzling'].includes(x.f.ability)) ? `${esc(theirs.find((x) => ['Armor Tail', 'Queenly Majesty', 'Dazzling'].includes(x.f.ability)).f.ability)} blocks Prankster moves`
+    : ctx.terrain === 'psychic' && grounded(trSetter.f) ? 'Psychic Terrain blocks Prankster moves on it' : null);
+  const canEncore = (m) => m.f.ability === 'Prankster' && m.f.moves.some((mv) => mv.name === 'Encore') && !moved.has(m.tag) && !newIn.has(m.tag) && hpOf(m.tag) > 0;
+  const encorer = trSetter && !encoreBlock ? ours.find(canEncore) : null;
+  if (trSetter && encoreBlock && ours.some(canEncore)) out.push(`<span class="muted">Encore won't undo their Trick Room: ${encoreBlock}.</span>`);
+  const setsTailwind = (m) => m !== encorer && m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
   // A second Protect in a row usually fails; Psychic Terrain already stops Fake Out on a grounded Pokémon.
   const protectedLast = (m) => ctx.b.log.some((e) => e.turn === ctx.b.turn - 1 && e.by === m.tag && PROTECTS.has(e.move));
   const fakedOut = (m) => fakeOut.length && !(ctx.terrain === 'psychic' && grounded(m.f));
@@ -1781,7 +1793,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
     }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
   };
-  const acting = ours.filter((m) => !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag)).map((m) => {
+  const acting = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag)).map((m) => {
     const options = targets(m);
     const w = spreadPick(m);
     return { m, options, wide: w && (!options[0] || w.score > hitScore(options[0].h.pct, options[0].left, options[0].o) + 0.1) ? w : null };
@@ -1816,6 +1828,11 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       const x = waitOut.get(m.tag);
       picks.push({ by: m.tag, move: 'Protect' });
       out.push(`<b>${esc(m.f.name)}: Protect.</b> ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) faints at the end of the turn anyway; its Endeavor would drop ${esc(m.f.name)} to ~${x.to} HP.`);
+      continue;
+    }
+    if (m === encorer) {
+      picks.push({ by: m.tag, move: 'Encore', target: trSetter.tag });
+      out.push(`<b>${esc(m.f.name)}: Encore on ${esc(trSetter.f.name)}.</b> Its last move was Trick Room, so Encore (Prankster goes first) makes it use Trick Room again, which ends it this turn. Only fails if it switches out or Protects.`);
       continue;
     }
     if (setsTailwind(m)) {
@@ -2555,7 +2572,7 @@ function setEntryHp(b, e, tag, v) {
   if (before - v > 0) dmg[tag] = { drop: round2(before - v), left: v };
   else delete dmg[tag];
   e.dmg = dmg;
-  if (e.target === undefined && needsTarget(battleCtx(), e)) e.target = tag;
+  if (e.target === undefined && tag !== e.by && needsTarget(battleCtx(), e)) e.target = tag;
   b.hp[tag] = now;
   if (now === 0) faint(b, tag);
   else unfaint(b, tag);

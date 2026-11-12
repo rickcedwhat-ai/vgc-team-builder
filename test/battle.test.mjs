@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -249,4 +249,55 @@ test('end-of-turn HP loss: sand spares Rock/Ground/Steel, poison and burn chip, 
   assert.equal(endOfTurnLoss(whim, { status: 'psn' }), 100 / 8);
   assert.equal(endOfTurnLoss({ ...whim, item: 'Leftovers' }, { status: 'brn' }), 0);
   assert.equal(endOfTurnLoss({ ...whim, ability: 'Magic Guard' }, { weather: 'sand', status: 'psn' }), 0);
+});
+
+test('Palafin hits like Hero once it has switched out: Wave Crash goes from ~62% to a KO on Arcanine', () => {
+  const zero = theirs('Palafin');
+  const hero = heroForm(zero);
+  const wave = zero.moves.find((m) => m.name === 'Wave Crash');
+  assert.equal(hero.stats.atk - zero.stats.atk, 90);
+  assert.ok(damage(zero, ours('arcanine'), wave) < 70);
+  assert.ok(damage(hero, ours('arcanine'), wave) >= 100);
+  assert.equal(heroForm(hero), hero, 'only turns Hero once');
+});
+
+test('Disguise soaks the first hit: Arcanine needs two Flare Blitzes on Mimikyu', () => {
+  const mim = theirs('Mimikyu');
+  assert.equal(duel(ours('arcanine'), { ...mim, ability: null }).ourHits, 1);
+  const d = duel(ours('arcanine'), mim);
+  assert.equal(d.ourHits, 2);
+  assert.ok(d.win);
+  assert.ok(duel(ours('arcanine'), mim, { theirHp: 80 }).ourHits === 1, 'a broken disguise (not at full HP) is gone');
+});
+
+test('Stance Change: Aegislash attacks from Blade Forme and is frail after it has attacked', () => {
+  const aeg = theirs('Aegislash');
+  const plain = { ...aeg, ability: null };
+  const hit = aeg.moves.find((m) => m.name === 'Poltergeist');
+  assert.ok(damage(aeg, ours('arcanine'), hit) > damage(plain, ours('arcanine'), hit) * 1.5);
+  const d = duel(ours('arcanine'), aeg);
+  assert.ok(d.first && d.win);
+  assert.ok(d.ourPct > 150, 'Flare Blitz into Blade Forme');
+});
+
+test('a Mega that only some players use is judged both ways: the worse duel counts', () => {
+  const both = { ...theirs('Garchomp', 'base'), alt: theirs('Garchomp', 'mega') };
+  const lineup = PLANS[0].slots.map((id) => ours(id));
+  const one = evaluatePlan(lineup, [theirs('Garchomp', 'base')]).rows[0];
+  const two = evaluatePlan(lineup, [both]).rows[0];
+  assert.ok(two.points <= one.points);
+  assert.ok(two.answers.every((a) => duel(a.p, both.alt).win), 'an answer has to beat the Mega too');
+});
+
+test('vs Trick Room teams (the two Nov 11 losses), the Trick Room plan outscores the Tailwind plans', () => {
+  const trPlan = ['tyranitar', 'garchomp', 'sylveon', 'arcanine'];
+  const others = [['whimsicott', 'garchomp', 'sylveon', 'arcanine'], ['whimsicott', 'sylveon', 'tyranitar', 'arcanine'], ['whimsicott', 'garchomp', 'gliscor', 'arcanine']];
+  for (const six of [['Farigiraf', 'Hatterene', 'Golisopod', 'Indeedee-F', 'Torkoal', 'Oranguru'], ['Runerigus', 'Armarouge', 'Steelix', 'Machamp', 'Golurk', 'Milotic']]) {
+    const opps = six.map((n) => theirs(n));
+    assert.ok(trickRoomSetters(opps).length);
+    const fit = evaluatePlan(trPlan.map((id) => ours(id)), opps);
+    assert.ok(fit.rows.every((r) => r.tr), 'each opponent is also judged under Trick Room');
+    for (const s of others) assert.ok(fit.score > evaluatePlan(s.map((id) => ours(id)), opps).score, `${trPlan} vs ${s} on ${six}`);
+  }
+  assert.equal(evaluatePlan(trPlan.map((id) => ours(id)), [theirs('Garchomp'), theirs('Gyarados')]).rows[0].tr, undefined, 'no setter, no Trick Room');
 });

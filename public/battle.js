@@ -122,6 +122,7 @@ const SUN_ONLY = new Set(['Solar Beam', 'Solar Blade']);
 
 // Average damage as % of the defender's max HP. ctx: { weather, terrain }.
 export function damage(att, def, move, ctx = {}) {
+  if (move.cls !== 'status') att = bladed(att);
   const w = WEATHER[ctx.weather];
   const terrain = TERRAIN[ctx.terrain] ? ctx.terrain : null;
   if (terrain === 'psychic' && grounded(def) && priorityOf(att, move, terrain) > 0) return 0;
@@ -170,11 +171,25 @@ export function damage(att, def, move, ctx = {}) {
 }
 
 const usable = (mon, ctx) => mon.moves.filter((m) => m.cls !== 'status' && !FIRST_TURN_ONLY.has(m.name) && !(SUN_ONLY.has(m.name) && ctx.weather !== 'sun'));
-const hitsToKO = (pct, def, hp = 100) => {
+// first: what the first hit does when it differs (Disguise, a Shield Forme Aegislash).
+const hitsToKO = (pct, def, hp = 100, first = pct) => {
   if (!(pct > 0)) return Infinity;
-  const n = Math.ceil(hp / pct - 1e-9);
+  const n = first >= hp - 1e-9 ? 1 : 1 + Math.ceil((hp - first) / pct - 1e-9);
   return n === 1 && def.endure && hp >= 100 ? 2 : n;
 };
+
+// ---------- forms that change mid-battle (the usage stats list the starting one) ----------
+
+// Stats move by the difference in base stats (nature ignored).
+export const shifted = (mon, delta) => ({ ...mon, stats: Object.fromEntries(Object.entries(mon.stats).map(([k, v]) => [k, v + (delta[k] ?? 0)])) });
+// Palafin (Zero to Hero) turns Hero once it switches out, for the rest of the battle.
+const HERO = { atk: 90, def: 25, spa: 53, spd: 25 };
+export const heroForm = (mon) => (mon.ability === 'Zero to Hero' && !mon.hero ? { ...shifted(mon, HERO), hero: true } : mon);
+// Aegislash (Stance Change) attacks in Blade Forme and stays in it until King's Shield.
+const BLADE = { atk: 90, def: -90, spa: 90, spd: -90 };
+const bladed = (mon) => (mon.ability === 'Stance Change' && !mon.blade ? { ...shifted(mon, BLADE), blade: true } : mon);
+// Disguise (Mimikyu) takes the first hit for 1/8 of its HP, if it's still up (full HP).
+const DISGUISE_HIT = 12.5;
 // Paralysis halves Speed, burn halves Attack (Guts gets 1.5× instead); a max HP override replaces the build's HP.
 export function withStatus(mon, status, maxHp) {
   if (!mon || (!status && !maxHp)) return mon;
@@ -231,21 +246,26 @@ export function duel(us, them, ctx = {}) {
   const ourSpe = speedOf(us, ctx.tailwind);
   const theirSpe = speedOf(them, ctx.theirTailwind);
   const ourHp = ctx.ourHp ?? 100;
-  const ours = usable(us, ctx).map((m) => ({ m, pct: damage(us, them, m, ctx) }));
-  const theirs = usable(them, ctx).map((m) => ({ m, pct: damage(them, us, m, ctx) }));
+  // pct: the first hit (into a Shield Forme Aegislash that hasn't attacked yet); later: once it has.
+  const hits = (att, def) => usable(att, ctx).map((m) => ({ m, pct: damage(att, def, m, ctx), later: damage(att, bladed(def), m, ctx) }));
+  const ours = hits(us, them);
+  const theirs = hits(them, us);
+  // The first hit on def: Disguise soaks it; Aegislash is still in Shield Forme if def hasn't moved yet.
+  const firstOn = (h, def, hp, movedFirst) => (!h ? 0 : def.ability === 'Disguise' && hp >= 100 && h.later > 0 ? DISGUISE_HIT : movedFirst ? h.pct : h.later);
   const outcome = (o, t) => {
-    const ourHits = hitsToKO(o?.pct, them, ctx.theirHp);
-    const theirHits = hitsToKO(t?.pct, us, ourHp);
     const op = o ? priorityOf(us, o.m, ctx.terrain) : 0;
     const tp = t ? priorityOf(them, t.m, ctx.terrain) : 0;
     const first = op > tp || (op === tp && (ctx.trickRoom ? ourSpe < theirSpe : ourSpe > theirSpe));
+    const ourHits = hitsToKO(o?.later, them, ctx.theirHp ?? 100, firstOn(o, them, ctx.theirHp ?? 100, first));
+    const theirFirst = firstOn(t, us, ourHp, !first);
+    const theirHits = hitsToKO(t?.later, us, ourHp, theirFirst);
     const win = ourHits !== Infinity && (first ? ourHits <= theirHits : ourHits < theirHits);
     const landed = Math.min(theirHits, first ? ourHits - 1 : ourHits);
     return {
       win, first, ourHits, theirHits,
-      ourMove: o?.m.name ?? null, ourPct: o?.pct ?? 0,
-      theirMove: t?.m.name ?? null, theirPct: t?.pct ?? 0,
-      taken: Math.min(ourHp, landed * (t?.pct ?? 0)),
+      ourMove: o?.m.name ?? null, ourPct: o?.later ?? 0,
+      theirMove: t?.m.name ?? null, theirPct: t?.later ?? 0,
+      taken: Math.min(ourHp, landed > 0 ? theirFirst + (landed - 1) * (t?.later ?? 0) : 0),
     };
   };
   const value = (r) => (r.win ? 1000 : 0) - r.taken - (r.ourHits === Infinity ? 500 : r.ourHits * 5);
@@ -316,14 +336,24 @@ export function typeHoles(lineup) {
 
 // How a four-Pokémon plan handles one opponent team. lineup is in slot order (first two lead).
 // Fighters may carry `weather` (the weather their ability sets).
+// Their likely Trick Room setters: half or more of their players run it.
+export const trickRoomSetters = (opps) => opps.filter((o) => o.moves.some((m) => m.name === 'Trick Room' && (m.pct ?? 100) >= 50));
+
+// o.alt: its other form (a Mega some players skip), judged too: a duel counts at its worse of the two.
+const worse = (a, b) => (!b ? a : a.win !== b.win ? (a.win ? b : a) : b.taken > a.taken ? b : a);
+const duelForms = (p, o, c) => worse(duel(p, o, c), o.alt && duel(p, o.alt, c));
+const beatenBy = (o, p, c) => duel(o, p, c).win || !!(o.alt && duel(o.alt, p, c).win);
+
+// When they bring a Trick Room setter, each opponent scores half as it does under Trick Room (row.tr).
 export function evaluatePlan(lineup, opps, ctx = {}) {
   const hasTailwind = lineup.some((p) => p.moves.some((m) => m.name === 'Tailwind'));
-  const rows = opps.map((o) => {
+  const setters = trickRoomSetters(opps);
+  const judge = (o, trickRoom) => {
     const duels = lineup.map((p) => {
-      const c = { weather: duelWeather(p, o, ctx) };
-      const d = duel(p, o, c);
-      const tw = !d.win && hasTailwind ? duel(p, o, { ...c, tailwind: true }) : null;
-      return { p, d, tw: tw?.win ? tw : null, beaten: duel(o, p, c).win };
+      const c = { weather: duelWeather(p, o, ctx), trickRoom };
+      const d = duelForms(p, o, c);
+      const tw = !d.win && hasTailwind && !trickRoom ? duelForms(p, o, { ...c, tailwind: true }) : null;
+      return { p, d, tw: tw?.win ? tw : null, beaten: beatenBy(o, p, c) };
     });
     const answers = duels.filter((x) => x.d.win).sort((a, b) => a.d.taken - b.d.taken || a.d.ourHits - b.d.ourHits);
     const tailwind = duels.filter((x) => x.tw).sort((a, b) => a.tw.taken - b.tw.taken);
@@ -331,6 +361,12 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
     const status = answers[0]?.d.taken <= 50 ? 'strong' : answers.length ? 'answered' : tailwind.length ? 'tailwind' : 'open';
     const points = (POINTS[status] ?? (beats.length >= 3 ? -5 : -3)) + (answers.length >= 2 ? 1 : 0);
     return { o, status, answers, tailwind, beats, points };
+  };
+  const rows = opps.map((o) => {
+    const row = judge(o, false);
+    if (!setters.length) return row;
+    const tr = judge(o, true);
+    return { ...row, tr, points: (row.points + tr.points) / 2 };
   });
 
   const ourLeads = lineup.slice(0, 2);
@@ -355,7 +391,7 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
   const score = rows.reduce((s, r) => s + r.points, 0) + leads.reduce((s, l) => s + l.points, 0)
     + notes.reduce((s, n) => s + (n.points ?? 0), 0);
   return {
-    score, rows, leads, notes,
+    score, rows, leads, notes, trickRoom: setters,
     open: rows.filter((r) => r.status === 'open').length,
     answered: rows.filter((r) => r.status === 'strong' || r.status === 'answered').length,
     strong: rows.filter((r) => r.status === 'strong').length,

@@ -1,7 +1,7 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded, endeavor, endOfTurnLoss,
+  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm,
 } from './battle.js';
 import { matchScore, norm as normQuery, parseClause, splitClauses } from './quicklog.js';
 
@@ -447,7 +447,7 @@ function oppInfo(name, form = null) {
       : null;
     const support = SPEED_MOVES.map((name) => m.moves.find((mv) => mv.name === name && mv.pct >= 20)).filter(Boolean);
     return {
-      name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability, setter,
+      name: m.name, meta: m, types: m.types, sprite: sdSprite(m.sprite), mega, ability, setter, guessed: !form,
       defTypes: mega?.types ?? m.types, defAbility: mega?.ability ?? ability, attacks,
       lead: m.lead ?? null, speed: mega?.speed ?? m.speed ?? null, support,
     };
@@ -464,6 +464,13 @@ function oppInfo(name, form = null) {
 const opponents = () => state.data.opponent.map(oppInfo);
 
 const SPEED_MOVES = ['Fake Out', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb'];
+
+// Abilities that change the Pokémon mid-battle (the math follows them).
+const FORM_NOTES = {
+  'Zero to Hero': 'Weak (Zero form) until it switches out once, usually with Flip Turn on turn 1. It comes back as Hero for the rest of the battle, with Attack about 90 higher. Hit it hard on turn 1, before it pivots: a Hero Palafin takes far more to bring down.',
+  'Stance Change': 'Attacks in Blade Forme (Attack and Sp. Atk up 90, defenses down 90) and only gets bulky again with King\'s Shield. Hit it after it has attacked, and don\'t make contact into King\'s Shield.',
+  Disguise: 'The first hit only breaks its disguise (it loses 1/8 of its HP). Break it with a weak or spread hit first, and save the big one.',
+};
 
 const moveKey = (a) => (a.name === 'Weather Ball' ? a.name : a.type);
 
@@ -540,17 +547,33 @@ function ourFighter(p, form = null) {
 const MEGA_STONE = /ite( [XYZ])?$/;
 const metaMove = (mv) => ({ name: mv.name, type: mv.type, cls: mv.cat.toLowerCase(), power: mv.power, priority: mv.priority ?? 0, spread: !!mv.spread, hits: mv.hits, pct: mv.pct });
 
+// A guessed Mega that 20-80% of players use could go either way: f.alt is its other form, and plans are judged on both.
+// Palafin counts as Hero (what it spends most battles as) unless o.zero (it hasn't switched out yet).
+const UNSURE_MEGA = [20, 80];
 function theirFighter(o) {
   const m = o.meta;
   const stats = o.mega?.stats ?? m?.stats;
   if (!stats) return null;
   const held = m.items.find((i) => !(m.megas.length && MEGA_STONE.test(i.name)));
   const item = o.mega ? null : held?.pct >= 50 ? held.name : null;
-  return {
+  const f = {
     name: o.name, sprite: o.sprite, types: o.defTypes, ability: o.defAbility, item, stats, lead: o.lead,
     endure: item === 'Focus Sash' || o.defAbility === 'Sturdy', weather: o.setter?.sure ? o.setter.kind : null, terrain: TERRAIN_ABILITIES[o.defAbility] ?? null,
     moves: m.moves.filter((mv, i) => i < 4 || mv.pct >= 20).map(metaMove),
   };
+  const top = Math.max(0, ...m.megas.map((x) => x.pct));
+  if (o.guessed && top >= UNSURE_MEGA[0] && top <= UNSURE_MEGA[1]) f.alt = theirFighter(oppInfo(o.name, o.mega ? 'base' : 'mega'));
+  return o.zero ? f : heroForm(f);
+}
+
+// It left the field at some point without fainting: a switching move it used, or a turn it started off the field after being on it.
+function hasSwitched(b, tag) {
+  if (b.log.some((e) => e.by === tag && !e.planned && PIVOTS.has(e.move))) return true;
+  const side = tag.startsWith('you:') ? 'you' : 'them';
+  const key = tag.slice(tag.indexOf(':') + 1);
+  const fields = [...[...(b.snapshots ?? [])].sort((x, y) => x.turn - y.turn).map((s) => s.field), b.field];
+  const first = fields.findIndex((f) => f?.[side]?.includes(key));
+  return first >= 0 && fields.slice(first + 1).some((f) => !f?.[side]?.includes(key));
 }
 
 function planFit(plan, opps) {
@@ -1342,6 +1365,10 @@ function speedCard() {
   };
   usageNote('Fake Out', 'Only works on its first turn out. Protect whichever of yours they want to stop (usually your Tailwind setter), or keep Whimsicott in the back.');  usageNote('Trick Room', 'If it goes up, the slowest Pokémon move first for 5 turns. Hit the setter hard or stall it out with Protect.');
   usageNote('Tailwind', 'They can double their Speed too. If both sides have it up, the normal Speed order is back.');
+  for (const o of opps) {
+    const form = FORM_NOTES[o.defAbility];
+    if (form) notes.push(`<b>${esc(o.name)} (${esc(o.defAbility)}):</b> ${form}`);
+  }
 
   const ladder = [
     ...opps.filter((o) => spe(o)).map((o) => ({ spe: spe(o), name: o.name, img: o.sprite, theirs: true, lead: leads.includes(o), tip: speedTip(o) })),
@@ -1487,6 +1514,7 @@ function battleCtx() {
   const opps = state.data.opponent.map((key) => {
     const tag = `them:${key}`;
     const info = oppInfo(key, live ? megaForm(b, tag) : null);
+    if (live) info.zero = !hasSwitched(b, tag);
     const f = info.meta ? theirFighter(info) : null;
     const revealed = [...new Set(b.log.filter((e) => e.by === tag).map((e) => e.move))];
     if (f) {
@@ -3821,9 +3849,13 @@ function duelText(name, d) {
 
 function fitRowText(r) {
   const top = r.answers[0];
-  if (top) return `${r.o.name}: ${duelText(top.p.name, top.d)}${r.answers.length > 1 ? `. Also beaten by ${nameList(r.answers.slice(1).map((a) => a.p.name))}` : ''}.`;
-  if (r.status === 'tailwind') return `${r.o.name}: only with Tailwind up. ${duelText(r.tailwind[0].p.name, r.tailwind[0].tw)}.`;
-  return `${r.o.name}: nothing in this lineup beats it one-on-one${r.beats.length ? `, and it beats ${nameList(r.beats.map((p) => p.name))}` : ''}.`;
+  const both = r.o.alt ? ` (Mega or not)` : '';
+  const text = top ? `${r.o.name}${both}: ${duelText(top.p.name, top.d)}${r.answers.length > 1 ? `. Also beaten by ${nameList(r.answers.slice(1).map((a) => a.p.name))}` : ''}.`
+    : r.status === 'tailwind' ? `${r.o.name}${both}: only with Tailwind up. ${duelText(r.tailwind[0].p.name, r.tailwind[0].tw)}.`
+    : `${r.o.name}${both}: nothing in this lineup beats it one-on-one${r.beats.length ? `, and it beats ${nameList(r.beats.map((p) => p.name))}` : ''}.`;
+  if (!r.tr) return text;
+  const t = r.tr.answers[0];
+  return `${text} Under Trick Room: ${t ? duelText(t.p.name, t.d) : 'nothing beats it'}.`;
 }
 
 function fitLeadText(fit) {
@@ -3897,11 +3929,13 @@ function fitBlock(fit, best) {
   const names = (status) => fit.rows.filter((r) => r.status === status).map((r) => esc(r.o.name));
   const open = names('open');
   const tw = names('tailwind');
+  const trOpen = fit.trickRoom.length ? fit.rows.filter((r) => r.tr.status === 'open').map((r) => esc(r.o.name)) : null;
   return `
     <div class="plan-fit">
       <span class="fit-pos" title="Opponents a Pokémon in this lineup beats one-on-one">Beats ${fit.answered}/${fit.rows.length}</span>
       ${tw.length ? `<span class="fit-mid" title="Only beaten once Tailwind is up">Needs Tailwind: ${tw.join(', ')}</span>` : ''}
       ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
+      ${trOpen ? `<span class="${trOpen.length ? 'fit-neg' : 'fit-pos'}" title="${esc(nameList(fit.trickRoom.map((o) => o.name)))} usually set${fit.trickRoom.length > 1 ? '' : 's'} Trick Room, so each of theirs counts half as it goes under Trick Room">Trick Room: ${trOpen.length ? `open ${trOpen.join(', ')}` : 'beats all'}</span>` : ''}
       ${best ? '<span class="fit-best">Best fit</span>' : ''}
     </div>
     <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>`;

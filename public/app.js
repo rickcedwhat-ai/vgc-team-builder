@@ -1948,7 +1948,13 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const canEncore = (m) => m.f.ability === 'Prankster' && m.f.moves.some((mv) => mv.name === 'Encore') && !moved.has(m.tag) && !newIn.has(m.tag) && hpOf(m.tag) > 0;
   const encorer = trSetter && !encoreBlock ? ours.find(canEncore) : null;
   if (trSetter && encoreBlock && ours.some(canEncore)) out.push(`<span class="muted">Encore won't undo their Trick Room: ${encoreBlock}.</span>`);
-  const setsTailwind = (m) => m !== encorer && m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
+  // Their Trick Room setter out there and able to move: once it's up, Tailwind only makes ours slower.
+  const trComing = ctx.tr ? null : theirs.find((o) => hpOf(o.tag) > 0 && !newIn.has(o.tag) && runs(o, 'Trick Room', 50));
+  if (trComing && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) {
+    const odds = trComing.revealed.includes('Trick Room') ? 'has Trick Room' : `sets Trick Room in ${Math.round(trComing.f.moves.find((mv) => mv.name === 'Trick Room').pct)}% of games`;
+    out.push(`<span class="muted">No Tailwind: ${esc(trComing.f.name)} ${odds}, and under it Tailwind only makes yours slower.</span>`);
+  }
+  const setsTailwind = (m) => m !== encorer && !trComing && m.f.moves.some((mv) => mv.name === 'Tailwind') && fastOnes.length;
   // A second Protect in a row usually fails; Psychic Terrain already stops Fake Out on a grounded Pokémon.
   const protectedLast = (m) => ctx.b.log.some((e) => e.turn === ctx.b.turn - 1 && e.by === m.tag && PROTECTS.has(e.move));
   const fakedOut = (m) => fakeOut.length && !(ctx.terrain === 'psychic' && grounded(m.f));

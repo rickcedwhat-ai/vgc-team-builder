@@ -411,6 +411,9 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const fast = (name, spe, moves = []) => mon(name, ['Normal'], moves, { stats: { spe } });
   const tw = pick(synergies([fast('Setter', 120, [{ name: 'Tailwind', type: 'Flying', cls: 'status' }]), fast('Slow', 80)], [fast('A', 100), fast('B', 170), fast('C', 70)]), 'tailwind');
   assert.equal(tw.points, 0.15, 'Tailwind lets the partner outspeed one more of theirs (A, not B or C)');
+  const trSetter = fast('C', 70, [{ name: 'Trick Room', type: 'Psychic', cls: 'status', pct: 76 }]);
+  const twTR = pick(synergies([fast('Setter', 120, [{ name: 'Tailwind', type: 'Flying', cls: 'status' }]), fast('Slow', 80)], [fast('A', 100), fast('B', 170), trSetter]), 'tailwind');
+  assert.ok(twTR.points === 0.08 && /Trick Room/.test(twTR.text), 'half against a team with a Trick Room setter');
 
   const fits = evaluatePlan(['garchomp', 'whimsicott', 'arcanine', 'sylveon'].map((id) => ours(id)), [theirs('Garchomp'), theirs('Incineroar')]);
   assert.ok(fits.synergy.length && fits.score === fits.rows.reduce((a, r) => a + r.points, 0) + fits.leads.reduce((a, l) => a + l.points, 0)

@@ -94,6 +94,8 @@ function sendJson(res, status, body, headers = {}) {
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 
+let saving = Promise.resolve();
+
 async function handleRoster(req, res) {
   if (req.method === 'GET') {
     const [raw, mtime] = await Promise.all([readFile(dataFile, 'utf8'), mtimeOf(dataFile)]);
@@ -101,27 +103,33 @@ async function handleRoster(req, res) {
   }
 
   if (req.method === 'PUT') {
-    const baseMtime = req.headers['x-base-mtime'];
-    const currentMtime = await mtimeOf(dataFile);
-    if (baseMtime && baseMtime !== currentMtime) {
-      return sendJson(res, 409, { error: 'roster.json changed on disk since you loaded it' }, { 'x-roster-mtime': currentMtime });
-    }
+    const body = await readBody(req);
+    // One save at a time: two tabs saving at once would both pass the check and the later one would drop the other's edit.
+    const run = saving.then(async () => {
+      const baseMtime = req.headers['x-base-mtime'];
+      const currentMtime = await mtimeOf(dataFile);
+      if (baseMtime && baseMtime !== currentMtime) {
+        return sendJson(res, 409, { error: 'roster.json changed on disk since you loaded it' }, { 'x-roster-mtime': currentMtime });
+      }
 
-    let parsed;
-    try {
-      parsed = JSON.parse(await readBody(req));
-    } catch {
-      return sendJson(res, 400, { error: 'invalid JSON' });
-    }
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        return sendJson(res, 400, { error: 'invalid JSON' });
+      }
 
-    await snapshot(await readFile(dataFile, 'utf8'));
-    parsed.updatedAt = new Date().toISOString();
-    parsed.updatedBy = 'ui';
-    const out = JSON.stringify(parsed, null, 2) + '\n';
-    const tmp = `${dataFile}.tmp`;
-    await writeFile(tmp, out);
-    await rename(tmp, dataFile);
-    return sendJson(res, 200, out, { 'x-roster-mtime': await mtimeOf(dataFile) });
+      await snapshot(await readFile(dataFile, 'utf8'));
+      parsed.updatedAt = new Date().toISOString();
+      parsed.updatedBy = 'ui';
+      const out = JSON.stringify(parsed, null, 2) + '\n';
+      const tmp = `${dataFile}.tmp`;
+      await writeFile(tmp, out);
+      await rename(tmp, dataFile);
+      return sendJson(res, 200, out, { 'x-roster-mtime': await mtimeOf(dataFile) });
+    });
+    saving = run.catch(() => {});
+    return run;
   }
 
   return sendJson(res, 405, { error: 'method not allowed' });

@@ -99,6 +99,8 @@ test('misread switch-ins, cut-off names and nicknames', () => {
   assert.deepEqual(readMessage('122Tsent out Charizardl', names), { kind: 'in', them: true, mons: ['Charizard'] });
   assert.deepEqual(readMessage('seht outGengar and Whimsico', names), { kind: 'in', them: true, mons: ['Gengar', 'Whimsicott'] });
   assert.deepEqual(readMessage('-Gol Garchomp and: Arcanine!"', names), { kind: 'in', them: false, mons: ['Garchomp', 'Arcanine'] });
+  assert.deepEqual(readMessage('leonstar 295 sent ouf Tuqueque!', names).mons, ['Tuqueque']);
+  assert.equal(readMessage('The Pokémon has been sent to your Box.', names), null);
   const e = readMessage('ari_16 sent out Sparky!', names);
   assert.deepEqual([e, e.fresh], [{ kind: 'in', them: true, mons: ['Sparky'] }, ['Sparky']]);
   assert.deepEqual(readMessage('The opposing Sparky used Shadow Ball!', names, new Set(['Sparky'])), { kind: 'move', them: true, mon: 'Sparky', move: 'Shadow Ball' });

@@ -666,8 +666,11 @@ export function synergies(lineup, opps = []) {
     const flips = lineup.filter((p) => p !== tailwinder).map((p) => ({ p, n: opps.filter((o) => speedOf(p) <= speedOf(o) && speedOf(p, true) > speedOf(o)).length })).filter((x) => x.n);
     const n = flips.reduce((s, x) => s + x.n, 0);
     const habit = tailwinder.habits?.battles ? ` (sets it in ${Math.round(odds * 100)}% of battles)` : '';
-    const points = Math.round(Math.min(1.5, n * 0.15) * odds * 100) / 100;
-    if (n) out.push({ kind: 'tailwind', points, text: `${tailwinder.name}'s Tailwind${habit} lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs` });
+    // Against a Trick Room setter it only counts for the half of the game it isn't up (under it, Tailwind slows ours).
+    const tr = trickRoomSetters(opps);
+    const points = Math.round(Math.min(1.5, n * 0.15) * odds * (tr.length ? 0.5 : 1) * 100) / 100;
+    const half = tr.length ? ` (half: under ${list(tr.map(name))}'s Trick Room it only makes yours slower)` : '';
+    if (n) out.push({ kind: 'tailwind', points, text: `${tailwinder.name}'s Tailwind${habit} lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs${half}` });
   }
   // Each hole costs more the more of theirs carry the type and the more of ours it hits (4× counts extra).
   const holes = typeHoles(lineup)

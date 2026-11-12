@@ -103,7 +103,8 @@ const MESSAGES = [
   // (also as misread: "-Gol Whimsicott and: Garchomp!", "122Tsent out Pikachul", "seht outSylyeon and Beedrill!")
   [/^\W*go[!l1]?\s+(.+?)\W*$/i, (m) => ({ kind: 'in', them: false, mons: m[1].split(/\s+and\W*\s+/i) })],
   [/^(?:you withdrew (.+?)|come back,? (.+?)|(.+?),? come back)\W*$/i, (m) => ({ kind: 'out', them: false, mons: [m[1] ?? m[2] ?? m[3]] })],
-  [/s[eé][nh]t[\s-]*o?u?t\s*(.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/\s+and\W*\s+/i) })],
+  // ("The Pokémon has been sent to your Box." after a battle isn't one.)
+  [/s[eé][nh]t[\s-]*o?u[tf]\s*(.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/\s+and\W*\s+/i) })],
   [/^.+? withdrew (.+?)\W*$/i, (m) => ({ kind: 'out', them: true, mons: [m[1]] })],
   // "The opposing Sheik's Absolite Z is reacting to Lyra's Omni Ring!": the stone names the species.
   [/^(?:(the opposing) )?(.+?)['’]s (\S+?ite(?: [XYZ])?) is reacting/i, (m) => ({ kind: 'identify', them: !!m[1], mon: m[2], stone: m[3] })],

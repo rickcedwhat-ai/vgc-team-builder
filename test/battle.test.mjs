@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan, sendInPicks } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -468,6 +468,36 @@ test('pairPlan: both of ours pick together, in the order they move', () => {
     { id: 'L', speed: 50, options: [opt('Quick', 'X', { X: 30 }, { pri: 1 }), opt('Slow', 'X', { X: 35 })] },
   ], [{ id: 'X', left: 25, speed: 100 }]);
   assert.equal(pickOf(r, 'L').move, 'Quick');
+});
+
+test('sendInPicks: the one that finishes the job with the partner, unless it gets knocked out coming in', () => {
+  const opt = (move, target, dmg) => ({ move, target, pri: 0, dmg, cost: 0 });
+  const foes = [{ id: 'X', left: 60, speed: 100 }];
+  const stay = { id: 'G', speed: 150, options: [opt('Pulse', 'X', { X: 35 })] };
+  const strong = { id: 'S', speed: 80, options: [opt('Voice', 'X', { X: 40 })] };
+  const weak = { id: 'A', speed: 120, options: [opt('Blitz', 'X', { X: 10 })] };
+  const risk = (mon, pct, first) => [{ mon, foe: 'X', move: 'Slam', pct, left: 100, first }];
+  let r = sendInPicks([
+    { id: 'S', actors: [stay, strong], risks: risk('S', 30, true) },
+    { id: 'A', actors: [stay, weak], risks: risk('A', 30, false) },
+  ], foes);
+  assert.equal(r[0].id, 'S', 'together they KO X');
+  assert.equal(r[0].danger, 0);
+
+  // The same one would be knocked out before it moves: the other goes in.
+  r = sendInPicks([
+    { id: 'S', actors: [stay, strong], risks: risk('S', 120, true) },
+    { id: 'A', actors: [stay, weak], risks: risk('A', 30, false) },
+  ], foes);
+  assert.equal(r[0].id, 'A');
+  assert.equal(r[1].danger, 1);
+  assert.equal(r[1].threats[0].move, 'Slam');
+
+  // Knocked out after it moves costs half; two foes that only KO together cost less.
+  r = sendInPicks([{ id: 'S', actors: [stay, strong], risks: risk('S', 120, false) }], foes);
+  assert.equal(r[0].danger, 0.5);
+  r = sendInPicks([{ id: 'S', actors: [stay, strong], risks: [...risk('S', 60, true), { mon: 'S', foe: 'Y', move: 'Ball', pct: 50, left: 100, first: true }] }], foes);
+  assert.equal(r[0].danger, 0.3);
 });
 
 test('move habits: how often one of ours really uses a move, and Tailwind credit scaled by it', () => {

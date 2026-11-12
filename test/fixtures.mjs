@@ -31,9 +31,10 @@ const MOVES = {
 };
 
 // Builds the tests were written against, so retraining in the game doesn't break them (Garchomp: the physical
-// Mega Garchomp set it had until Nov 12).
+// Mega Garchomp set it had until Nov 12; Tyranitar: Dragon Dance and 2 Speed points, also until Nov 12).
 const PINNED = {
   garchomp: { ability: 'Rough Skin', item: 'Garchompite', nature: 'Adamant', moves: ['Earthquake', 'Rock Slide', 'Dragon Claw', 'Protect'], statPoints: { hp: 2, atk: 32, def: 0, spa: 0, spd: 0, spe: 32 } },
+  tyranitar: { ability: 'Sand Stream', item: 'Life Orb', nature: 'Adamant', moves: ['Rock Slide', 'Knock Off', 'Protect', 'Dragon Dance'], statPoints: { hp: 32, atk: 32, def: 0, spa: 0, spd: 0, spe: 2 } },
 };
 
 // Mirrors the app: Mega when it holds a Mega Stone (form 'mega' / 'base' forces it).

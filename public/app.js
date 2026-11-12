@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, sendInPicks, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
@@ -1851,6 +1851,79 @@ function stepPick(ctx) {
     ${stepNav('preview', 'play', 'Start the battle', !ctx.plan)}`;
 }
 
+// m's attacks as pairPlan options against the foes still up: its damage to each, and a cost when it also hits our
+// partner (allyHit(m, mv) → { p, pct } or null). Fake Out and the like only on its first turn out.
+function attackOptions(ctx, m, foesUp, { moves = m.f.moves, firstOut = false, allyHit = () => null } = {}) {
+  return moves.filter((mv) => mv.cls !== 'status' && (!FIRST_TURN.has(mv.name) || firstOut)).flatMap((mv) => {
+    const pri = priorityOf(m.f, mv, ctx.terrain);
+    const dmg = Object.fromEntries(foesUp.map((o) => [o.tag,
+      (ctx.terrain === 'psychic' && pri > 0 && grounded(o.f)) || !canAffect(m.f, o.f, mv, abilityKnown(ctx, o.tag)) ? 0
+        : damage(m.f, o.f, mv, { ...duelCtx(ctx, m, o), firstHit: hpOf(o.tag) >= 100 })]));
+    const ally = allyHit(m, mv);
+    const opt = { move: mv.name, pri, dmg, ally, cost: ally ? 0.5 * Math.min(1, ally.pct / Math.max(hpOf(ally.p.tag), 1)) : 0 };
+    return mv.spread ? [{ ...opt, target: null }] : foesUp.map((o) => ({ ...opt, target: o.tag }));
+  });
+}
+const foeOf = (ctx, o) => ({ id: o.tag, left: hpOf(o.tag), speed: theirSpe(ctx, o), endure: !!o.f.endure, moved: false });
+const koWord = (c) => (c >= 0.9 ? 'KO' : c >= 0.5 ? 'likely KO' : `${Math.round(c * 100)}% to KO`);
+
+// After one of ours faints: who to send in from the back (sendInPicks), judged on the next turn with whoever is still
+// out, against the foes on the field.
+function sendInAdvice(ctx, oursOn, theirsOn) {
+  const b = ctx.b;
+  const empty = 2 - oursOn.length;
+  const bench = ctx.mine.filter((m) => !b.fainted.includes(m.tag) && !oursOn.includes(m));
+  const foesUp = theirsOn.filter((o) => hpOf(o.tag) > 0);
+  if (!empty || !bench.length || !foesUp.length || !b.fainted.some((t) => t.startsWith('you:'))) return '';
+  const stay = oursOn.filter((m) => hpOf(m.tag) > 0);
+  const firstOut = (m) => !b.log.some((e) => e.by === m.tag && !e.planned);
+  const choices = empty >= 2 && bench.length >= 2 ? bench.flatMap((x, i) => bench.slice(i + 1).map((y) => [x, y])) : bench.map((x) => [x]);
+  const options = choices.map((ins) => {
+    const team = [...stay, ...ins];
+    const allyHit = (m, mv) => {
+      const p = mv.ally && team.find((x) => x !== m);
+      return p ? { p, pct: damage(m.f, p.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain }) } : null;
+    };
+    return {
+      id: ins.map((m) => m.tag).join('+'),
+      ins,
+      actors: team.map((m) => ({ id: m.tag, speed: ourSpe(ctx, m), options: attackOptions(ctx, m, foesUp, { firstOut: firstOut(m), allyHit }) })),
+      risks: ins.flatMap((m) => foesUp.map((o) => {
+        const h = bestMove(o.f, m.f, duelCtx(ctx, m, o));
+        const mv = h && o.f.moves.find((x) => x.name === h.move);
+        const pri = mv ? priorityOf(o.f, mv, ctx.terrain) : 0;
+        return { mon: m.tag, foe: o, move: h?.move, pct: h?.pct ?? 0, left: hpOf(m.tag), first: pri > 0 || goesFirst(ctx, theirSpe(ctx, o), ourSpe(ctx, m)) };
+      })),
+    };
+  });
+  const ranked = sendInPicks(options, foesUp.map((o) => foeOf(ctx, o)), { trickRoom: ctx.tr });
+  const names = (r) => nameList(r.ins.map((m) => esc(m.f.name)));
+  const why = (r) => {
+    const parts = [];
+    const picks = r.plan?.picks ?? [];
+    if (picks.length) {
+      parts.push(`Next turn ${picks.map((p) => `${esc(tagName(ctx, p.id))}'s ${esc(p.opt.move)}${p.opt.target ? ` on ${esc(tagName(ctx, p.opt.target))}` : ''}`).join(' + ')}`);
+      const kos = foesUp.map((o) => ({ o, c: Math.max(0, ...picks.flatMap((p) => p.hits.filter((h) => h.foe === o.tag).map((h) => h.chance))) })).filter((x) => x.c >= 0.5);
+      parts[0] += kos.length ? ` (${kos.map((x) => `${koWord(x.c)} on ${esc(x.o.f.name)}`).join(', ')})` : '';
+    }
+    for (const t of r.threats) parts.push(`${esc(t.foe.f.name)}'s ${esc(t.move)} can knock out ${esc(tagName(ctx, t.mon))}${t.first ? ' before it moves' : ''}`);
+    if (!r.threats.length) {
+      const worst = r.risks.filter((x) => x.pct > 0).sort((a, c) => c.pct / c.left - a.pct / a.left)[0];
+      if (worst) parts.push(`${parts.length ? 'worst' : 'Worst'} hit: ${esc(worst.foe.f.name)}'s ${esc(worst.move)}, ${roughPct(worst.pct)} to ${esc(tagName(ctx, worst.mon))}`);
+    }
+    return parts.join('; ');
+  };
+  const [top, ...rest] = ranked;
+  const close = rest[0] && top.score - rest[0].score < 0.2;
+  return `
+    <div class="send-in">
+      <span class="send-in-icon">⇄</span>
+      <div><b>Send in ${names(top)}${close ? ' <i>(close call)</i>' : ''}</b>
+        <small>${why(top)}.</small>
+        ${rest.map((r) => `<small class="alt">${names(r)} instead: ${why(r)}.</small>`).join('')}</div>
+    </div>`;
+}
+
 // Suggestions for our Pokémon on the field (ours, theirs: battleCtx entries). Uses HP left, Tailwind and Trick Room.
 // picks collects the suggested move per Pokémon ({ by, move, target }) for "Plan these".
 function turnOneAdvice(ctx, ours, theirs, picks = []) {
@@ -1913,23 +1986,14 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   const actors = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag) && hpOf(m.tag) > 0).map((m) => ({
     id: m.tag,
     speed: ourSpe(ctx, m),
-    options: safeMoves(m).moves.filter((mv) => mv.cls !== 'status' && (!FIRST_TURN.has(mv.name) || firstTurnOut(m))).flatMap((mv) => {
-      const pri = priorityOf(m.f, mv, ctx.terrain);
-      const dmg = Object.fromEntries(foesUp.map((o) => [o.tag,
-        (ctx.terrain === 'psychic' && pri > 0 && grounded(o.f)) || !canAffect(m.f, o.f, mv, abilityKnown(ctx, o.tag)) ? 0
-          : damage(m.f, o.f, mv, { ...duelCtx(ctx, m, o), firstHit: hpOf(o.tag) >= 100 })]));
-      const ally = allyHit(m, mv);
-      const opt = { move: mv.name, pri, dmg, ally, cost: ally ? 0.5 * Math.min(1, ally.pct / Math.max(hpOf(ally.p.tag), 1)) : 0 };
-      return mv.spread ? [{ ...opt, target: null }] : foesUp.map((o) => ({ ...opt, target: o.tag }));
-    }),
+    options: attackOptions(ctx, m, foesUp, { moves: safeMoves(m).moves, firstOut: firstTurnOut(m), allyHit }),
   })).filter((a) => a.options.length);
   const plan = actors.length && foesUp.length
-    ? pairPlan(actors, foesUp.map((o) => ({ id: o.tag, left: hpOf(o.tag), speed: theirSpe(ctx, o), endure: !!o.f.endure, moved: moved.has(o.tag) })), { trickRoom: ctx.tr })
+    ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag) })), { trickRoom: ctx.tr })
     : null;
   const pickOf = (m) => plan?.picks.find((p) => p.id === m.tag) ?? null;
   // Knocked out (90%+ sure) before they get to move.
   const gone = new Set((plan?.picks ?? []).flatMap((p) => p.hits.filter((h) => h.chance >= 0.9 && h.first).map((h) => h.foe)));
-  const koWord = (c) => (c >= 0.9 ? 'KO' : c >= 0.5 ? 'likely KO' : `${Math.round(c * 100)}% to KO`);
   const main = [];
   const sideOf = (m) => (ours.length > 1 ? `<span class="adv-side">${ours.indexOf(m) === 0 ? 'Left' : 'Right'}</span>` : '');
   for (const m of ours) {
@@ -2447,6 +2511,7 @@ function stepPlay(ctx) {
         <div class="effects">${effects}</div>
       </div>
       ${turnTabs(b, b.turn)}
+      ${sendInAdvice(ctx, oursOn, theirsOn)}
       <div class="fd-sides">
         ${sideBox('You', 'you', ourSlots, ourBack, ourOut)}
         ${sideBox('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}

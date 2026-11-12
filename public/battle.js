@@ -412,6 +412,35 @@ export function pairPlan(actors, foes, ctx = {}) {
   return { score: best.score, picks: best.choice.map(({ actor, opt }) => ({ id: actor.id, opt, hits: best.hits.get(actor.id) })) };
 }
 
+// Who to send in after one of ours faints: each option (one from the back, or two when both fainted) is judged on the
+// next turn: the moves it and whoever is still out would pick together (pairPlan) against the foes on the field, minus
+// the risk of coming in: a foe that knocks it out before it moves costs 1 (and its own hit doesn't count), one that
+// does it after it moves 0.5, both foes together 0.3.
+// options: [{ id, actors (pairPlan actors, the one still out included), risks: [{ mon, foe, move, pct, left, first }] }]
+//   (mon: a newcomer's actor id; pct: the foe's best hit as % of its max HP; left: its HP %; first: the foe moves
+//   before it). Returns the options best first, each with { score, plan, danger, threats } (threats: the risks that
+//   knock it out).
+export function sendInPicks(options, foes, ctx = {}) {
+  return options.map((o) => {
+    let danger = 0;
+    const threats = [];
+    const doomed = new Set();
+    for (const mon of new Set(o.risks.map((r) => r.mon))) {
+      const rs = o.risks.filter((r) => r.mon === mon);
+      const kos = rs.filter((r) => r.pct >= r.left);
+      threats.push(...kos);
+      if (kos.some((r) => r.first)) {
+        danger += 1;
+        doomed.add(mon);
+      } else if (kos.length) danger += 0.5;
+      else if (rs.reduce((s, r) => s + r.pct, 0) >= rs[0].left) danger += 0.3;
+    }
+    const actors = o.actors.filter((a) => a.options.length && !doomed.has(a.id));
+    const plan = actors.length && foes.length ? pairPlan(actors, foes, ctx) : null;
+    return { ...o, plan, danger, threats, score: (plan?.score ?? 0) - danger };
+  }).sort((a, c) => c.score - a.score);
+}
+
 // ---------- turn log clues ----------
 
 // Grassy Glide has priority in Grassy Terrain (always from a Pokémon that sets it itself).

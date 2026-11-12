@@ -30,6 +30,13 @@ export function closest(raw, names) {
   return best && best.d <= Math.max(1, Math.floor(q.length / 4)) ? best.n : null;
 }
 
+// A garbled read of a nickname that's already known ("AD" or "AUN" for "AUW"): at most half its letters off. Only
+// for picking among the few nicknamed ones that could be meant; short names are too alike for anything more.
+export function nickLike(raw, known) {
+  const [a, b] = [raw, known].map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  return !!a && !!b && lev(a, b) <= Math.ceil(Math.max(a.length, b.length) / 2);
+}
+
 const base = (n) => n.split('-')[0];
 
 // A Pokémon's name as the game shows it: a species, a regional form by its base name ("Samurott" for Samurott-Hisui,
@@ -235,6 +242,9 @@ function banner(lines) {
 }
 
 const HUNG_ON = ['Focus Sash', 'Focus Band', 'Sturdy'];
+// A person this tall (share of the frame) is between the camera and the TV; the game's own trainers are shorter.
+const BLOCKING = 0.7;
+const BLOCKED_FRAMES = 3;
 
 // Feed frames in order; events accumulate. names: { species: [...], moves: [...], maxHp: { species: n } }.
 export function createReader(names) {
@@ -357,10 +367,22 @@ export function createReader(names) {
   const implyIn = (mon) => {
     if (!field.true.has(mon) && field.true.size < 2) add({ kind: 'in', them: true, mons: [mon], implied: true });
   };
+  // Someone standing in front of the TV: one note per stretch of at least BLOCKED_FRAMES frames (a second or so),
+  // a frame or two where they're not picked up doesn't end it.
+  let blocked = 0;
+  let clear = 0;
   return {
     events,
     nicks,
-    push(frame) {
+    get blocked() {
+      return blocked >= BLOCKED_FRAMES;
+    },
+    // people: Vision's human boxes ([x, y, w, h, conf], 0–1 of the frame) from scripts/ocr.swift.
+    push(frame, people = []) {
+      if (people.some((p) => p[3] >= BLOCKING)) {
+        clear = 0;
+        if (++blocked === BLOCKED_FRAMES) add({ kind: 'blocked' });
+      } else if (++clear >= BLOCKED_FRAMES) blocked = 0;
       const lines = frame.filter((l) => l.conf >= 0.5);
       for (const h of readHp(lines, names, plates, nicks)) {
         if (h.them && h.value < 100) implyIn(h.mon);
@@ -424,7 +446,7 @@ export function createReader(names) {
 
 // Notes for the turn card, each { id, text, final, refs: [{ them, mon, nick }] } plus:
 //   { ability } when an ability popup shows ("their salamence ability intimidate"); stat changes read as
-//   "my garchomp stat atk-1", "their corviknight stat atk+1 def+1";
+//   "my garchomp stat atk-1", "their corviknight stat atk+1 def+1"; "camera blocked" ({ blocked: true }) when someone stands in front of the TV;
 //   { result: 'win' | 'loss', forfeit } when the battle ends, { newBattle: true, opponent } when the next one is found,
 //   { preview: [six species] } when team preview shows their team, { picks: [four ids] } when ours are locked in.
 // ids are stable (from the event's index; a double switch-in gives two). A move's note is final once a later move,
@@ -471,6 +493,7 @@ export function notesFrom(events, nicks = new Set()) {
       note(id + k, `${who(e, m, r)} ${e.kind}`, r);
     });
     else if (e.kind === 'weather' || e.kind === 'terrain') note(id, `${e.kind} ${e.value ?? 'none'}`);
+    else if (e.kind === 'blocked') note(id, 'camera blocked', [], { blocked: true });
     else if (e.kind === 'forfeit') forfeit = true;
     else if (e.kind === 'result') note(id, e.result === 'win' ? 'won' : 'lost', [], { result: e.result, forfeit });
     else if (e.kind === 'newbattle') {

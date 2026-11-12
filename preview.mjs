@@ -337,13 +337,15 @@ export function createSpriteMatcher({ root }) {
       }
       const sprites = boxes(screen, S.their, S.size);
       let { matches = [] } = await send({ cmd: 'match', file, top: 1000, boxes: sprites });
+      let extra = [];
       if (learned) {
-        const { matches: extra = [] } = await send({ cmd: 'match', set: 'learned', file, top: 50, boxes: sprites });
-        matches = merge(matches, extra.map((list) => list.filter(([name]) => !skipLearned(name))));
+        ({ matches: extra = [] } = await send({ cmd: 'match', set: 'learned', file, top: 50, boxes: sprites }));
+        extra = extra.map((list) => list.filter(([name]) => !skipLearned(name)));
+        matches = merge(matches, extra);
       }
       const { matches: icons = [] } = await send({ cmd: 'match', set: 'types', file, top: 1000, boxes: boxes(screen, S.icons.flat(), S.icon) });
       const { colors = [] } = await send({ cmd: 'color', file, boxes: boxes(screen, S.gender, S.symbol) });
-      return { screen: 'select', matches, icons, genders: colors.map(gender), sprites };
+      return { screen: 'select', matches, icons, genders: colors.map(gender), sprites, learned: extra };
     },
     // Keeps slot `slot`'s sprite from a selection frame as `species` (someone said that's what it is).
     async learn(file, box, species, label) {

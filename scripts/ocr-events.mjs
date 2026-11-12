@@ -9,6 +9,9 @@ const root = new URL('..', import.meta.url);
 const meta = JSON.parse(readFileSync(new URL('public/meta.json', root)));
 const roster = JSON.parse(readFileSync(new URL(process.env.ROSTER_FILE ?? 'data/roster.json', root)));
 const reader = createReader(namesFrom(meta, roster, await moveNames(fileURLToPath(root))));
-for (const line of readFileSync(process.argv[2], 'utf8').trim().split('\n')) reader.push(JSON.parse(line).lines);
+for (const line of readFileSync(process.argv[2], 'utf8').trim().split('\n')) {
+  const { lines, people } = JSON.parse(line);
+  reader.push(lines, people);
+}
 reader.flush();
 for (const n of notesFrom(reader.events)) console.log(n.text);

@@ -15,7 +15,7 @@ const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', body: JSO
 const picture = (frame) => readFile(path.join(path.dirname(file), `f${String(frame).padStart(5, '0')}.jpg`)).then((b) => b.toString('base64'), () => undefined);
 await post('/api/capture/reset', {});
 for (const [i, f] of frames.entries()) {
-  const { notes } = await post('/api/capture/lines', { lines: f.lines, picture: await picture(f.frame) });
+  const { notes } = await post('/api/capture/lines', { lines: f.lines, people: f.people, picture: await picture(f.frame) });
   if (i % 25 === 0) console.log(`frame ${i + 1}/${frames.length}, ${notes} notes waiting`);
   await new Promise((r) => setTimeout(r, Number(gap)));
 }

@@ -4,6 +4,7 @@ import {
   priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
+import { nickLike } from './ocrlog.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
 const MAX_SP_TOTAL = 66;
@@ -2034,6 +2035,7 @@ function replayTurn(ctx, n) {
     </section>
     <section class="card turn-card">
       <h3>What happened in turn ${n}</h3>
+      ${b.blocked?.includes(n) ? `<p class="cam-blocked">${BLOCKED_NOTE}</p>` : ''}
       <ol class="turn-log">${entries.map((e) => logLine(ctx, e)).join('') || '<li class="muted">Nothing was logged this turn.</li>'}</ol>
       ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
     </section>
@@ -2067,6 +2069,7 @@ function learnableMoves(o) {
 }
 
 const BOOST_LABELS = { atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
+const BLOCKED_NOTE = 'Someone stood in front of the TV during this turn, so the camera may have missed moves or HP changes.';
 const turnsLeft = (n) => `${n} turn${n === 1 ? '' : 's'} left`;
 // The type a move hits with (Pixilate Hyper Voice is Fairy).
 const moveType = (f, mv) => (ATE_ABILITIES[f?.ability] && mv.type === 'Normal' && mv.cls !== 'status' ? ATE_ABILITIES[f.ability] : mv.type);
@@ -2299,6 +2302,7 @@ function stepPlay(ctx) {
         </div>
         <div>
           <h4>This turn</h4>
+          ${b.blocked?.includes(b.turn) ? `<p class="cam-blocked">${BLOCKED_NOTE}</p>` : ''}
           <ol class="turn-log">${now.map((e) => logLine(ctx, e)).join('') || '<li class="muted">Nothing yet: the camera logs moves as the game shows them.</li>'}</ol>
           ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
         </div>
@@ -2355,14 +2359,14 @@ function battleHistory() {
           <b>${x.result === 'win' ? 'Win' : x.result === 'loss' ? 'Loss' : 'No result'}${x.score ? ` ${x.score}` : ''}</b>
           <span class="muted">${esc(x.date)}</span> vs ${x.opponent.map(esc).join(', ')}${x.plan ? ` <span class="muted">· ${esc(x.plan)}</span>` : ''}
           ${x.note ? `<p>${esc(x.note)}</p>` : ''}
-          ${x.turns?.length ? pastTurns(x.turns, x.advice) : ''}
+          ${x.turns?.length ? pastTurns(x.turns, x.advice, x.blocked) : ''}
         </li>`).join('')}</ul>
     </section>`;
 }
 
 // A saved battle's turn log, read-only: ours in real HP, theirs in %. advice: { turn: [{ by, move, target }] }, what
 // the page suggested; shown where ours did something else.
-function pastTurns(turns, advice = {}) {
+function pastTurns(turns, advice = {}, blocked = []) {
   const name = (tag) => {
     const [side, ...rest] = tag.split(':');
     const key = rest.join(':');
@@ -2385,7 +2389,7 @@ function pastTurns(turns, advice = {}) {
   const nums = [...new Set(turns.map((e) => e.turn))];
   return `
     <details class="earlier"><summary>${nums.length} turn${nums.length === 1 ? '' : 's'}, ${turns.length} moves</summary>
-      ${nums.map((t) => `<h5>Turn ${t}</h5><ol class="turn-log">${turns.filter((e) => e.turn === t).map(line).join('')}</ol>`).join('')}
+      ${nums.map((t) => `<h5>Turn ${t}${blocked.includes(t) ? ' <small class="cam-blocked">camera blocked: moves may be missing</small>' : ''}</h5><ol class="turn-log">${turns.filter((e) => e.turn === t).map(line).join('')}</ol>`).join('')}
     </details>`;
 }
 
@@ -2407,6 +2411,7 @@ function saveBattle() {
     ...(b.mega.length ? { mega: [...b.mega] } : {}),
     turns: b.log.filter((e) => !e.planned).map((e) => ({ ...e })),
     ...(Object.keys(advice).length ? { advice } : {}),
+    ...(b.blocked?.length ? { blocked: [...b.blocked] } : {}),
     note: b.note.trim(),
   });
   state.data.battle = newBattle();
@@ -2858,14 +2863,15 @@ async function pollCamera() {
   if (!state.data || state.camera.busy) return;
   state.camera.busy = true;
   try {
-    const { live, notes } = await (await fetch('/api/capture')).json();
-    const before = JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]);
+    const { live, blocked, notes } = await (await fetch('/api/capture')).json();
+    const before = JSON.stringify([state.camera.live, state.camera.blocked, state.camera.notes, state.camera.ask, state.camera.failed]);
     state.camera.live = live;
+    state.camera.blocked = live && blocked;
     state.camera.notes = notes;
     // Only a tab showing the Battle page logs (any open tab could claim the notes).
     const logged = state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving && (await autoLog(notes));
     // A render held back while someone typed happens once they stop.
-    if (logged || JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before) state.camera.stale = true;
+    if (logged || JSON.stringify([state.camera.live, state.camera.blocked, state.camera.notes, state.camera.ask, state.camera.failed]) !== before) state.camera.stale = true;
     if (state.camera.stale && state.page === 'battle' && !editingNow()) {
       state.camera.stale = false;
       requestRender();
@@ -2900,13 +2906,29 @@ function nickFromAbility(n) {
   if (can.length === 1) b.nicknames = { ...b.nicknames, [`them:${ask.nick}`]: can[0] };
 }
 
+// A nickname nobody has named that reads like one already named ("AD" for "AUW"): the one it's like, if only one is,
+// among that side's ones on the field (or, coming in, not fainted).
+function nickFromKnown(n) {
+  const ask = unnamed(n);
+  if (!ask) return;
+  const b = state.data.battle;
+  const coming = / in$/.test(n.text);
+  const can = Object.entries(b.nicknames ?? {}).filter(([k, v]) => k.startsWith(`${ask.side}:`)
+    && (coming ? !b.fainted.includes(`${ask.side}:${v}`) : b.field[ask.side].includes(v))
+    && nickLike(ask.nick, k.slice(ask.side.length + 1)));
+  if (new Set(can.map(([, v]) => v)).size === 1) b.nicknames = { ...b.nicknames, [`${ask.side}:${ask.nick}`]: can[0][1] };
+}
+
 async function autoLog(notes) {
   const ready = [];
   for (const n of notes) {
     if (!n.final) break;
     ready.push(n);
   }
-  for (const n of ready) nickFromAbility(n);
+  for (const n of ready) {
+    nickFromAbility(n);
+    nickFromKnown(n);
+  }
   const stop = ready.findIndex(unnamed);
   state.camera.ask = stop < 0 ? null : unnamed(ready[stop]);
   const take = stop < 0 ? ready : ready.slice(0, stop);
@@ -3076,6 +3098,10 @@ function applyNote(n) {
     if (!/ in$/.test(n.text)) return null;
     delete b.camWait;
   }
+  if (n.blocked) {
+    if (b.step === 'play' && !b.blocked?.includes(b.turn)) b.blocked = [...(b.blocked ?? []), b.turn];
+    return null;
+  }
   if (n.result) {
     if (b.step !== 'play' || !b.log.some((e) => !e.planned)) return null;
     // A misread banner early on would save it: until a side is down three (a KO the camera missed, a forfeit), it's yours to log.
@@ -3086,7 +3112,7 @@ function applyNote(n) {
   }
   if (b.step !== 'play') {
     if (b.step === 'done') return null;
-    Object.assign(b, { step: 'play', field: { you: [], them: [] }, leads: [], seen: [], lineup: [], snapshots: [], abilities: {}, boosts: {} });
+    Object.assign(b, { step: 'play', field: { you: [], them: [] }, leads: [], seen: [], lineup: [], snapshots: [], abilities: {}, boosts: {}, blocked: [] });
     delete b.cameIn;
     takeSnapshot(b);
   }
@@ -3201,12 +3227,13 @@ function nickAsk() {
 }
 
 function cameraBox() {
-  const { live, notes, failed } = state.camera;
+  const { live, blocked, notes, failed } = state.camera;
   const reading = notes.filter((n) => !n.final);
   if (!live && !failed.length && !state.camera.ask) return '';
   return `
     <div class="cam">
       <div class="cam-head"><b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small></div>
+      ${blocked ? '<p class="cam-blocked">Someone is in front of the TV: the camera can\'t read the battle.</p>' : ''}
       ${nickAsk()}
       ${failed.length ? `<ul class="quick-preview cam-notes">${failed.map((f) => `<li class="err"><span>Couldn't log “${esc(f.text)}”: ${esc(f.err)}</span></li>`).join('')}</ul><button class="link" data-action="cam-dismiss">Dismiss</button>` : ''}
       ${reading.length ? `<p class="hint">Reading: ${reading.map((n) => esc(n.text)).join(', ')}…</p>` : ''}

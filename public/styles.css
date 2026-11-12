@@ -373,6 +373,8 @@ button.link { border: 0; background: none; padding: 0 2px; color: var(--accent);
 .cam-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .cam-head .step-end { margin-left: auto; }
 .cam-live { color: var(--pos, #4caf7a); }
+p.cam-blocked { color: var(--warn); background: rgba(242,165,78,.1); border: 1px solid rgba(242,165,78,.3); padding: 6px 10px; border-radius: 8px; margin: 6px 0; font-size: 13px; }
+small.cam-blocked { color: var(--warn); font-weight: normal; }
 .cam-ask { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 8px; font-size: 13px; }
 .cam-ask-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cam-ask-row .bmon { width: 96px; }

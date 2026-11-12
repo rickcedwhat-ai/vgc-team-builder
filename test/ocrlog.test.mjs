@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closest, createReader, notesFrom, ourHp, readMessage } from '../public/ocrlog.js';
+import { closest, createReader, nickLike, notesFrom, ourHp, readMessage } from '../public/ocrlog.js';
 import { parseClause } from '../public/quicklog.js';
 
 const names = {
@@ -298,4 +298,28 @@ test('stat changes: one or two Pokémon, one or more stats, by how much; only fo
   ]);
   const c = parseClause('their charizard stat atk+1 def+1', [{ tag: 'them:Charizard', side: 'them', field: true, names: ['Charizard'], moves: [] }]);
   assert.deepEqual([c.kind, c.tag, c.boosts], ['boost', 'them:Charizard', { atk: 1, def: 1 }]);
+});
+
+test('someone in front of the TV for a second or more is one "camera blocked" note; the game\'s trainers are not', () => {
+  const reader = createReader(names);
+  const person = [[0, 0, 0.5, 0.98, 0.66]];
+  const trainer = [[0.39, 0.19, 0.13, 0.54, 0.7]];
+  const frames = [trainer, trainer, trainer, person, person, [], person, person, [], [], [], person, person];
+  frames.forEach((people) => reader.push([], people));
+  assert.equal(reader.blocked, false);
+  reader.push([line('Go! Whimsicott and Garchomp!')]);
+  [person, person, person].forEach((people) => reader.push([], people));
+  assert.equal(reader.blocked, true);
+  assert.deepEqual(notesFrom(reader.events).map((n) => [n.text, n.blocked]), [
+    ['camera blocked', true], ['my whimsicott in', undefined], ['my garchomp in', undefined], ['camera blocked', true],
+  ]);
+});
+
+test('a garbled nickname reads like the one it is, not like others', () => {
+  assert.ok(nickLike('AD', 'AUW'));
+  assert.ok(nickLike('AUN/-', 'AUW'));
+  assert.ok(nickLike('Juqueque', 'Tuqueque'));
+  assert.ok(!nickLike('ujny', 'AUW'));
+  assert.ok(!nickLike('El Sapo', 'aquafalo'));
+  assert.ok(!nickLike('--', 'AUW'));
 });

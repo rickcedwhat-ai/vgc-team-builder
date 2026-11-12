@@ -91,9 +91,10 @@ export function createCapture({ root, dataFile }) {
   }
   prune().catch((err) => console.error('capture prune:', err.message));
 
-  async function keep(jpeg, lines) {
+  async function keep(jpeg, lines, people) {
     await mkdir(session.dir, { recursive: true });
-    await appendFile(path.join(session.dir, 'ocr.jsonl'), `${JSON.stringify({ frame: session.frames, at: new Date().toISOString(), lines })}\n`);
+    const row = { frame: session.frames, at: new Date().toISOString(), lines, ...(people?.length ? { people } : {}) };
+    await appendFile(path.join(session.dir, 'ocr.jsonl'), `${JSON.stringify(row)}\n`);
     if (Date.now() - session.lastPicAt < PIC_EVERY_MS) return;
     session.lastPicAt = Date.now();
     await writeFile(path.join(session.dir, `f${String(session.frames).padStart(5, '0')}.jpg`), jpeg);
@@ -101,9 +102,9 @@ export function createCapture({ root, dataFile }) {
 
   // A frame's text goes to the reader; with its picture (in frameFile) the team preview is read too. Once the battle
   // is on, the next selection screen is a new preview.
-  async function take(lines, picture) {
+  async function take(lines, picture, people) {
     const before = session.reader.events.length;
-    session.reader.push(lines);
+    session.reader.push(lines, people);
     if (session.reader.events.slice(before).some((e) => ['newbattle', 'in', 'move', 'result'].includes(e.kind))) session.preview.over();
     if (!picture) return;
     const seen = await sprites.look(frameFile, lines).catch((err) => console.error('team preview:', err.message));
@@ -122,10 +123,10 @@ export function createCapture({ root, dataFile }) {
       busy = true;
       try {
         if (!session) await reset();
-        const { lines } = await read(jpeg);
-        await take(lines, true);
+        const { lines, people } = await read(jpeg);
+        await take(lines, true, people);
         session.frames++;
-        await keep(jpeg, lines).catch((err) => console.error('capture log:', err.message));
+        await keep(jpeg, lines, people).catch((err) => console.error('capture log:', err.message));
         session.lastAt = Date.now();
         session.lines = lines.map((l) => l.text);
         return { lines: session.lines, notes: this.state().notes };
@@ -135,10 +136,10 @@ export function createCapture({ root, dataFile }) {
     },
     // Text already read (a recorded session's ocr.jsonl, replayed by scripts/replay-capture.mjs), with the frame's
     // picture when one was kept (for the team preview).
-    async lines(lines, jpeg = null) {
+    async lines(lines, jpeg = null, people = []) {
       if (!session) await reset();
       if (jpeg) await writeFile(frameFile, jpeg);
-      await take(lines, !!jpeg);
+      await take(lines, !!jpeg, people);
       session.frames++;
       session.lastAt = Date.now();
       session.lines = lines.map((l) => l.text);
@@ -148,6 +149,7 @@ export function createCapture({ root, dataFile }) {
       if (!session) return { live: false, frames: 0, lines: [], notes: [] };
       return {
         live: Date.now() - session.lastAt < LIVE_MS,
+        blocked: session.reader.blocked,
         frames: session.frames,
         lines: session.lines,
         notes: notesFrom(session.reader.events, session.reader.nicks).filter((n) => !session.handled.has(n.id)),

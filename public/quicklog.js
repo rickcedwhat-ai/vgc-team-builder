@@ -7,8 +7,7 @@
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
 //   { kind: 'hp', tag, hp: [...], cause? ('sand' | 'burn' | 'poison' | 'item': not a move's damage) }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
 //   { kind: 'weather' | 'terrain', value } (value null = it ended)   { kind: 'crit', tag? } (the last move crit it, or its target)
-//   { kind: 'ability', tag, ability } (an ability popup)   { kind: 'boost', tag, boosts: { atk: 1, … } } (stat stages up or down)
-// or { error } when it can't be read. Every clause keeps its source text.
+//   { kind: 'ability', tag, ability } (an ability popup)   { kind: 'boost', tag, boosts: { atk: 1, … } } (stat stages up or down)// or { error } when it can't be read. Every clause keeps its source text.
 
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
 
@@ -120,8 +119,7 @@ export function parseClause(text, live) {
   if (!tokens.length) return fail('Empty');
   if (END.has(tokens[0]) || (tokens[0] === 'end' && tokens[1] === 'turn')) return { text, kind: 'end' };
   if (tokens.length === 1 && PLAN.has(tokens[0])) return { text, kind: 'plan' };
-  if (tokens.length === 1 && CRIT.has(tokens[0])) return { text, kind: 'crit' };
-  // "weather sand", "terrain psychic", "psychic terrain", "terrain none"
+  if (tokens.length === 1 && CRIT.has(tokens[0])) return { text, kind: 'crit' };  // "weather sand", "terrain psychic", "psychic terrain", "terrain none"
   if (tokens.length === 2) {
     const [a, c] = FIELD[tokens[0]] ? tokens : [tokens[1], tokens[0]];
     if (FIELD[a] && c in FIELD[a]) return { text, kind: a, value: FIELD[a][c] };

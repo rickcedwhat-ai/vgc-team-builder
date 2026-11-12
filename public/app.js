@@ -568,7 +568,7 @@ function theirFighter(o) {
 
 // It left the field at some point without fainting: a switching move it used, or a turn it started off the field after being on it.
 function hasSwitched(b, tag) {
-  if (b.log.some((e) => e.by === tag && !e.planned && PIVOTS.has(e.move))) return true;
+  if (b.log.some((e) => !e.planned && ((e.by === tag && PIVOTS.has(e.move)) || (e.target === tag && PHAZES.has(e.move))))) return true;
   const side = tag.startsWith('you:') ? 'you' : 'them';
   const key = tag.slice(tag.indexOf(':') + 1);
   const fields = [...[...(b.snapshots ?? [])].sort((x, y) => x.turn - y.turn).map((s) => s.field), b.field];
@@ -1458,6 +1458,8 @@ function newBattle() {
 const PROTECTS = new Set(['Protect', 'Detect', 'Spiky Shield', "King's Shield", 'Baneful Bunker', 'Silk Trap', 'Burning Bulwark']);
 const FIRST_TURN = new Set(['Fake Out', 'First Impression']);
 const PIVOTS = new Set(['U-turn', 'Flip Turn', 'Volt Switch', 'Parting Shot', 'Teleport', 'Baton Pass', 'Shed Tail', 'Chilly Reception']);
+// Moves that drag their target out and a random teammate in.
+const PHAZES = new Set(['Dragon Tail', 'Circle Throw', 'Roar', 'Whirlwind']);
 const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
 // Moves that hit themselves, their side or the whole field: the turn log doesn't ask for a target.
@@ -3247,9 +3249,11 @@ function applyNote(n) {
     const on = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
     if (on.length >= 2 && !on.includes(key)) {
       // One that used U-turn, Flip Turn and the like this turn is the one leaving.
-      const pivoted = on.filter((k) => turnLog(b).some((e) => e.by === `${side}:${k}` && !e.planned && PIVOTS.has(e.move)));
+      const now = turnLog(b).filter((e) => !e.planned);
+      const pivoted = on.filter((k) => now.some((e) => e.by === `${side}:${k}` && PIVOTS.has(e.move)));
+      const dragged = on.filter((k) => now.some((e) => e.target === `${side}:${k}` && PHAZES.has(e.move)));
       const last = (k) => b.log.findLastIndex((e) => e.by === `${side}:${k}` && !e.planned);
-      const leaving = pivoted.length === 1 ? pivoted[0] : on.sort((x, y) => last(x) - last(y))[0];
+      const leaving = dragged.length === 1 ? dragged[0] : pivoted.length === 1 ? pivoted[0] : on.sort((x, y) => last(x) - last(y))[0];
       b.field[side] = b.field[side].filter((k) => k !== leaving);
     }
   }

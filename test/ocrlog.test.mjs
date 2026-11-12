@@ -65,6 +65,8 @@ test('a turn of battle text becomes quick-log notes, with settled HP on each mov
 test('double switch-ins, our HP with a misread slash, and the result', () => {
   assert.deepEqual(readMessage('ari_16 sent out Whimsicott and Charizard!', names), { kind: 'in', them: true, mons: ['Whimsicott', 'Charizard'] });
   assert.deepEqual(readMessage('Go! Garchomp and ArcaninelN', names), { kind: 'in', them: false, mons: ['Garchomp', 'Arcanine'] });
+  assert.deepEqual(readMessage('Sylveon was dragged out!', names), { kind: 'in', them: false, mons: ['Sylveon'] });
+  assert.deepEqual(readMessage('The opposing Gengar was dragged out!', names), { kind: 'in', them: true, mons: ['Gengar'] });
   assert.deepEqual(readMessage('You defeated ari_16!', names), { kind: 'result', result: 'win' });
   assert.deepEqual(ourHp('1667197', 197), { value: 166, max: 197, options: [166] });
   assert.deepEqual(ourHp('1977197', 197), { value: 197, max: 197, options: [197] });

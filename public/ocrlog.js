@@ -77,6 +77,8 @@ const MESSAGES = [
   [/^(?:you withdrew (.+?)|come back,? (.+?)|(.+?),? come back)\W*$/i, (m) => ({ kind: 'out', them: false, mons: [m[1] ?? m[2] ?? m[3]] })],
   [/s[eé][nh]t[\s-]*o?u?t\s*(.+?)\W*$/i, (m) => ({ kind: 'in', them: true, mons: m[1].split(/\s+and\W*\s+/i) })],
   [/^.+? withdrew (.+?)\W*$/i, (m) => ({ kind: 'out', them: true, mons: [m[1]] })],
+  // Dragon Tail, Circle Throw, Roar, Whirlwind: "Sylveon was dragged out!"
+  [/^(?:(the opposing) )?(.+?) was dragged out/i, (m) => ({ kind: 'in', them: !!m[1], mons: [m[2]] })],
   [/^get ready to battle (.+?)\W*$/i, (m) => ({ kind: 'newbattle', opponent: m[1] })],
   [/^the battle has ended due to a forfeit/i, () => ({ kind: 'forfeit' })],
   [/^you defeated /i, () => ({ kind: 'result', result: 'win' })],

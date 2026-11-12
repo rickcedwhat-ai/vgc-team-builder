@@ -1,9 +1,9 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
-  priorityOf, orderClue, damageClue, withStatus, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
+  priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
-import { matchScore, norm as normQuery, parseClause, splitClauses } from './quicklog.js';
+import { parseClause } from './quicklog.js';
 
 const STAT_LABEL = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
 const MAX_SP_TOTAL = 66;
@@ -63,9 +63,9 @@ const state = {
   oppIndex: 0,
   oppReplace: null, // index in opponent being swapped for the next one picked
   oppTypes: [],
-  btQuick: '',
+  btMoveInfo: null, // { tag, move }: the move whose damage panel is open on the Battle page
   // unsaved: camera notes logged here since the last save (re-applied if the save is refused, since they're claimed).
-  camera: { live: false, notes: [], auto: localStorage.getItem('camera-auto') !== 'off', ask: null, failed: [], busy: false, unsaved: [] },
+  camera: { live: false, notes: [], ask: null, failed: [], busy: false, unsaved: [] },
   btHistory: [],
   btBase: null,
   weather: 'auto',
@@ -144,6 +144,7 @@ function normalize() {
     plan.title ??= '';
     plan.when ??= '';
     plan.turn1 ??= '';
+    plan.about ??= '';
     plan.slots = [0, 1, 2, 3].map((i) => plan.slots?.[i] ?? '');
   }
   if (!(d.team.activePlan in d.team.plans)) d.team.activePlan = null;
@@ -643,7 +644,7 @@ function getLearnset(p) {
       const moves = d.moves.map((m) => titleFromSlug(m.move.name)).sort();
       learnsets.set(slug, moves);
       cacheSet(`learnset:${slug}`, moves);
-      if (state.selectedId === p.id || state.btAdding) requestRender();
+      if (state.selectedId === p.id) requestRender();
     })
     .catch(() => {});
   return [];
@@ -1453,7 +1454,7 @@ function newBattle() {
   return {
     step: 'preview', leads: [], seen: [], field: { you: [], them: [] }, fainted: [], hp: {}, maxHp: {}, status: {}, turn: 1, log: [],
     tailwind: 0, theirTailwind: 0, trickRoom: 0, weather: null, terrain: null, mega: [], snapshots: [], result: null, note: '',
-    lineup: [], picks: [], nicknames: {},
+    lineup: [], picks: [], nicknames: {}, abilities: {}, boosts: {},
   };
 }
 
@@ -1462,7 +1463,7 @@ const FIRST_TURN = new Set(['Fake Out', 'First Impression']);
 const PIVOTS = new Set(['U-turn', 'Flip Turn', 'Volt Switch', 'Parting Shot', 'Teleport', 'Baton Pass', 'Shed Tail', 'Chilly Reception']);
 // Moves that drag their target out and a random teammate in.
 const PHAZES = new Set(['Dragon Tail', 'Circle Throw', 'Roar', 'Whirlwind']);
-const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['leads', 'Their leads'], ['play', 'Battle'], ['done', 'Result']];
+const BATTLE_STEPS = [['preview', 'Team preview'], ['pick', 'Pick your four'], ['play', 'Battle'], ['done', 'Result']];
 const SUPPORT_MOVES = ['Fake Out', 'Protect', 'Detect', 'Wide Guard', 'Rage Powder', 'Follow Me', 'Tailwind', 'Trick Room', 'Icy Wind', 'Electroweb', 'Spore', 'Will-O-Wisp', 'Parting Shot', 'Perish Song', 'Encore', 'Yawn', 'Sunny Day', 'Rain Dance'];
 // Moves that hit themselves, their side or the whole field: the turn log doesn't ask for a target.
 const NO_TARGET = new Set([
@@ -1519,7 +1520,12 @@ function battleCtx() {
     const tag = `them:${key}`;
     const info = oppInfo(key, live ? megaForm(b, tag) : null);
     if (live) info.zero = !hasSwitched(b, tag);
-    const f = info.meta ? theirFighter(info) : null;
+    let f = info.meta ? theirFighter(info) : null;
+    // An ability the game has shown replaces the guess.
+    const shown = live ? b.abilities?.[tag] : null;
+    if (f && shown && f.ability !== shown) {
+      f = { ...f, ability: shown, endure: f.item === 'Focus Sash' || shown === 'Sturdy', weather: WEATHER_ABILITIES[shown] ?? null, terrain: TERRAIN_ABILITIES[shown] ?? null };
+    }
     const revealed = [...new Set(b.log.filter((e) => e.by === tag).map((e) => e.move))];
     if (f) {
       const known = revealed.map((n) => {
@@ -1528,7 +1534,7 @@ function battleCtx() {
       }).filter(Boolean);
       f.moves = known.length >= 4 ? known : [...known, ...f.moves.filter((mv) => !revealed.includes(mv.name))];
     }
-    return { key, tag, info, f: withStatus(f, b.status[tag]), revealed };
+    return { key, tag, info, f: withBoosts(withStatus(f, b.status[tag]), live ? b.boosts?.[tag] ?? {} : null), revealed };
   });
   const infos = opps.map((o) => o.info).filter((o) => o.attacks);
   const fixed = state.weather !== 'auto';
@@ -1538,7 +1544,7 @@ function battleCtx() {
     mine: lineup.map((p) => {
       const tag = `you:${p.id}`;
       const form = live ? megaForm(b, tag) : null;
-      return { p, tag, mega: ourMega(p, form), f: withStatus(ourFighter(p, form), b.status[tag], b.maxHp[tag]) };
+      return { p, tag, mega: ourMega(p, form), f: withBoosts(withStatus(ourFighter(p, form), b.status[tag], b.maxHp[tag]), live ? b.boosts?.[tag] ?? {} : null) };
     }),
     tw: b.tailwind > 0, ttw: b.theirTailwind > 0, tr: b.trickRoom > 0,
   };
@@ -1600,10 +1606,10 @@ function battlePage() {
   const ctx = battleCtx();
   const step = BATTLE_STEPS.some(([k]) => k === b.step) ? b.step : 'preview';
   const idx = BATTLE_STEPS.findIndex(([k]) => k === step);
-  const body = { preview: stepPreview, pick: stepPick, leads: stepLeads, play: stepPlay, done: stepDone }[step];
+  const body = { preview: stepPreview, pick: stepPick, play: stepPlay, done: stepDone }[step];
   return `
     <div class="page-head">
-      <div><h2>Battle</h2><p class="muted">Their team, your four, their leads, then the battle turn by turn.</p></div>
+      <div><h2>Battle</h2><p class="muted">Their team, your four, then the battle turn by turn as the camera reads it.</p></div>
       <span class="step-end">
         ${state.camera.live
           ? '<button class="small cam-live" data-action="cam-open" title="The camera is reading the TV (its tab shows a mini preview while you\'re elsewhere). Click to go to it.">● Camera live</button>'
@@ -1654,8 +1660,8 @@ function fitSummary(fit) {
   return text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '';
 }
 
-function pickCard(plan, i, fit, best, active) {
-  const vs = fit ? fitSummary(fit) : '';
+// tie: the names of the plans that score the same as this one.
+function pickCard(plan, i, fit, best, active, tie = []) {
   return `
     <article class="plan-card selectable ${active ? 'active' : ''}" data-battle-plan="${i}">
       <header>
@@ -1663,8 +1669,9 @@ function pickCard(plan, i, fit, best, active) {
           <h4 title="${esc(plan.when)}">${esc(plan.title || 'Untitled')}</h4>
           ${active ? '<span class="plan-badge on">Picked</span>' : '<span class="plan-badge">Pick</span>'}
         </div>
-        ${vs ? `<p class="plan-vs">${esc(vs)}</p>` : plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
+        ${plan.about ? `<p class="plan-about">${esc(plan.about)}</p>` : plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
         ${fit ? fitBlock(fit, best) : ''}
+        ${tie.length ? `<p class="plan-tie">Same score as ${nameList(tie.map((t) => `“${esc(t)}”`))}${best ? ': ranked first for being higher in the list' : ''}. Compare what each is for above.</p>` : ''}
       </header>
       <div class="plan-lineup">
         <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1, false)}${planMon(plan.slots[1], 2, false)}</div></div>
@@ -1681,33 +1688,19 @@ function stepPick(ctx) {
   const order = [...ranked, ...plans.map((_, i) => i).filter((i) => !ranked.includes(i))];
   const sel = state.data.team.activePlan;
   const fit = ctx.plan ? fits[sel] : null;
+  const same = (a, c) => a && c && a.score === c.score && a.open === c.open && a.strong === c.strong;
+  const ties = (i) => plans.map((p, k) => (k !== i && same(fits[i], fits[k]) ? p.title || 'Untitled' : null)).filter(Boolean);
   return `
     <div class="page-head sub">
       <h3>Pick your four <span class="muted">best fit first · the first two lead</span></h3>
       <a data-page="team">Edit plans on Team overview</a>
     </div>
     ${ctx.b.picks?.length ? `<p class="hint">The camera saw you bring ${nameList(ctx.b.picks.map((id) => esc(byId(id)?.species ?? id)))}.</p>` : ''}
-    <div class="plan-grid">${order.map((i) => pickCard(plans[i], i, fits[i], i === ranked[0], i === sel)).join('') || '<div class="card muted">No game plans yet: add some on Team overview.</div>'}</div>
+    <div class="plan-grid">${order.map((i) => pickCard(plans[i], i, fits[i], i === ranked[0], i === sel, ties(i))).join('') || '<div class="card muted">No game plans yet: add some on Team overview.</div>'}</div>
     ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
-    ${fit ? `<details class="card four-why"><summary>Why ${esc(ctx.plan.title || 'this lineup')} fits</summary>${fitWhy(fit)}</details>` : ''}
+    ${fit ? `<details class="card four-why"><summary>Why ${esc(ctx.plan.title || 'this lineup')} fits</summary>${fitSummary(fit) ? `<p class="plan-vs">${esc(fitSummary(fit))}</p>` : ''}${fitWhy(fit)}</details>` : ''}
     ${matchupCard()}
-    ${stepNav('preview', 'leads', 'Their leads', !ctx.plan)}`;
-}
-
-function stepLeads(ctx) {
-  const leads = ctx.b.leads.filter((k) => state.data.opponent.includes(k));
-  const picks = ctx.opps.map((o) => `
-    <button class="lead-pick ${leads.includes(o.key) ? 'on' : ''}" data-battle-lead="${esc(o.key)}">
-      <img src="${o.info.sprite ?? ''}" alt=""><span>${esc(o.info.name)}</span>
-      <small>${o.info.lead != null ? `leads ${o.info.lead}% of games` : ''}</small>
-    </button>`).join('');
-  return `
-    <section class="card">
-      <h3>Who did they lead with? <span class="muted">pick two</span></h3>
-      <div class="lead-picks">${picks}</div>
-    </section>
-    ${leads.length === 2 && ctx.plan ? turnOne(ctx, leads) : ''}
-    ${stepNav('pick', 'play', 'Start the battle', leads.length !== 2)}`;
+    ${stepNav('preview', 'play', 'Start the battle', !ctx.plan)}`;
 }
 
 // Suggestions for our Pokémon on the field (ours, theirs: battleCtx entries). Uses HP left, Tailwind and Trick Room.
@@ -1908,7 +1901,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
 }
 
 // One of ours on the field holds its Mega Stone and nobody on our side has Mega Evolved yet.
-function megaReminder(ctx, ours, live = true) {
+function megaReminder(ctx, ours) {
   const b = ctx.b;
   if (b.mega.some((t) => t.startsWith('you:')) || b.editing) return '';
   const moved = new Set(b.log.filter((e) => e.turn === b.turn && !e.planned).map((e) => e.by));
@@ -1922,51 +1915,6 @@ function megaReminder(ctx, ours, live = true) {
       <span class="mega-spark">✦</span>
       <div><b>Mega Evolve ${esc(m.p.nickname || m.p.species)} this turn${ready.length > 1 ? ` <i>(or ${nameList(ready.slice(1).map((x) => esc(x.p.nickname || x.p.species)))}: only one per battle)</i>` : ''}</b>
         <small>Turn it on before picking its move: ${esc(mega.ability)}, ${mega.types.map(esc).join('/')}${spe[0] !== spe[1] ? `, Speed ${spe[0]} → ${spe[1]}` : ''}.</small></div>
-      ${live ? `<button class="small" data-bt-mega="${esc(m.tag)}" title="Mark it as Mega Evolved (the camera does this by itself)">It Mega Evolved</button>` : ''}
-    </div>`;
-}
-
-function turnOne(ctx, leads) {
-  const ours = ctx.mine.slice(0, 2);
-  const theirs = ctx.opps.filter((o) => leads.includes(o.key) && o.f);
-  if (!theirs.length) return '';
-  const order = [
-    ...ours.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: speedOf(m.f), you: true })),
-    ...theirs.map((o) => ({ name: o.f.name, img: o.info.sprite, spe: speedOf(o.f) })),
-  ].sort((a, b) => b.spe - a.spe);
-  const support = theirs.map((o) => {
-    const list = o.info.meta.moves.filter((mv) => SUPPORT_MOVES.includes(mv.name) && mv.pct >= 25);
-    return list.length ? `<li><b>${esc(o.f.name)}:</b> ${list.map((mv) => `${esc(mv.name)} ${Math.round(mv.pct)}%`).join(', ')}</li>` : '';
-  }).join('');
-  return `
-    <section class="card turn1-card">
-      <h3>Turn 1: ${ours.map((m) => esc(m.f.name)).join(' + ')} vs ${theirs.map((o) => esc(o.f.name)).join(' + ')}</h3>
-      ${megaReminder(ctx, ours, false)}
-      <div class="t1-grid">
-        <div>
-          <ul class="t1-advice">${turnOneAdvice(ctx, ours, theirs).map((s) => `<li>${s}</li>`).join('')}</ul>
-          ${ctx.plan.turn1 ? `<p class="plan-turn1"><b>Plan</b>${esc(ctx.plan.turn1)}</p>` : ''}
-          ${support ? `<h4>Their support moves</h4><ul class="t1-support">${support}</ul>` : ''}
-        </div>
-        <div>
-          <h4>Moves first</h4>
-          <ol class="sp-ladder">${order.map((r) => `<li class="${r.you ? 'you' : 'them'}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}</li>`).join('')}</ol>
-        </div>
-      </div>
-      ${hitTables(ctx, ours, theirs)}
-      <p class="hint">Damage is an average roll against their usual set, as % of the target's HP (moves that hit both are already reduced). Their Speed is the usual value; no Tailwind yet.</p>
-    </section>`;
-}
-
-function hitTables(ctx, ours, theirs) {
-  const cell = (h, tag) => `<td class="${h?.pct >= hpOf(tag) ? 'ko' : ''}">${h ? `${esc(h.move)} <b>${roughPct(h.pct)}</b>` : '—'}</td>`;
-  const yourHits = ours.map((m) => `<tr><th>${esc(m.f.name)}</th>${theirs.map((o) => cell(bestMove(m.f, o.f, duelCtx(ctx, m, o)), o.tag)).join('')}</tr>`).join('');
-  const theirHits = theirs.map((o) => `<tr><th>${esc(o.f.name)}</th>${ours.map((m) => cell(bestMove(o.f, m.f, duelCtx(ctx, m, o)), m.tag)).join('')}</tr>`).join('');
-  const head = (xs) => xs.map((x) => `<th>${esc(x.f.name)}${hpOf(x.tag) < 100 ? ` <small>${hpShort(ctx, x.tag)}</small>` : ''}</th>`).join('');
-  return `
-    <div class="t1-tables">
-      <div><h4>Your best hit</h4><table class="t1-table"><thead><tr><th></th>${head(theirs)}</tr></thead><tbody>${yourHits}</tbody></table></div>
-      <div><h4>Their best hit</h4><table class="t1-table"><thead><tr><th></th>${head(ours)}</tr></thead><tbody>${theirHits}</tbody></table></div>
     </div>`;
 }
 
@@ -2036,7 +1984,7 @@ function replayTurn(ctx, n) {
   const snap = b.snapshots.find((s) => s.turn === n);
   const next = b.snapshots.find((s) => s.turn === n + 1);
   const endHp = (tag) => (next ? next.hp[tag] : b.hp[tag]) ?? 100;
-  const entries = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === n);
+  const entries = b.log.filter((e) => e.turn === n);
   const rctx = snap ? {
     ...ctx, wctx: { fixed: true, weather: snap.weather?.kind ?? null }, terrain: snap.terrain?.kind ?? null, tw: snap.tailwind > 0, ttw: snap.theirTailwind > 0, tr: snap.trickRoom > 0,
   } : ctx;
@@ -2072,12 +2020,11 @@ function replayTurn(ctx, n) {
       <span class="fd-label">${label}</span>
       <div class="fd-slots">${snap.field[side].map((k) => mon(side, k)).join('') || '<div class="fd-mon empty"><span>Empty</span></div>'}</div>
     </div>`;
-  const clues = turnClues(rctx, entries.map(([e]) => e));
+  const clues = turnClues(rctx, entries);
   return `
     <section class="card field-card replay">
       <div class="bt-head">
         <h3>Turn ${n} <span class="muted">as it started</span></h3>
-        ${!b.editing && next ? `<button class="small" data-action="edit-turn" data-turn="${n}" title="Add, remove or change its moves and HP; the later turns are kept and pick up the changes">Fix this turn</button>` : ''}
       </div>
       ${turnTabs(b, n)}
       ${snap ? `
@@ -2087,7 +2034,7 @@ function replayTurn(ctx, n) {
     </section>
     <section class="card turn-card">
       <h3>What happened in turn ${n}</h3>
-      <ol class="turn-log">${entries.map(([e, i]) => logLine(ctx, e, i, true)).join('') || '<li class="muted">Nothing was logged this turn.</li>'}</ol>
+      <ol class="turn-log">${entries.map((e) => logLine(ctx, e)).join('') || '<li class="muted">Nothing was logged this turn.</li>'}</ol>
       ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
     </section>
     <div class="step-nav">
@@ -2103,88 +2050,14 @@ function replayTurn(ctx, n) {
 // e.crit: the tags it landed a critical hit on ('*': all it hit).
 const isCrit = (e, tag) => !!e.crit && (e.crit.includes(tag) || e.crit.includes('*'));
 
-function logLine(ctx, e, i, readOnly = false) {
+function logLine(ctx, e) {
   const hits = Object.entries(e.dmg ?? {});
   const onlyTarget = hits.length === 1 && hits[0][0] === e.target;
   const lost = (k, v) => (maxHpOf(ctx, k) ? `${rawHp(ctx, k, v.drop)} HP` : `${Math.round(v.drop)}%`);
   const dmg = hits.map(([k, v]) => `${onlyTarget ? '' : `${esc(tagName(ctx, k))} `}−${lost(k, v)}${v.left === 0 ? ' (KO)' : ''}${isCrit(e, k) ? ' (crit)' : ''}`).join(', ');
   return `<li class="${e.by.startsWith('you:') ? 'you' : 'them'}">
     <span><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${e.target ? ` <span class="muted">→</span> ${esc(tagName(ctx, e.target))}` : ''}${dmg ? ` <span class="dmg">${dmg}</span>` : ''}</span>
-    ${readOnly ? '' : `<button class="x" data-bt-undo="${i}" title="Remove from the log">×</button>`}
   </li>`;
-}
-
-// One row of the current turn: reorder, who did what to whom, the HP each one was left on, and ✓ for a planned move.
-function turnRow(ctx, e, i, first, last) {
-  const side = e.by.startsWith('you:') ? 'you' : 'them';
-  const foe = side === 'you' ? 'them' : 'you';
-  const F = battleField(ctx);
-  const tags = (s) => F[s].map((k) => `${s}:${k}`);
-  const mv = moveOf(ctx, e.by, e.move);
-  const single = needsTarget(ctx, e);
-  const aimable = [...tags(foe), ...tags(side).filter((t) => t !== e.by)];
-  if (e.target && !aimable.includes(e.target)) aimable.push(e.target);
-  const target = single ? `<select class="tl-target" data-bt-etarget="${i}">
-      <option value="">${e.target === null ? 'no one' : 'who?'}</option>
-      ${aimable.map((t) => `<option value="${esc(t)}" ${t === e.target ? 'selected' : ''}>${esc(tagName(ctx, t))}</option>`).join('')}
-    </select>` : '';
-  const hitList = e.planned || mv?.cls === 'status' || NO_TARGET.has(e.move) ? [] : single ? (e.target ? [e.target] : []) : mv?.spread ? tags(foe) : [];
-  const hits = [...new Set([...hitList, ...Object.keys(e.dmg ?? {})])];
-  // A planned attack that can't touch a foe it aims at (Earthquake into Levitate, priority into Psychic Terrain).
-  const fighter = (t) => (ctx.mine.find((m) => m.tag === t) ?? ctx.opps.find((o) => o.tag === t))?.f;
-  const attacker = fighter(e.by);
-  const immune = e.planned && side === 'you' && attacker && mv && mv.cls !== 'status' && mv.power
-    ? (single ? (e.target?.startsWith(`${foe}:`) ? [e.target] : []) : mv.spread ? tags(foe) : [])
-      .filter((t) => fighter(t) && !damage(attacker, fighter(t), mv, { weather: ctx.wctx.weather, terrain: ctx.terrain }))
-    : [];
-  const why = (t) => {
-    const f = fighter(t);
-    if (f.item === 'Air Balloon' && mv.type === 'Ground') return 'Air Balloon';
-    if (ctx.terrain === 'psychic' && priorityOf(attacker, mv, ctx.terrain) > 0 && grounded(f)) return 'Psychic Terrain';
-    return effectiveness(mv.type, f.types) ? f.ability : f.types.join('/');
-  };
-  const hpIn = (t) => {
-    const d = e.dmg?.[t];
-    const max = maxHpOf(ctx, t);
-    const val = d ? (max ? rawHp(ctx, t, d.left) : Math.round(d.left)) : '';
-    const now = max ? rawHp(ctx, t) : Math.round(hpOf(t));
-    return `<label class="tl-hp ${t.startsWith('you:') ? 'you' : 'them'}" title="HP ${esc(tagName(ctx, t))} was left on after this (blank: not hit)">
-      ${esc(tagName(ctx, t))} <input class="num" inputmode="numeric" autocomplete="off" data-key="bt-ehp-${i}-${esc(t)}" data-bt-ehp="${i}" data-bt-etag="${esc(t)}" value="${val}" placeholder="${now}">${max ? `<small>/ ${max}</small>` : '<small>%</small>'}</label>`;
-  };
-  return `
-    <li class="${side} ${e.planned ? 'planned' : ''}">
-      <span class="tl-ord">
-        <button class="tl-arrow" data-bt-shift="${i}" data-bt-dir="-1" ${first ? 'disabled' : ''} title="Earlier">▲</button>
-        <button class="tl-arrow" data-bt-shift="${i}" data-bt-dir="1" ${last ? 'disabled' : ''} title="Later">▼</button>
-      </span>
-      <div class="tl-body">
-        <div class="tl-line"><b>${esc(tagName(ctx, e.by))}</b> ${esc(e.move)}${single ? ` <span class="muted">→</span> ${target}` : ''}${e.planned ? ' <small class="tl-tag">planned</small>' : ''}</div>
-        ${hits.length ? `<div class="tl-hits">${hits.map(hpIn).join('')}</div>` : ''}
-        ${immune.length ? `<div class="tl-warn">Won't affect ${nameList(immune.map((t) => `${esc(tagName(ctx, t))} (${esc(why(t))})`))}.</div>` : ''}
-      </div>
-      ${e.planned ? `<button class="small primary tl-done" data-bt-done="${i}" title="It happened: moves it after the last thing that happened">✓ Happened</button>` : ''}
-      <button class="x" data-bt-undo="${i}" title="${e.planned ? 'Un-plan it' : 'Remove from the log'}">×</button>
-    </li>`;
-}
-
-function quickBox(ctx) {
-  const mons = quickMons(ctx);
-  const preview = splitClauses(state.btQuick).map((text) => {
-    const c = parseClause(text, mons);
-    const cls = c.error ? 'err' : c.kind === 'move' ? (c.by.startsWith('you:') ? 'you' : 'them') : !c.tag ? '' : c.tag.startsWith('you:') ? 'you' : 'them';
-    return `<li class="${cls}">${describeClause(ctx, c)}</li>`;
-  }).join('');
-  return `
-    <div class="quick">
-      <div class="quick-row">
-        <input data-key="bt-quick" value="${esc(state.btQuick)}" autocomplete="off" spellcheck="false"
-          placeholder="Type what happened (/ jumps here), e.g. glim toxic spikes, sylv protect, whim moonblast sylv 40">
-        <button class="small" data-action="quick-log" ${state.btQuick.trim() ? '' : 'disabled'}>Log ↵</button>
-      </div>
-      ${preview ? `<ul class="quick-preview">${preview}</ul>` : `
-        <p class="hint">Short names work (whim, ttar, sylv; rs = Rock Slide). After a move: who it hit and the HP left (yours in HP, theirs in %; <code>-40</code> = lost 40, <code>ko</code> = fainted).
-        Also <code>aero in for glim</code>, <code>glim out</code>, <code>arc burned</code>, <code>ttar 120</code>, <code>gyara mega</code>, <code>my arc …</code> / <code>their arc …</code>, <code>sug</code> for the suggested moves, and <code>next</code> to end the turn. Commas separate. Enter logs it; Enter on an empty box uses the suggested moves.</p>`}
-    </div>`;
 }
 
 // Every move the species can learn (PokéAPI), falling back to its usage-stat moves while that loads.
@@ -2193,37 +2066,84 @@ function learnableMoves(o) {
   return learn.length ? learn : (o.info.meta?.moves ?? []).map((mv) => mv.name);
 }
 
-function moveAdder(o, shown) {
-  const common = (o.info.meta?.moves ?? []).map((mv) => mv.name);
-  const opts = [...new Set([...common, ...learnableMoves(o)])].filter((n) => !shown.includes(n));
+const BOOST_LABELS = { atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
+const turnsLeft = (n) => `${n} turn${n === 1 ? '' : 's'} left`;
+// The type a move hits with (Pixilate Hyper Voice is Fairy).
+const moveType = (f, mv) => (ATE_ABILITIES[f?.ability] && mv.type === 'Normal' && mv.cls !== 'status' ? ATE_ABILITIES[f.ability] : mv.type);
+const runsMove = (o, name, min = 20) => o.revealed?.includes(name) || (o.info?.meta?.moves.find((mv) => mv.name === name)?.pct ?? 0) >= min;
+
+// What one move does this turn: its numbers, the damage to each Pokémon it can hit (as % of their HP, with a KO
+// verdict), who it moves before, and anything that would stop it.
+function movePanel(ctx, sel) {
+  const { oursOn, theirsOn } = onField(ctx);
+  const att = [...oursOn, ...theirsOn].find((x) => x.tag === sel.tag);
+  if (!att?.f) return '';
+  const you = att.tag.startsWith('you:');
+  const mv = moveOf(ctx, att.tag, sel.move);
+  const close = `<button class="x" data-bt-info="${esc(sel.tag)}" data-bt-mv="${esc(sel.move)}" title="Close">×</button>`;
+  if (!mv) return `<div class="mv-panel"><div class="mv-head"><b>${esc(sel.move)}</b><span class="muted">Loading…</span>${close}</div></div>`;
+  const type = moveType(att.f, mv);
+  const l = ready(lookup('move', mv.name));
+  const pri = priorityOf(att.f, mv, ctx.terrain);
+  const foes = (you ? theirsOn : oursOn).filter((x) => x.f && hpOf(x.tag) > 0);
+  const partner = (you ? oursOn : theirsOn).find((x) => x.tag !== att.tag && x.f && hpOf(x.tag) > 0);
+  const spe = (x) => (x.tag.startsWith('you:') ? ourSpe(ctx, x) : theirSpe(ctx, x));
+  const facts = [
+    typeChip(type),
+    `<span class="mv-cat">${categoryIcon(mv.cls)}${cap(mv.cls)}</span>`,
+    mv.power ? `${mv.power} power` : '',
+    l?.accuracy ? `${l.accuracy}% accurate` : '',
+    pri ? `priority ${pri > 0 ? '+' : ''}${pri}` : '',
+    mv.spread ? (mv.ally ? 'hits everyone else on the field' : 'hits both of theirs') : '',
+  ].filter(Boolean);
+  const targets = mv.cls === 'status' ? [] : mv.spread ? [...foes, ...(mv.ally && partner ? [partner] : [])] : foes;
+  const why = (t) => {
+    if (type === 'Ground' && t.f.item === 'Air Balloon') return 'Air Balloon';
+    if (ctx.terrain === 'psychic' && pri > 0 && grounded(t.f)) return 'Psychic Terrain blocks priority';
+    return effectiveness(type, t.f.types) ? t.f.ability : `${t.f.types.join('/')} type`;
+  };
+  const rows = targets.map((t) => {
+    const left = hpOf(t.tag);
+    const name = esc(tagName(ctx, t.tag));
+    const mine = t.tag.startsWith('you:');
+    const label = `${t === partner ? (you ? 'Your ' : 'Their ') : ''}${name}`;
+    const avg = canAffect(att.f, t.f, mv, abilityKnown(ctx, t.tag)) ? damage(att.f, t.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain, firstHit: left >= 100 }) : 0;
+    if (!avg) return `<li class="none"><b>${label}</b><span>No effect</span><small>${esc(why(t))}</small></li>`;
+    const lo = (avg * 0.85) / 0.925;
+    const hi = avg / 0.925;
+    const sash = left >= 100 && t.f.endure;
+    const holder = t.f.item === 'Focus Sash' ? 'its Focus Sash' : 'Sturdy';
+    const verdict = hi < left ? `${Math.ceil(left / avg)} hits to KO`
+      : sash ? `${holder} leaves it at 1 HP`
+        : lo >= left ? 'KO' : `may KO (${Math.round(((hi - left) / (hi - lo)) * 100)}% of rolls)`;
+    const range = mine ? `${rawHp(ctx, t.tag, Math.min(lo, 100))}–${rawHp(ctx, t.tag, Math.min(hi, 100))} HP` : `${Math.round(lo)}–${Math.round(Math.min(hi, 999))}%`;
+    const cls = hi < left ? '' : sash ? 'sash' : lo >= left ? 'ko' : 'maybe';
+    return `<li class="${cls}"><b>${label}</b><span>${range}</span><small>${verdict}${left < 100 ? ` · ${hpShort(ctx, t.tag)} left` : ''}</small></li>`;
+  }).join('');
+  const notes = [];
+  if (mv.cls === 'status' && l?.effect) notes.push(esc(l.effect));
+  if (mv.spread && !mv.ally && foes.length) {
+    const guards = foes.filter((o) => runsMove(o, 'Wide Guard'));
+    if (guards.length) notes.push(`${nameList(guards.map((o) => esc(tagName(ctx, o.tag))))} may use Wide Guard, which blocks it.`);
+  }
+  if (!mv.spread && mv.cls !== 'status' && foes.length > 1) {
+    const pull = foes.filter((o) => runsMove(o, 'Follow Me') || runsMove(o, 'Rage Powder'));
+    if (pull.length) notes.push(`${nameList(pull.map((o) => esc(tagName(ctx, o.tag))))} may pull it onto itself (Follow Me / Rage Powder).`);
+  }
+  if (hurtsUser(att.f, mv, foes.map((o) => o.f)) && mv.cls !== 'status') notes.push('It costs the user HP (recoil, Life Orb or contact damage).');
+  const others = [...oursOn, ...theirsOn].filter((x) => x !== att && x.f && hpOf(x.tag) > 0);
+  const before = others.filter((x) => goesFirst(ctx, spe(att), spe(x))).map((x) => esc(tagName(ctx, x.tag)));
+  const after = others.filter((x) => goesFirst(ctx, spe(x), spe(att))).map((x) => esc(tagName(ctx, x.tag)));
+  const order = pri > 0 ? 'Goes before anything without priority.'
+    : pri < 0 ? 'Goes after everything else.'
+      : `Speed ${Math.round(spe(att))}${ctx.tr ? ' (Trick Room)' : ''}: ${before.length ? `before ${nameList(before)}` : ''}${before.length && after.length ? ', ' : ''}${after.length ? `after ${nameList(after)}` : ''}${!before.length && !after.length ? 'a Speed tie' : ''}.`;
   return `
-    <form class="mv-add" data-bt-add-form="${esc(o.tag)}">
-      <input data-key="bt-add" list="bt-learn" value="${esc(state.btAddText ?? '')}" placeholder="Type a move…" autocomplete="off" spellcheck="false">
-      <datalist id="bt-learn">${opts.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
-      <button class="mv" type="submit">Log</button>
-    </form>`;
-}
-
-function addTypedMove(form) {
-  const tag = form.dataset.btAddForm;
-  const typed = form.querySelector('input').value.trim();
-  const o = battleCtx().opps.find((x) => x.tag === tag);
-  if (!typed || !o) return;
-  // A partly typed name ("avalan", "air sla") becomes the closest move it can learn.
-  const q = normQuery(typed);
-  const best = learnableMoves(o).map((n) => ({ n, s: matchScore(q, n) })).filter((x) => x.s >= 45).sort((a, c) => c.s - a.s)[0];
-  const move = best?.n ?? typed;
-  state.btAdding = null;
-  state.btAddText = '';
-  logMove(state.data.battle, tag, move);
-  markEdited();
-  requestRender();
-}
-
-// HP % for a click/hover at clientX on an HP bar, snapped to 5.
-function hpAt(bar, clientX) {
-  const r = bar.getBoundingClientRect();
-  return Math.max(0, Math.min(100, Math.round(((clientX - r.left) / r.width) * 20) * 5));
+    <div class="mv-panel ${you ? 'you' : 'them'}">
+      <div class="mv-head"><b>${esc(tagName(ctx, att.tag))}'s ${esc(mv.name)}</b><span class="mv-facts">${facts.join('<i>·</i>')}</span>${close}</div>
+      ${rows ? `<ul class="mv-dmg">${rows}</ul>` : ''}
+      <p class="mv-order">${order}</p>
+      ${notes.length ? `<ul class="mv-notes">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>` : ''}
+    </div>`;
 }
 
 function stepPlay(ctx) {
@@ -2238,79 +2158,63 @@ function stepPlay(ctx) {
   const theirLeft = ctx.opps
     .filter((o) => !fainted.has(o.tag) && (seen.has(o.key) || seen.size < 4))
     .sort((a, c) => place(a) - place(c));
-  const last = lastDone(b);
-  const aiming = last && last.target === undefined && needsTarget(ctx, last) ? last : null;
   const thisTurn = turnLog(b);
   const { oursOn, theirsOn } = onField(ctx);
   const picks = [];
   const advice = oursOn.length && theirsOn.length ? turnOneAdvice(ctx, oursOn, theirsOn, picks) : [];
-  const unplanned = picks.filter((p) => !thisTurn.some((e) => e.by === p.by));
+  const sel = state.btMoveInfo && [...oursOn, ...theirsOn].some((x) => x.tag === state.btMoveInfo.tag) ? state.btMoveInfo : null;
 
-  const act = (a, side, key) => `data-bt-act="${a}" data-bt-side="${side}" data-bt-key="${esc(key)}"`;
-  const theirChips = (o) => {
-    if (o.revealed.length >= 4 || !o.info.meta) return o.revealed;
-    return [...o.revealed, ...o.info.meta.moves.map((mv) => mv.name).filter((n) => !o.revealed.includes(n))].slice(0, 4);
+  const theirMoves = (o) => {
+    if (o.revealed.length >= 4 || !o.info.meta) return o.revealed.map((name) => ({ name }));
+    return [...o.revealed.map((name) => ({ name })), ...o.info.meta.moves.filter((mv) => !o.revealed.includes(mv.name)).map((mv) => ({ name: mv.name, pct: mv.pct }))].slice(0, 4);
   };
   const fieldCard = (side, x) => {
     const you = side === 'you';
     const name = you ? x.f.name : x.info.name;
     const spe = x.f ? (you ? ourSpe(ctx, x) : theirSpe(ctx, x)) : null;
     const hp = hpOf(x.tag);
-    const moves = you ? buildFor(x.p).moves.filter(Boolean) : theirChips(x);
-    const key = you ? x.p.id : x.key;
-    const aim = aiming && aiming.by.split(':')[0] !== side;
     const st = b.status[x.tag];
-    const tag = esc(x.tag);
     const megaOn = b.mega.includes(x.tag);
     const mega = you ? x.mega : x.info.mega;
     const megaTag = !mega ? ''
       : megaOn ? `<span class="mega-tag" title="${esc(mega.ability)}, ${mega.types.join('/')}">Mega</span>`
-        : `<span class="mega-tag guess" title="Counted as Mega (${you ? `holds ${esc(buildFor(x.p).item)}` : `${mega.pct}% of players`}). Mark it in ⋯ when it Mega Evolves; once it moves without, it counts as normal.">Mega?</span>`;
-    const canMega = you ? !!x.p.mega : x.info.meta?.megas.length;
-    const fill = `<i style="width:${hp}%"></i>`;
-    const hpCls = `hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}`;
-    const hpRow = you
-      ? `<div class="${hpCls}">${fill}</div>
-         <label class="hp-num" title="Its HP right now"><input class="num" inputmode="numeric" autocomplete="off" value="${rawHp(ctx, x.tag)}" data-key="bt-hp-${tag}" data-bt-hpraw="${tag}"><span>/ ${x.f.stats.hp}</span></label>`
-      : `<div class="${hpCls}" data-bt-hp="${tag}" data-at="Click to set" title="Click where its HP bar is now (far left = fainted)">${fill}<em></em></div>
-         <label class="hp-num" title="Its HP % right now"><input class="num" inputmode="numeric" autocomplete="off" value="${Math.round(hp)}" data-key="bt-hp-${tag}" data-bt-hppct="${tag}"><span>%</span></label>`;
-    const menu = state.btMenu !== x.tag ? '' : `
-      <div class="fd-menu">
-        <div class="fd-menu-row">
-          <button class="small" ${act('out', side, key)} title="Goes to the back">Switch out</button>
-          <button class="small fd-faint" ${act('faint', side, key)}>Fainted</button>
-          ${canMega ? `<button class="small fd-mega ${megaOn ? 'on' : ''}" data-bt-mega="${tag}" title="${megaOn ? 'Click if it didn’t Mega Evolve after all' : 'Its Mega typing, ability and stats from now on (only one Mega per team)'}">Mega Evolved</button>` : ''}
-        </div>
-        <span class="sp-label">Status</span>
-        <div class="fd-menu-row">${Object.entries(STATUSES).map(([k, label]) => `<button class="small st st-${k} ${st === k ? 'on' : ''}" data-bt-status="${k}" data-bt-tag="${tag}">${label}</button>`).join('')}</div>
-        ${you ? `<label class="fd-maxhp">Max HP <input class="num" inputmode="numeric" autocomplete="off" value="${x.f.stats.hp}" data-key="bt-max-${tag}" data-bt-maxhp="${tag}"><small>build: ${statsFor(x.p).hp}</small></label>` : ''}
-      </div>`;
+        : `<span class="mega-tag guess" title="Counted as Mega (${you ? `holds ${esc(buildFor(x.p).item)}` : `${mega.pct}% of players`}) until it moves without Mega Evolving">Mega?</span>`;
+    const types = x.f?.types ?? x.info?.types ?? [];
+    const boosts = Object.entries(b.boosts?.[x.tag] ?? {}).map(([k, n]) => `<span class="boost ${n > 0 ? 'up' : 'down'}">${BOOST_LABELS[k]} ${n > 0 ? '+' : ''}${n}</span>`).join('');
+    const shown = b.abilities?.[x.tag];
+    const abilities = you || megaOn || shown ? `<b>${esc(you || megaOn ? x.f.ability : shown)}</b>${!you && shown ? ' <small>shown</small>' : ''}`
+      : (x.info.meta?.abilities ?? []).filter((a, i) => i === 0 || a.pct >= 5).slice(0, 3).map((a) => `${esc(a.name)} <small>${Math.round(a.pct)}%</small>`).join(' · ') || '?';
+    const item = you ? (buildFor(x.p).item ? esc(buildFor(x.p).item) : '<span class="muted">none</span>')
+      : (x.info.meta?.items ?? []).filter((i) => !(x.info.meta.megas.length && MEGA_STONE.test(i.name))).slice(0, 2).map((i) => `${esc(i.name)} <small>${Math.round(i.pct)}%</small>`).join(' · ') || '?';
+    const moves = you ? buildFor(x.p).moves.filter(Boolean).map((name) => ({ name })) : theirMoves(x);
+    const tag = esc(x.tag);
     return `
-      <div class="fd-mon ${aim ? 'aim' : ''}">
+      <div class="fd-mon">
         <div class="fd-top">
           <img src="${(you ? (x.mega?.spriteId ? sprite(x.mega.spriteId) : monSprite(x.p)) : x.info.sprite) ?? ''}" alt="">
-          <div class="fd-name"><b>${esc(name)}${megaTag}${st ? `<span class="st st-${st}" title="${STATUSES[st]}">${st.toUpperCase()}</span>` : ''}</b><small>Speed ${spe ?? '?'}</small></div>
-          <button class="fd-menu-btn ${menu ? 'on' : ''}" data-bt-menu="${tag}" title="Switch out, fainted, status${you ? ', max HP' : ''}${canMega ? ', Mega Evolution' : ''}">⋯</button>
+          <div class="fd-name"><b>${esc(name)}${megaTag}${st ? `<span class="st st-${st}" title="${STATUSES[st]}">${st.toUpperCase()}</span>` : ''}</b>
+            <span class="fd-types">${types.map(typeChip).join('')}</span></div>
+          <small class="fd-spe" title="Speed now${ctx.tw && you ? ' (Tailwind)' : ctx.ttw && !you ? ' (Tailwind)' : ''}">Spe <b>${spe != null ? Math.round(spe) : '?'}</b></small>
         </div>
-        ${menu}
-        <div class="hp-row">${hpRow}</div>
+        <div class="hp-row"><div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}"><i style="width:${hp}%"></i></div><span class="hp-text">${you ? `${rawHp(ctx, x.tag)} / ${x.f.stats.hp}` : `${Math.round(hp)}%`}</span></div>
+        ${boosts ? `<div class="fd-boosts">${boosts}</div>` : ''}
+        <dl class="fd-facts"><dt>Ability</dt><dd>${abilities}</dd><dt>Item</dt><dd>${item}</dd></dl>
         <div class="fd-moves">
-          ${moves.map((mv) => {
-            const e = thisTurn.find((l) => l.by === x.tag && l.move === mv);
-            const sug = you && !e && unplanned.find((p) => p.by === x.tag && p.move === mv);
-            const cls = e ? (e.planned ? 'planned' : 'used') : sug ? 'sug' : !you && x.revealed.includes(mv) ? 'seen' : '';
-            return you
-              ? `<button class="mv ${cls}" data-bt-by="${tag}" data-bt-plan="${esc(mv)}" ${sug?.target ? `data-bt-ptarget="${esc(sug.target)}"` : ''} title="${e?.planned ? 'Planned: tap again to un-plan' : e ? 'Used this turn' : `${sug ? 'Suggested. ' : ''}Plan: ${esc(name)} uses ${esc(mv)} this turn`}">${esc(mv)}</button>`
-              : `<button class="mv ${cls}" data-bt-by="${tag}" data-bt-move="${esc(mv)}" title="${e ? 'Logged this turn' : `Log: ${esc(name)} used ${esc(mv)}`}">${esc(mv)}</button>`;
+          ${moves.map(({ name: mvName, pct }) => {
+            const mv = moveOf(ctx, x.tag, mvName);
+            const t = mv ? moveType(x.f, mv) : null;
+            const used = thisTurn.some((e) => e.by === x.tag && e.move === mvName && !e.planned);
+            const sug = you && !used && picks.some((p) => p.by === x.tag && p.move === mvName);
+            const on = sel?.tag === x.tag && sel.move === mvName;
+            const cls = [used ? 'used' : sug ? 'sug' : !you && x.revealed.includes(mvName) ? 'seen' : '', on ? 'open' : ''].join(' ');
+            return `<button class="mv ${cls}" ${t ? `style="--c:${TYPE_COLORS[t]}"` : ''} data-bt-info="${tag}" data-bt-mv="${esc(mvName)}" title="${used ? 'Used this turn. ' : sug ? 'Suggested. ' : ''}Tap for its damage and Speed">${t ? typeIcon(t) : ''}<span>${esc(mvName)}</span>${pct != null ? `<small>${Math.round(pct)}%</small>` : ''}</button>`;
           }).join('')}
-          ${you || moves.length > 4 || x.revealed.length >= 4 ? '' : state.btAdding === x.tag ? moveAdder(x, moves) : `<button class="mv more" data-bt-add-open="${tag}" title="Type a move that isn't listed">+ Other move</button>`}
         </div>
-        ${aim ? `<button class="fd-target" data-bt-target="${tag}">Hit by ${esc(aiming.move)}</button>` : ''}
       </div>`;
   };
-  const empty = '<div class="fd-mon empty"><span>Empty</span><small>Click who comes in</small></div>';
-  const chip = (a, side, key, name, img, note = '') => `<button class="sp-mon fd-chip ${a}" ${act(a, side, key)} title="${a === 'in' ? 'Send in' : 'Undo fainted'}"><img src="${img ?? ''}" alt="">${esc(name)}${note ? `<small>${note}</small>` : ''}</button>`;
-  const side = (label, cls, slots, back, out, extra = '') => `
+  const empty = '<div class="fd-mon empty"><span>Empty</span></div>';
+  const chip = (name, img, note = '', out = false) => `<span class="sp-mon fd-chip ${out ? 'out' : ''}"><img src="${img ?? ''}" alt="">${esc(name)}${note ? `<small>${note}</small>` : ''}</span>`;
+  const sideBox = (label, cls, slots, back, out, extra = '') => `
     <div class="fd-side ${cls}">
       <span class="fd-label">${label}</span>
       <div class="fd-slots">${slots}</div>
@@ -2322,25 +2226,27 @@ function stepPlay(ctx) {
     </div>`;
 
   const ourSlots = [0, 1].map((i) => (mineBy(F.you[i]) ? fieldCard('you', mineBy(F.you[i])) : empty)).join('');
-  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip('in', 'you', m.p.id, m.f.name, monSprite(m.p), hpOf(m.tag) < 100 ? hpShort(ctx, m.tag) : '')).join('');
-  const ourOut = ctx.mine.filter((m) => fainted.has(m.tag)).map((m) => chip('revive', 'you', m.p.id, m.f.name, monSprite(m.p))).join('');
+  const ourBack = alive.filter((m) => !F.you.includes(m.p.id)).map((m) => chip(m.f.name, monSprite(m.p), hpOf(m.tag) < 100 ? hpShort(ctx, m.tag) : '')).join('');
+  const ourOut = ctx.mine.filter((m) => fainted.has(m.tag)).map((m) => chip(m.f.name, monSprite(m.p), '', true)).join('');
   const theirSlots = [0, 1].map((i) => (oppBy(F.them[i]) ? fieldCard('them', oppBy(F.them[i])) : empty)).join('');
-  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip('in', 'them', o.key, o.info.name, o.info.sprite, !seen.has(o.key) ? 'not seen' : hpOf(o.tag) < 100 ? hpShort(ctx, o.tag) : '')).join('');
-  const theirOut = ctx.opps.filter((o) => fainted.has(o.tag)).map((o) => chip('revive', 'them', o.key, o.info.name, o.info.sprite)).join('');
+  const theirBack = theirLeft.filter((o) => !F.them.includes(o.key)).map((o) => chip(o.info.name, o.info.sprite, !seen.has(o.key) ? 'not seen' : hpOf(o.tag) < 100 ? hpShort(ctx, o.tag) : '')).join('');
+  const theirOut = ctx.opps.filter((o) => fainted.has(o.tag)).map((o) => chip(o.info.name, o.info.sprite, '', true)).join('');
   const notBrought = seen.size >= 4 ? ctx.opps.filter((o) => !seen.has(o.key)).map((o) => esc(o.info.name)) : [];
-  const effects = Object.entries(EFFECTS).map(([k, [label, n]]) => `<button class="small ${b[k] ? 'on' : ''}" data-bt-effect="${k}" title="${b[k] ? 'Click to turn off' : `Click when it goes up (lasts ${n} turns)`}">${label}${b[k] ? `: ${b[k]} turn${b[k] === 1 ? '' : 's'} left` : ''}</button>`).join('');
-  const turnsLeft = (n) => `${n} turn${n === 1 ? '' : 's'} left`;
-  const weather = Object.entries(WEATHER).map(([k, w]) => {
-    const on = b.weather?.kind === k;
-    return `<button class="small wx ${on ? 'on' : ''}" data-bt-weather="${k}" title="${on ? 'Click to clear the weather' : `Click when ${w.label.toLowerCase()} goes up (lasts ${WEATHER_TURNS} turns)`}">${w.icon}${on ? ` ${w.label}: ${turnsLeft(b.weather.turns)}` : ''}</button>`;
-  }).join('');
-  const terrain = Object.entries(TERRAIN).map(([k, t]) => {
-    const on = b.terrain?.kind === k;
-    return `<button class="small wx ${on ? 'on' : ''}" data-bt-terrain="${k}" title="${on ? 'Click to clear the terrain' : `Click when ${t.label} goes up (lasts ${TERRAIN_TURNS} turns)`}">${t.icon}${on ? ` ${t.label}: ${turnsLeft(b.terrain.turns)}` : ''}</button>`;
-  }).join('');
+  const effects = [
+    b.tailwind && `Your Tailwind · ${turnsLeft(b.tailwind)}`,
+    b.theirTailwind && `Their Tailwind · ${turnsLeft(b.theirTailwind)}`,
+    b.trickRoom && `Trick Room · ${turnsLeft(b.trickRoom)}`,
+    b.weather && `${WEATHER[b.weather.kind].icon} ${WEATHER[b.weather.kind].label} · ${turnsLeft(b.weather.turns)}`,
+    b.terrain && `${TERRAIN[b.terrain.kind].icon} ${TERRAIN[b.terrain.kind].label} · ${turnsLeft(b.terrain.turns)}`,
+  ].filter(Boolean).map((t) => `<span class="fx-chip">${t}</span>`).join('');
 
-  const now = b.log.map((e, i) => [e, i]).filter(([e]) => e.turn === b.turn);
-  const clues = turnClues(ctx, now.map(([e]) => e));
+  const now = b.log.filter((e) => e.turn === b.turn && !e.planned);
+  const clues = turnClues(ctx, now);
+  // Turn 1: the plan's opening and their support moves.
+  const support = b.turn === 1 ? theirsOn.map((o) => {
+    const list = (o.info.meta?.moves ?? []).filter((mv) => SUPPORT_MOVES.includes(mv.name) && mv.pct >= 25);
+    return list.length ? `<li><b>${esc(o.f.name)}:</b> ${list.map((mv) => `${esc(mv.name)} ${Math.round(mv.pct)}%`).join(', ')}</li>` : '';
+  }).join('') : '';
   const rows = theirLeft.filter((o) => o.f).map((o) => {
     const left = hpOf(o.tag);
     const duels = alive.map((m) => ({ m, d: duel(m.f, o.f, duelCtx(ctx, m, o)) }));
@@ -2368,46 +2274,35 @@ function stepPlay(ctx) {
   ].sort((a, c) => (ctx.tr ? a.spe - c.spe : c.spe - a.spe));
 
   return `
-    ${b.editing ? `<section class="card fix-banner"><b>Fixing turn ${b.turn}.</b> This is how it ended: add, remove or change its moves, HP and status. ${b.editing.saved.turn > b.turn + 1 ? `Turns ${b.turn + 1}–${b.editing.saved.turn} are` : `Turn ${b.turn + 1} is`} kept and pick up any HP, status, Tailwind, Trick Room or weather change when you’re done. <button class="primary small" data-action="end-turn">Done fixing: back to turn ${b.editing.saved.turn} →</button></section>` : ''}
+    ${b.editing ? `<section class="card fix-banner"><b>A fix to turn ${b.turn} was left open.</b> <button class="primary small" data-action="end-turn">Finish it: back to turn ${b.editing.saved.turn} →</button></section>` : ''}
     <section class="card field-card">
       <div class="bt-head">
-        <h3>Field <span class="muted">turn ${b.turn}${b.editing ? ' (fixing)' : ''}</span></h3>
-        <div class="effects">${effects}<span class="fx-sep"></span>${weather}<span class="fx-sep"></span>${terrain}</div>
+        <h3>Turn ${b.turn}</h3>
+        <div class="effects">${effects}</div>
       </div>
       ${turnTabs(b, b.turn)}
       <div class="fd-sides">
-        ${side('You', 'you', ourSlots, ourBack, ourOut)}
-        ${side('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
+        ${sideBox('You', 'you', ourSlots, ourBack, ourOut)}
+        ${sideBox('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
       </div>
-      <p class="hint">Your move buttons plan the turn; theirs log what they did. HP: type yours, click their bar (or type the %); it goes on the last move that could have hit it. ⋯ has switching, fainting and status. Tailwind, Trick Room and weather count down when you end the turn.</p>
+      ${sel ? movePanel(ctx, sel) : '<p class="hint">Tap a move for its damage to each Pokémon on the field and who it moves before.</p>'}
     </section>
     <section class="card turn-card">
-      <div class="bt-head">
-        <h3>Turn ${b.turn}</h3>
-        <span class="step-end">
-          ${cameraOn() && !b.editing ? '<small class="muted">The camera logs moves and ends turns</small>' : ''}
-          ${unplanned.length && !cameraOn() ? `<button class="small use-sug" data-action="plan-suggested" title="Plan the suggested moves (Enter in the empty box below does the same)">Use suggested: ${unplanned.map((p) => `${esc(tagName(ctx, p.by))} ${esc(p.move)}${p.target ? ` → ${esc(tagName(ctx, p.target))}` : ''}`).join(', ')}</button>` : ''}
-          ${b.editing ? `<button class="primary small" data-action="end-turn">Done fixing: back to turn ${b.editing.saved.turn} →</button>`
-            : cameraOn() ? '' : `<button class="primary small" data-action="end-turn" title="Planned moves still waiting count as used, in Speed order">End turn ${b.turn} →</button>`}
-        </span>
-      </div>
       ${megaReminder(ctx, oursOn)}
-      ${cameraBox(ctx)}
-      ${quickBox(ctx)}
+      ${cameraBox()}
       <div class="turn-grid">
         <div>
           <h4>Suggested</h4>
-          <ul class="t1-advice">${advice.map((s) => `<li>${s}</li>`).join('') || '<li class="muted">Put one of yours and one of theirs on the field.</li>'}</ul>
+          <ul class="t1-advice">${advice.map((s) => `<li>${s}</li>`).join('') || '<li class="muted">Waiting for both sides to be on the field.</li>'}</ul>
+          ${b.turn === 1 && ctx.plan?.turn1 ? `<p class="plan-turn1"><b>Plan</b>${esc(ctx.plan.turn1)}</p>` : ''}
+          ${support ? `<h4>Their support moves</h4><ul class="t1-support">${support}</ul>` : ''}
         </div>
         <div>
-          <h4>This turn <span class="muted">in order</span></h4>
-          ${aiming ? `<p class="aim-hint">Who did ${esc(tagName(ctx, aiming.by))}'s ${esc(aiming.move)} hit? Pick it in the row, press “Hit by” on the field, or click its HP bar. <button class="link" data-bt-target="">Skip</button></p>` : ''}
-          <ol class="turn-log timeline">${now.map(([e, i], k) => turnRow(ctx, e, i, k === 0, k === now.length - 1)).join('') || '<li class="muted">Plan your moves (tap them on your Pokémon or “Use suggested”), then log theirs as they happen: tap their move, or type it above.</li>'}</ol>
-          ${now.some(([e]) => e.planned) ? '<p class="hint">A planned move happens when you set the HP of what it hit (or press ✓). Ending the turn slots anything still planned in by priority and Speed. ▲▼ fix the order.</p>' : ''}
+          <h4>This turn</h4>
+          <ol class="turn-log">${now.map((e) => logLine(ctx, e)).join('') || '<li class="muted">Nothing yet: the camera logs moves as the game shows them.</li>'}</ol>
           ${clues.length ? `<ul class="clues">${clues.map((c) => `<li>${c}</li>`).join('')}</ul>` : ''}
         </div>
       </div>
-      ${oursOn.length && theirsOn.length ? `<details class="dmg-details"><summary>Damage tables</summary>${hitTables(ctx, oursOn, theirsOn)}</details>` : ''}
     </section>
     <div class="bt-cols">
       <section class="card"><h3>Who handles what <span class="muted">${theirLeft.length} of theirs left</span></h3><ul class="bt-answers">${rows || '<li class="muted">Nothing left on their side.</li>'}</ul></section>
@@ -2416,7 +2311,7 @@ function stepPlay(ctx) {
       </section>
     </div>
     <div class="step-nav">
-      <button data-battle-step="leads">← Back</button>
+      <button data-battle-step="pick">← Back</button>
       <span class="step-end"><button data-battle-result="loss">We lost</button><button class="primary" data-battle-result="win">We won</button></span>
     </div>`;
 }
@@ -2529,6 +2424,7 @@ function faint(b, tag) {
   if (!b.fainted.includes(tag)) b.fainted = [...b.fainted, tag];
   b.hp[tag] = 0;
   delete b.status[tag];
+  if (b.boosts) delete b.boosts[tag];
   // It can't make the move planned for it any more, and moves planned at it go to the one left on its side.
   b.log = b.log.filter((e) => !(e.planned && e.by === tag));
   const left = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
@@ -2554,7 +2450,6 @@ function unfaint(b, tag) {
 
 // This turn's log: what happened, in order, then our planned moves (planned: true) that haven't happened yet.
 const turnLog = (b) => b.log.filter((e) => e.turn === b.turn);
-const lastDone = (b) => [...turnLog(b)].reverse().find((e) => !e.planned) ?? null;
 // Where the next thing that happens goes: after what already happened, before what's still planned.
 function insertAt(b) {
   let k = b.log.length;
@@ -2606,7 +2501,7 @@ function setEntryHp(b, e, tag, v) {
 }
 
 // The field as a turn starts, so past turns can be looked at again.
-const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'terrain', 'tailwind', 'theirTailwind', 'trickRoom'];
+const TURN_STATE = ['turn', 'field', 'hp', 'status', 'fainted', 'weather', 'terrain', 'tailwind', 'theirTailwind', 'trickRoom', 'boosts'];
 function takeSnapshot(b) {
   if (b.editing) return;
   const snap = JSON.parse(JSON.stringify(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]]))));
@@ -2751,23 +2646,6 @@ function confirmEntry(b, e) {
   return e;
 }
 
-function shiftEntry(b, i, dir) {
-  const j = i + dir;
-  if (!b.log[i] || !b.log[j] || b.log[j].turn !== b.log[i].turn) return;
-  [b.log[i], b.log[j]] = [b.log[j], b.log[i]];
-}
-
-function undoLog(b, i) {
-  const [e] = b.log.splice(i, 1);
-  if (!e || e.planned) return;
-  for (const [k, v] of Object.entries(e.dmg ?? {})) {
-    if (v.left === 0) unfaint(b, k);
-    else if (b.fainted.includes(k)) continue;
-    b.hp[k] = Math.min(100, round2(hpOf(k) + v.drop));
-  }
-  undoEffects(b, e);
-}
-
 // Planned moves nobody confirmed happened too: each goes before the first logged move it would beat on priority and Speed.
 function settlePlanned(b) {
   const first = moveOrder(battleCtx());
@@ -2789,31 +2667,6 @@ function endTurn(b) {
   if (b.weather) b.weather = b.weather.turns > 1 ? { ...b.weather, turns: b.weather.turns - 1 } : null;
   if (b.terrain) b.terrain = b.terrain.turns > 1 ? { ...b.terrain, turns: b.terrain.turns - 1 } : null;
   takeSnapshot(b);
-}
-
-// Fixing a past turn: the battle goes back to how turn n ended (before Tailwind, Trick Room and weather ticked down)
-// and the later turns wait in b.editing.saved. Done puts them back with the fix's HP, status, fainted, Tailwind,
-// Trick Room and weather differences carried forward.
-function editTurn(b, n) {
-  const snap = b.snapshots.find((s) => s.turn === n);
-  const next = b.snapshots.find((s) => s.turn === n + 1);
-  if (b.editing || !snap || !next || n >= b.turn) return 'Can’t fix that turn: it has no saved field to go back to';
-  const saved = structuredClone(b);
-  const untick = (now, start) => (now > 0 ? now + 1 : start === 1 ? 1 : 0);
-  const end = structuredClone(next);
-  delete end.advice;
-  end.turn = n;
-  for (const k of Object.keys(EFFECTS)) end[k] = untick(next[k], snap[k]);
-  end.weather = next.weather ? { ...next.weather, turns: next.weather.turns + 1 } : snap.weather?.turns === 1 ? snap.weather : null;
-  end.terrain = next.terrain ? { ...next.terrain, turns: next.terrain.turns + 1 } : snap.terrain?.turns === 1 ? snap.terrain : null;
-  Object.assign(b, structuredClone(end), {
-    log: saved.log.filter((e) => e.turn <= n),
-    snapshots: saved.snapshots.filter((s) => s.turn <= n),
-    step: 'play',
-    result: null,
-    editing: { turn: n, saved, before: end },
-  });
-  return null;
 }
 
 // How a later state (k turn ends after the fixed turn) changes when the fixed turn ended on `after` instead of `before`.
@@ -2873,6 +2726,8 @@ function sendIn(b, side, key, outKey = null) {
   if (live.includes(key)) return null;
   if (live.length >= 2) return 'Both spots are taken: switch one out or mark it fainted first';
   b.field[side] = [...live, key];
+  // Stat changes go away when it leaves the field.
+  if (b.boosts) delete b.boosts[`${side}:${key}`];
   // Anything but a lead coming out on turn 1 is a switch or a replacement: it doesn't move until next turn.
   const lead = b.turn === 1 && !outKey && (side === 'you' ? (b.lineup?.length ?? 0) <= 2 : b.leads.includes(key));
   if (!lead) b.cameIn = [...new Set([...(b.cameIn ?? []), `${side}:${key}`])];
@@ -2909,34 +2764,6 @@ function typedHp(ctx, tag, h, before) {
   return Math.max(0, Math.min(100, round2(h.drop ? before - pct : pct)));
 }
 
-// What a clause will do, in words (the preview under the quick log box).
-function describeClause(ctx, c) {
-  if (c.error) return c.error;
-  const n = (tag) => esc(tagName(ctx, tag));
-  const hp = (h) => {
-    const tag = h.tag ?? c.target;
-    const num = maxHpOf(ctx, tag ?? '') && h.unit !== 'pct' ? `${h.value} HP` : `${h.value}%`;
-    return `${tag ? n(tag) : '?'} ${h.value === 0 && !h.drop ? 'fainted' : h.drop ? `lost ${num}` : `${num} left`}`;
-  };
-  switch (c.kind) {
-    case 'end': return `End turn ${ctx.b.turn}`;
-    case 'plan': return 'Plan the suggested moves';
-    case 'mega': return `${n(c.tag)} Mega Evolves`;
-    case 'in': return `${n(c.tag)} comes in${c.out ? ` for ${n(c.out)}` : ''}`;
-    case 'out': return `${n(c.tag)} switches out`;
-    case 'faint': return `${n(c.tag)} fainted`;
-    case 'crit': return c.tag ? `Critical hit on ${n(c.tag)}` : 'Critical hit';
-    case 'status': return c.status ? `${n(c.tag)} is ${STATUSES[c.status].toLowerCase()}` : `${n(c.tag)} is cured`;
-    case 'hp': return `${n(c.tag)} now ${hp(c.hp[0]).split(' ').slice(1).join(' ')}${c.cause ? ` (${esc(c.cause)})` : ''}`;
-    default: {
-      const spread = moveOf(ctx, c.by, c.move)?.spread;
-      const target = c.target && !spread ? ` → ${n(c.target)}` : '';
-      const hits = c.hp.length ? `: ${c.hp.map(hp).join(', ')}` : c.miss ? ': missed / blocked' : '';
-      return `${n(c.by)} ${esc(c.move)}${c.known ? '' : ' <small>(not in its usual moves)</small>'}${target}${hits}${c.unread ? ` <small class="muted">ignored: ${esc(c.unread)}</small>` : ''}`;
-    }
-  }
-}
-
 function applyClause(b, c) {
   const ctx = battleCtx();
   const side = (tag) => tag.slice(0, tag.indexOf(':'));
@@ -2967,6 +2794,18 @@ function applyClause(b, c) {
       if (c.status) b.status[c.tag] = c.status;
       else delete b.status[c.tag];
       return null;
+    case 'ability':
+      if (c.tag.startsWith('them:')) b.abilities = { ...b.abilities, [c.tag]: c.ability };
+      return null;
+    case 'boost': {
+      const cur = { ...(b.boosts?.[c.tag] ?? {}) };
+      for (const [k, n] of Object.entries(c.boosts)) {
+        cur[k] = Math.max(-6, Math.min(6, (cur[k] ?? 0) + n));
+        if (!cur[k]) delete cur[k];
+      }
+      b.boosts = { ...b.boosts, [c.tag]: cur };
+      return null;
+    }
     case 'hp': {
       const v = typedHp(ctx, c.tag, c.hp[0], hpOf(c.tag));
       if (!c.cause) {
@@ -3008,34 +2847,11 @@ function applyClause(b, c) {
   }
 }
 
-// Apply the quick log box one clause at a time (so "aero in, aero rock slide" works); anything unreadable stays in the box.
-function applyQuick() {
-  const b = state.data.battle;
-  if (!state.btQuick.trim()) {
-    if (!planSuggested(b)) return toast('Nothing to suggest: your moves are already planned');
-    markEdited();
-    return requestRender();
-  }
-  const left = [];
-  for (const text of splitClauses(state.btQuick)) {
-    const c = parseClause(text, quickMons(battleCtx()));
-    const err = c.error ?? applyClause(b, c);
-    if (err) {
-      left.push(text);
-      toast(err);
-    }
-  }
-  state.btQuick = left.join(', ');
-  markEdited();
-  requestRender();
-}
-
 // ---------- camera: notes read off the TV by another device (capture.html) ----------
 
 // Camera mode: notes log themselves as they come in. The battle starts when the leads come out, a turn ends when the
 // move menu comes back, their Pokémon join their team as they show up (ours join the lineup), and the result saves
 // the battle. The one thing it asks is who a nickname is. Notes are claimed first so two open tabs never log one twice.
-const cameraOn = () => state.camera.auto && state.camera.live;
 let cameraTab = null;
 
 async function pollCamera() {
@@ -3047,7 +2863,7 @@ async function pollCamera() {
     state.camera.live = live;
     state.camera.notes = notes;
     // Only a tab showing the Battle page logs (any open tab could claim the notes).
-    const logged = state.camera.auto && state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving && (await autoLog(notes));
+    const logged = state.page === 'battle' && state.meta && !state.data.battle.editing && !isDirty() && !state.saving && (await autoLog(notes));
     // A render held back while someone typed happens once they stop.
     if (logged || JSON.stringify([state.camera.live, state.camera.notes, state.camera.ask, state.camera.failed]) !== before) state.camera.stale = true;
     if (state.camera.stale && state.page === 'battle' && !editingNow()) {
@@ -3071,12 +2887,26 @@ function unnamed(n) {
   return r ? { side: r.them ? 'them' : 'you', nick: r.mon } : null;
 }
 
+// An ability popup from a nickname nobody has named: the one of their team not named yet that can have it.
+function nickFromAbility(n) {
+  const ask = n.ability && unnamed(n);
+  if (!ask || ask.side !== 'them') return;
+  const b = state.data.battle;
+  const named = new Set(Object.values(b.nicknames ?? {}));
+  const can = state.data.opponent.filter((name) => {
+    const m = metaFor(name);
+    return !named.has(name) && m && [...m.abilities.map((a) => a.name), ...m.megas.map((x) => x.ability)].includes(n.ability);
+  });
+  if (can.length === 1) b.nicknames = { ...b.nicknames, [`them:${ask.nick}`]: can[0] };
+}
+
 async function autoLog(notes) {
   const ready = [];
   for (const n of notes) {
     if (!n.final) break;
     ready.push(n);
   }
+  for (const n of ready) nickFromAbility(n);
   const stop = ready.findIndex(unnamed);
   state.camera.ask = stop < 0 ? null : unnamed(ready[stop]);
   const take = stop < 0 ? ready : ready.slice(0, stop);
@@ -3256,7 +3086,7 @@ function applyNote(n) {
   }
   if (b.step !== 'play') {
     if (b.step === 'done') return null;
-    Object.assign(b, { step: 'play', field: { you: [], them: [] }, leads: [], seen: [], lineup: [], snapshots: [] });
+    Object.assign(b, { step: 'play', field: { you: [], them: [] }, leads: [], seen: [], lineup: [], snapshots: [], abilities: {}, boosts: {} });
     delete b.cameIn;
     takeSnapshot(b);
   }
@@ -3281,6 +3111,7 @@ function applyNote(n) {
   if (alreadyDone(ctx, text)) return null;
   const c = parseClause(text, quickMons(ctx));
   if (c.error) return c.error;
+  if (c.kind === 'ability' && n.ability) c.ability = n.ability;
   if (c.kind === 'end') {
     if (!turnLog(b).some((e) => !e.planned)) return null;
     b.log = b.log.filter((e) => !(e.planned && e.turn === b.turn));
@@ -3337,23 +3168,6 @@ function alreadyDone(ctx, text) {
   return F[side].some((k) => named(`${side}:${k}`)) ? 'already in' : null;
 }
 
-// Log camera notes by hand (auto-log off), in order; stops at the first that can't be logged so nothing lands out of order.
-function logCamera(ids) {
-  const done = [];
-  for (const n of state.camera.notes.filter((x) => ids.includes(x.id))) {
-    const err = applyNote(n);
-    if (err) {
-      toast(`Camera: ${err}`);
-      break;
-    }
-    done.push(n.id);
-  }
-  if (!done.length) return requestRender();
-  cameraHandled(done);
-  markEdited();
-  requestRender();
-}
-
 // Name a nickname the camera read: theirs to a species, ours to one of the team.
 function nameNick(value) {
   const { ask } = state.camera;
@@ -3386,84 +3200,17 @@ function nickAsk() {
       </div>`;
 }
 
-function cameraBox(ctx) {
-  const { live, notes, ask, failed, auto } = state.camera;
-  if (!live && !notes.length && !ask) return '';
-  const head = `
-      <div class="cam-head">
-        <b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small>
-        <span class="step-end">
-          ${!auto && notes.length ? '<button class="small" data-action="cam-log-all">Log all</button> <button class="small" data-action="cam-clear">Clear</button>' : ''}
-          <button class="small ${auto ? 'on' : ''}" data-action="cam-auto" title="${auto ? 'Logging everything the camera reads as it comes in. Click to log by hand instead.' : 'Click to log everything the camera reads as it comes in'}">Auto-log: ${auto ? 'on' : 'off'}</button>
-        </span>
-      </div>`;
-  const asking = nickAsk();
-  if (auto) {
-    const reading = notes.filter((n) => !n.final);
-    return `
+function cameraBox() {
+  const { live, notes, failed } = state.camera;
+  const reading = notes.filter((n) => !n.final);
+  if (!live && !failed.length && !state.camera.ask) return '';
+  return `
     <div class="cam">
-      ${head}${asking}
+      <div class="cam-head"><b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small></div>
+      ${nickAsk()}
       ${failed.length ? `<ul class="quick-preview cam-notes">${failed.map((f) => `<li class="err"><span>Couldn't log “${esc(f.text)}”: ${esc(f.err)}</span></li>`).join('')}</ul><button class="link" data-action="cam-dismiss">Dismiss</button>` : ''}
       ${reading.length ? `<p class="hint">Reading: ${reading.map((n) => esc(n.text)).join(', ')}…</p>` : ''}
     </div>`;
-  }
-  const mons = quickMons(ctx);
-  const rows = notes.map((n) => {
-    if (n.result) return `<li><span>Battle over: ${n.result === 'win' ? 'you won' : 'you lost'}</span><button class="small primary" data-cam-log="${n.id}">Save it</button><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
-    if (n.newBattle) return `<li><span>Next battle${n.opponent ? ` vs ${esc(n.opponent)}` : ''}</span><button class="small" data-cam-log="${n.id}">Start it</button><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
-    const done = alreadyDone(ctx, n.text);
-    if (done) return `<li class="muted"><span>${esc(n.text.replace(/^(my|their) /, '').replace(/ (ko|in)$/, ''))}: ${done}</span><button class="x" data-cam-skip="${n.id}" title="Ignore">×</button></li>`;
-    const c = parseClause(n.text, mons);
-    const cls = c.error ? 'err' : c.kind === 'move' ? (c.by.startsWith('you:') ? 'you' : 'them') : !c.tag ? '' : c.tag.startsWith('you:') ? 'you' : 'them';
-    return `<li class="${cls}">
-      <span>${c.error ? esc(n.text) : describeClause(ctx, c)}${n.final ? '' : ' <small class="muted">still reading HP…</small>'}</span>
-      <button class="small" data-cam-log="${n.id}">Log</button>
-      <button class="x" data-cam-skip="${n.id}" title="Ignore">×</button>
-    </li>`;
-  }).join('');
-  return `
-    <div class="cam">
-      ${head}${asking}
-      ${rows ? `<ul class="quick-preview cam-notes">${rows}</ul>` : '<p class="hint">Nothing read yet. Moves show up here as the game shows them.</p>'}
-    </div>`;
-}
-
-// HP left after one logged move (ours in real HP, theirs in %; "-40" = lost 40, blank = it wasn't hit).
-function entryHpInput(el) {
-  const b = state.data.battle;
-  const e = b.log[Number(el.dataset.btEhp)];
-  const tag = el.dataset.btEtag;
-  if (!e) return;
-  const raw = el.value.trim().toLowerCase();
-  const before = e.dmg?.[tag] ? e.dmg[tag].left + e.dmg[tag].drop : hpOf(tag);
-  const m = raw.match(/^(-)?(\d+(?:\.\d+)?)(%)?$/);
-  if (!raw) {
-    if (e.dmg?.[tag]) setEntryHp(b, e, tag, before);
-  } else if (['ko', 'x'].includes(raw)) setEntryHp(b, e, tag, 0);
-  else if (m) setEntryHp(b, e, tag, typedHp(battleCtx(), tag, { value: Number(m[2]), unit: m[3] ? 'pct' : null, drop: !!m[1] }, before));
-  else return requestRender();
-  markEdited();
-  requestRender();
-}
-
-// Typed HP (ours in real HP, theirs in %) and max HP overrides.
-function battleInput(el) {
-  const b = state.data.battle;
-  const d = el.dataset;
-  const n = parseFloat(el.value);
-  if (!Number.isFinite(n)) return requestRender();
-  const ctx = battleCtx();
-  if (d.btMaxhp) {
-    const m = ctx.mine.find((x) => x.tag === d.btMaxhp);
-    if (!m) return;
-    if (n < 1 || Math.round(n) === statsFor(m.p).hp) delete b.maxHp[d.btMaxhp];
-    else b.maxHp[d.btMaxhp] = Math.round(n);
-  } else if (d.btHpraw) {
-    const max = maxHpOf(ctx, d.btHpraw);
-    setHp(b, d.btHpraw, round2((Math.max(0, Math.min(max, n)) / max) * 100));
-  } else setHp(b, d.btHppct, Math.max(0, Math.min(100, Math.round(n))));
-  markEdited();
-  requestRender();
 }
 
 function undoBattle() {
@@ -3473,23 +3220,20 @@ function undoBattle() {
   state.data.battle = battle;
   state.data.opponent = opponent;
   state.data.team.activePlan = activePlan;
-  state.btMenu = null;
   state.btBase = battleState();
   markEdited();
   requestRender();
 }
 
-function battleClick(t, e) {
+function battleClick(t) {
   const b = state.data.battle;
   const d = t.dataset;
   if (b.editing && (d.battleStep || d.battleResult)) finishEdit(b);
-  if (d.action === 'edit-turn') {
-    const err = editTurn(b, Number(d.turn));
-    if (err) {
-      toast(err);
-      return true;
-    }
-    state.btView = null;
+  if (d.btInfo) {
+    const same = state.btMoveInfo?.tag === d.btInfo && state.btMoveInfo.move === d.btMv;
+    state.btMoveInfo = same ? null : { tag: d.btInfo, move: d.btMv };
+    requestRender();
+    return true;
   } else if (d.battleStep) {
     b.step = d.battleStep;
     if (b.step === 'play') {
@@ -3508,38 +3252,7 @@ function battleClick(t, e) {
   } else if (d.battlePlan !== undefined) {
     state.data.team.activePlan = Number(d.battlePlan);
     state.scope = 'lineup';
-  } else if (d.battleLead !== undefined) {
-    b.leads = b.leads.includes(d.battleLead) ? b.leads.filter((k) => k !== d.battleLead) : [...b.leads, d.battleLead].slice(-2);
-    b.field.them = [];
-  } else if (d.btHp) {
-    if (!e?.detail) return true;
-    setHp(b, d.btHp, hpAt(t, e.clientX));
-  } else if (d.btAddOpen !== undefined) {
-    state.btAdding = state.btAdding === d.btAddOpen ? null : d.btAddOpen;
-    state.btAddText = '';
-    requestRender();
-    setTimeout(() => document.querySelector('[data-key="bt-add"]')?.focus(), 30);
-    return true;
-  } else if (d.btMove) {
-    logMove(b, d.btBy, d.btMove);
-  } else if (d.btPlan) {
-    const e = planMove(b, d.btBy, d.btPlan);
-    if (e && d.btPtarget && !e.target) e.target = d.btPtarget;
-  } else if (d.btMega) {
-    markMega(b, d.btMega);
-    state.btMenu = null;
-  } else if (d.btDone !== undefined) {
-    if (b.log[Number(d.btDone)]?.planned) confirmEntry(b, b.log[Number(d.btDone)]);
-  } else if (d.btShift !== undefined) {
-    shiftEntry(b, Number(d.btShift), Number(d.btDir));
-  } else if (d.action === 'plan-suggested') {
-    if (!planSuggested(b)) return true;
-  } else if (d.btTarget !== undefined) {
-    const last = lastDone(b);
-    if (last) last.target = d.btTarget || null;
-  } else if (d.btUndo !== undefined) undoLog(b, Number(d.btUndo));
-  else if (d.btEffect) b[d.btEffect] = b[d.btEffect] ? 0 : EFFECTS[d.btEffect][1];
-  else if (d.btView) {
+  } else if (d.btView) {
     const n = Number(d.btView);
     state.btView = n < b.turn || b.result ? n : null;
     if (b.step === 'play') {
@@ -3547,41 +3260,11 @@ function battleClick(t, e) {
       return true;
     }
     b.step = 'play';
-  } else if (d.btWeather) b.weather = b.weather?.kind === d.btWeather ? null : { kind: d.btWeather, turns: WEATHER_TURNS };
-  else if (d.btTerrain) b.terrain = b.terrain?.kind === d.btTerrain ? null : { kind: d.btTerrain, turns: TERRAIN_TURNS };
-  else if (d.btMenu !== undefined) {
-    state.btMenu = state.btMenu === d.btMenu ? null : d.btMenu;
-    requestRender();
-    return true;
-  } else if (d.btStatus) {
-    if (b.status[d.btTag] === d.btStatus) delete b.status[d.btTag];
-    else b.status[d.btTag] = d.btStatus;
-    state.btMenu = null;
-  } else if (d.action === 'end-turn') {
-    endTurn(b);
-  } else if (d.action === 'quick-log') {
-    applyQuick();
-    return true;
+  } else if (d.action === 'end-turn' && b.editing) {
+    finishEdit(b);
   } else if (d.action === 'undo-battle') {
     undoBattle();
     return true;
-  } else if (d.btAct) {
-    const { btSide: side, btKey: key } = d;
-    const tag = `${side}:${key}`;
-    const live = b.field[side].filter((k) => !b.fainted.includes(`${side}:${k}`));
-    state.btMenu = null;
-    if (d.btAct === 'in') {
-      const err = sendIn(b, side, key);
-      if (err) {
-        toast(err);
-        return true;
-      }
-    } else if (d.btAct === 'out') b.field[side] = live.filter((k) => k !== key);
-    else if (d.btAct === 'faint') faint(b, tag);
-    else if (d.btAct === 'revive') {
-      b.fainted = b.fainted.filter((x) => x !== tag);
-      delete b.hp[tag];
-    }
   } else if (d.battleResult) {
     b.result = d.battleResult;
     b.step = 'done';
@@ -3593,24 +3276,11 @@ function battleClick(t, e) {
     state.data.opponent = [];
     state.weather = 'auto';
     fetch('/api/capture/reset', { method: 'POST' }).then(pollCamera).catch(() => {});
-  } else if (d.camLog !== undefined || d.action === 'cam-log-all') {
-    logCamera(d.camLog !== undefined ? [Number(d.camLog)] : state.camera.notes.map((n) => n.id));
-    return true;
-  } else if (d.camSkip !== undefined || d.action === 'cam-clear') {
-    cameraHandled(d.camSkip !== undefined ? [Number(d.camSkip)] : state.camera.notes.map((n) => n.id));
-    requestRender();
-    return true;
   } else if (d.action === 'cam-open') {
     // The camera page opened from here can be found again; one opened by hand can't (browsers keep tabs apart).
     if (!state.camera.live) cameraTab = window.open('/capture.html?start', 'vgc-camera');
     else if (cameraTab && !cameraTab.closed) cameraTab.focus();
     else toast('The camera is running in another tab or device');
-    return true;
-  } else if (d.action === 'cam-auto') {
-    state.camera.auto = !state.camera.auto;
-    localStorage.setItem('camera-auto', state.camera.auto ? 'on' : 'off');
-    requestRender();
-    pollCamera();
     return true;
   } else if (d.action === 'cam-dismiss') {
     state.camera.failed = [];
@@ -3961,6 +3631,7 @@ function gamePlans() {
         <article class="plan-card editing">
           <input class="plan-title-input" data-root-path="team.plans.${i}.title" value="${esc(plan.title)}" placeholder="Scenario name">
           <input data-root-path="team.plans.${i}.when" value="${esc(plan.when)}" placeholder="When to use it (e.g. vs Fighting-heavy teams)">
+          <textarea rows="3" data-root-path="team.plans.${i}.about" placeholder="What makes this lineup good: types, speed control, what to watch">${esc(plan.about)}</textarea>
           <div class="plan-edit-slots">
             ${plan.slots.map((id, k) => `<label>${k < 2 ? 'Lead' : 'Back'} ${k + 1}<select data-root-path="team.plans.${i}.slots.${k}">${options(id)}</select></label>`).join('')}
           </div>
@@ -3977,6 +3648,7 @@ function gamePlans() {
             ${active ? '<span class="plan-badge on">Picked for this battle</span>' : ''}
           </div>
           ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
+          ${plan.about ? `<p class="plan-about">${esc(plan.about)}</p>` : ''}
         </header>
         <div class="plan-lineup">
           <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
@@ -4079,13 +3751,14 @@ function render() {
   syncHash();
   document.getElementById('app').innerHTML = `
     ${header()}
-    <div class="layout">
-      <aside class="sidebar">${sidebar()}</aside>
+    <div class="layout ${state.page === 'battle' ? 'no-side' : ''}">
+      ${state.page === 'battle' ? '' : `<aside class="sidebar">${sidebar()}</aside>`}
       <main class="page-${state.page}">${state.page === 'team' ? teamPage() : state.page === 'battle' ? battlePage() : state.page === 'learn' ? learnPage() : detail()}</main>
     </div>
     <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
-  document.querySelector('[data-key="add-species"]').value = addValue;
+  const addInput = document.querySelector('[data-key="add-species"]');
+  if (addInput) addInput.value = addValue;
   document.querySelector('main').scrollTop = scrollMain;
   for (const [k, top] of innerScroll) {
     const el = document.querySelector(`[data-scroll-key="${k}"]`);
@@ -4193,16 +3866,6 @@ document.addEventListener('input', (e) => {
     state.weather = el.value;
     return requestRender();
   }
-  if (el.dataset.key === 'bt-add') {
-    state.btAddText = el.value;
-    const picked = !e.inputType || e.inputType === 'insertReplacementText';
-    if (picked && [...(el.list?.options ?? [])].some((opt) => opt.value === el.value)) addTypedMove(el.form);
-    return;
-  }
-  if (el.dataset.key === 'bt-quick') {
-    state.btQuick = el.value;
-    return requestRender();
-  }
   if (el.dataset.key === 'quiz-input') {
     state.quiz.typed = el.value;
     return;
@@ -4217,39 +3880,11 @@ document.addEventListener('input', (e) => {
   else renderSync();
 });
 
-document.addEventListener('mousemove', (e) => {
-  const bar = e.target.closest?.('[data-bt-hp]');
-  if (!bar) return;
-  const v = hpAt(bar, e.clientX);
-  bar.style.setProperty('--at', `${v}%`);
-  bar.dataset.at = v ? `Set to ${v}%` : 'Fainted';
-});
-
-document.addEventListener('click', (e) => {
-  if (state.btMenu && !e.target.closest('.fd-menu, [data-bt-menu]')) {
-    state.btMenu = null;
-    requestRender();
-  }
-});
-
 document.addEventListener('change', (e) => {
-  const d = e.target.dataset;
-  if (d.btHpraw || d.btHppct || d.btMaxhp) return battleInput(e.target);
-  if (d.btEhp !== undefined) return entryHpInput(e.target);
-  if (d.btEtarget !== undefined) {
-    const entry = state.data.battle.log[Number(d.btEtarget)];
-    if (entry) entry.target = e.target.value || null;
-    markEdited();
-    return requestRender();
-  }
   if (e.target.dataset.path || e.target.dataset.rootPath) requestRender();
 });
 
 document.addEventListener('submit', (e) => {
-  if (e.target.matches('[data-bt-add-form]')) {
-    e.preventDefault();
-    return addTypedMove(e.target);
-  }
   const form = e.target.closest('[data-add-form]');
   if (!form) return;
   e.preventDefault();
@@ -4260,12 +3895,12 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-battle-lead], [data-bt-act], [data-bt-hp], [data-bt-add-open], [data-bt-menu], [data-bt-status], [data-bt-mega], [data-bt-weather], [data-bt-terrain], [data-bt-view], [data-bt-move], [data-bt-plan], [data-bt-done], [data-bt-shift], [data-bt-target], [data-bt-undo], [data-bt-effect], [data-battle-result], [data-cam-log], [data-cam-skip], [data-cam-nick], [data-cam-doubt], [data-cam-other]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-bt-info], [data-bt-view], [data-battle-result], [data-cam-nick], [data-cam-doubt], [data-cam-other]');
   if (!t) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
 
-  if (battleClick(t, e) !== false) {
+  if (battleClick(t) !== false) {
     // handled by the battle page
   } else if (t.dataset.pickMove !== undefined) {
     const i = Number(t.dataset.pickMove);
@@ -4454,7 +4089,6 @@ function quizKey(e) {
 document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.key === 'opp-add') return oppKey(e);
   const bd = e.target.dataset ?? {};
-  if ((bd.btHpraw || bd.btHppct || bd.btMaxhp || bd.btEhp !== undefined) && e.key === 'Enter') return e.target.blur();
   if (bd.key === 'cam-nick' && e.key === 'Enter') {
     e.preventDefault();
     return nameNick(e.target.value.trim());
@@ -4462,20 +4096,6 @@ document.addEventListener('keydown', (e) => {
   if (state.page === 'battle' && e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.target.matches?.('input, textarea, select')) {
     e.preventDefault();
     return undoBattle();
-  }
-  if (e.key === '/' && !e.target.matches?.('input, textarea, select') && document.querySelector('[data-key="bt-quick"]')) {
-    e.preventDefault();
-    return document.querySelector('[data-key="bt-quick"]').focus();
-  }
-  if (bd.key === 'bt-quick' && (e.key === 'Enter' || e.key === 'Escape')) {
-    e.preventDefault();
-    if (e.key === 'Enter') return applyQuick();
-    state.btQuick = '';
-    return requestRender();
-  }
-  if (e.target.dataset?.key === 'bt-add' && e.key === 'Escape') {
-    state.btAdding = null;
-    return requestRender();
   }
   if (state.page === 'learn') return quizKey(e);
   if (e.key === 'Escape' && state.picker !== null) {

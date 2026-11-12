@@ -70,6 +70,8 @@ const FIELD_MESSAGES = [
   ['terrain', 'misty', /^mist swirled around the battlefield/i], ['terrain', 'psychic', /^the battlefield got weird/i],
   ['terrain', null, /^the (?:electricity|grass|mist|weirdness) disappeared from the battlefield/i],
 ];
+const STAT = String.raw`(?:attack|defense|sp\. ?atk|sp\. ?def|speed|accuracy|evasiveness)`;
+const STAT_KEYS = { attack: 'atk', defense: 'def', spatk: 'spa', spdef: 'spd', speed: 'spe' };
 const MESSAGES = [
   // "Go! Garchomp and Arcanine!", "ari_16 sent out Whimsicott and Charizard!", "ari_16 withdrew Charizard!"
   // (also as misread: "-Gol Whimsicott and: Garchomp!", "122Tsent out Pikachul", "seht outSylyeon and Beedrill!")
@@ -88,6 +90,14 @@ const MESSAGES = [
   // "A critical hit on the opposing Arcanine!" (on spread moves), "A critical hit!"
   [/^a critical hit\W*(?:on (the opposing )?(.+?))?\W*$/i, (m) => ({ kind: 'crit', ...(m[2] ? { them: !!m[1], mon: m[2] } : {}) })],
   [/^(?:(the opposing) )?(.+?)'s (.+?) was disabled/i, (m) => ({ kind: 'info', them: !!m[1], mon: m[2], text: `${m[3]} disabled` })],
+  // "The opposing Corviknight's Attack and Defense rose!", "Whimsicott and Garchomp's Attack fell!" (Intimidate),
+  // "Sylveon's Sp. Def harshly fell!"
+  [new RegExp(String.raw`^(?:(the opposing) )?(.+?)(?: and (?:the opposing )?(.+?))?['’]s (${STAT}(?:,? (?:and )?${STAT})*) (rose|harshly fell|severely fell|fell)( sharply| drastically)?\W*$`, 'i'),
+    (m) => ({
+      kind: 'boost', them: !!m[1], mons: [m[2], m[3]].filter(Boolean),
+      stats: m[4].match(new RegExp(STAT, 'gi')).map((s) => STAT_KEYS[s.toLowerCase().replace(/[^a-z]/g, '')]).filter(Boolean),
+      by: /rose/i.test(m[5]) ? (/drastic/i.test(m[6] ?? '') ? 3 : m[6] ? 2 : 1) : /harsh/i.test(m[5]) ? -2 : /severe/i.test(m[5]) ? -3 : -1,
+    })],
   ...FIELD_MESSAGES.map(([kind, value, re]) => [re, () => ({ kind, value })]),
   ...STATUS_MESSAGES.map(([re, status]) => mon(re, () => ({ kind: 'status', status }))),
   mon(' used (.+?)\\W*$', (m) => ({ kind: 'move', move: m[3] })),
@@ -102,14 +112,18 @@ const MESSAGES = [
 
 // One battle message, or null. A name that isn't a species in a switch message is taken as a nickname and added to nicks.
 export function readMessage(text, names, nicks = new Set()) {
-  const t = String(text).replace(/^the[-–]opposing/i, 'The opposing').replace(/\s+/g, ' ').trim();
+  // "The-opposing", "The apposing", "he opposing", "posing Swampert", "The opposing. Steelix", "•The opposing\"Steelix"
+  const t = String(text).replace(/^\W*(?:t?he\W*[ao]p+|[ao]?p+)osing\W*/i, 'The opposing ').replace(/\s+/g, ' ').trim();
   for (const [re, make] of MESSAGES) {
     const m = t.match(re);
     if (!m) continue;
     const e = make(m);
     if (e.mon) {
-      e.mon = resolveMon(e.mon, names, nicks);
-      if (!e.mon) return null;
+      const raw = e.mon;
+      e.mon = resolveMon(raw, names, nicks);
+      // A move from a name that can't be read: the reader credits it to whoever on that side could have used it.
+      if (!e.mon && (e.kind !== 'move' || /opp?os/i.test(raw))) return null;
+      if (!e.mon) Object.defineProperty(e, 'unread', { value: raw });
     }
     if (e.mons) {
       e.mons = e.mons.map((n) => {
@@ -188,6 +202,19 @@ export function namesFrom(meta, roster, allMoves = []) {
       ...allMoves,
     ])],
     maxHp: Object.fromEntries(roster.pokemon.filter((p) => p.baseStats).flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, maxHp(p)]))),
+    abilities: [...new Set([
+      ...meta.species.flatMap((s) => [...(s.abilities ?? []).map((a) => a.name), ...(s.megas ?? []).map((m) => m.ability)]),
+      ...roster.pokemon.flatMap((p) => [p.current?.ability, p.mega?.ability]),
+    ].filter(Boolean))],
+    abilitiesOf: Object.fromEntries([
+      ...meta.species.map((s) => [s.name, [...(s.abilities ?? []).map((a) => a.name), ...(s.megas ?? []).map((m) => m.ability)]]),
+      ...roster.pokemon.flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, [p.current?.ability, p.mega?.ability].filter(Boolean)])),
+    ]),
+    // The moves each one might use: its usage-stat moves, ours from the build.
+    movesOf: Object.fromEntries([
+      ...meta.species.map((s) => [s.name, s.moves.map((m) => m.name)]),
+      ...roster.pokemon.flatMap((p) => [p.species, p.nickname].filter(Boolean).map((n) => [n, [...(p.current?.moves ?? []), ...(p.target?.moves ?? [])].filter(Boolean)])),
+    ]),
   };
 }
 
@@ -259,7 +286,32 @@ export function createReader(names) {
     held.clear();
   };
   let lastExact = false;
+  const abilities = new Set();
+  // The one Pokémon out on that side that could have used the move (a nickname's moves are unknown, so it could).
+  const mover = (e) => {
+    const could = [...field[e.them]].filter((m) => !names.movesOf?.[m] || names.movesOf[m].includes(e.move));
+    return could.length === 1 ? could[0] : null;
+  };
+  const holder = (them, ability) => {
+    const could = [...field[them]].filter((m) => names.abilitiesOf?.[m]?.includes(ability));
+    return could.length === 1 ? could[0] : null;
+  };
   const add = (e) => {
+    if (e.kind === 'move' && !e.mon) {
+      e.mon = mover(e);
+      if (!e.mon) return;
+    }
+    if (e.kind === 'ability') {
+      const k = `${e.them}:${e.mon}:${e.ability}`;
+      if (abilities.has(k)) return;
+      abilities.add(k);
+    }
+    // A clipped "The opposing" puts their stat change on our side: only the ones out there count.
+    if (e.kind === 'boost') {
+      if (e.them) e.mons.forEach(implyIn);
+      e.mons = e.mons.filter((m) => field[e.them].has(m));
+      if (!e.mons.length) return;
+    }
     const { exact } = e;
     // One message read two ways in a row ("Fice Fang", then "Fire Fang"): the exact read is the move.
     const prev = events.at(-1);
@@ -275,7 +327,7 @@ export function createReader(names) {
     const key = JSON.stringify(e);
     // "Get ready to battle …" stays up for a few frames and the name reads a little differently each time.
     if (key === last || (e.kind === 'newbattle' && lastKind === 'newbattle') || (e.kind === 'result' && ended)) return;
-    if (e.them && e.mon && ['move', 'protect', 'status', 'mega'].includes(e.kind)) implyIn(e.mon);
+    if (e.them && e.mon && ['move', 'protect', 'status', 'mega', 'ability'].includes(e.kind)) implyIn(e.mon);
     last = key;
     lastKind = e.kind;
     if (e.kind === 'result') ended = true;
@@ -285,6 +337,7 @@ export function createReader(names) {
     // Team preview starts a battle too (in case "Get ready to battle" went by unread).
     if (e.kind === 'newbattle' || e.kind === 'preview') {
       ended = false;
+      abilities.clear();
       flushed.clear();
       plates.length = 0;
       nicks.clear();
@@ -320,12 +373,26 @@ export function createReader(names) {
       }
       for (const l of lines) {
         // An item or ability banner ("Arcanine's" over "Sitrus Berry"), ours on the left.
-        const banner = l.text.trim().match(/^\W*(.+?)['’]s\W*$/);
-        const owner = banner && resolveMon(banner[1], names, nicks);
+        const banner = l.text.trim().match(/^\W*(.+?)['’]s\W*$/i);
+        const what = banner && lines.find((x) => x !== l && Math.abs(x.box[0] - l.box[0]) < 0.15 && x.box[1] > l.box[1] && x.box[1] - l.box[1] < 0.1);
+        const ability = what && !closest(what.text, HUNG_ON) && closest(what.text, names.abilities ?? []);
+        // An ability popup names its Pokémon even when the name can't be read: the one out on that side that can have
+        // the ability, else (theirs) a garbled nickname, kept as one.
+        let owner = banner && (resolveMon(banner[1], names, nicks) || (ability && holder(l.box[0] > 0.5, ability)));
+        if (!owner && ability && l.box[0] > 0.5) {
+          const nick = banner[1].replace(/[^A-Za-z0-9 .'-]/g, '').replace(/[ .'-]+$/, '').trim();
+          if (nick.length >= 2 && NICK.test(nick)) {
+            nicks.add(nick);
+            owner = nick;
+          }
+        }
         if (owner) {
           const k = `${l.box[0] > 0.5}:${owner}`;
+          if (ability) {
+            add({ kind: 'ability', them: l.box[0] > 0.5, mon: owner, ability });
+            continue;
+          }
           // Focus Sash, Focus Band, Sturdy: it hung on at 1 HP (the bar is still draining while the banner shows).
-          const what = lines.find((x) => x !== l && Math.abs(x.box[0] - l.box[0]) < 0.15 && x.box[1] > l.box[1] && x.box[1] - l.box[1] < 0.1);
           if (what && closest(what.text, HUNG_ON)) {
             const them = l.box[0] > 0.5;
             const h = them ? { mon: owner, them, value: 1, unit: '%' } : { mon: owner, them, value: 1, max: names.maxHp?.[owner], unit: 'hp' };
@@ -356,6 +423,8 @@ export function createReader(names) {
 }
 
 // Notes for the turn card, each { id, text, final, refs: [{ them, mon, nick }] } plus:
+//   { ability } when an ability popup shows ("their salamence ability intimidate"); stat changes read as
+//   "my garchomp stat atk-1", "their corviknight stat atk+1 def+1";
 //   { result: 'win' | 'loss', forfeit } when the battle ends, { newBattle: true, opponent } when the next one is found,
 //   { preview: [six species] } when team preview shows their team, { picks: [four ids] } when ours are locked in.
 // ids are stable (from the event's index; a double switch-in gives two). A move's note is final once a later move,
@@ -391,7 +460,12 @@ export function notesFrom(events, nicks = new Set()) {
     } else if (e.kind === 'faint') note(id, `${who(e, e.mon, refs)} ko`, refs);
     else if (e.kind === 'crit') note(id, e.mon ? `${who(e, e.mon, refs)} crit` : 'crit', refs);
     else if (e.kind === 'mega') note(id, `${who(e, e.mon, refs)} mega`, refs);
+    else if (e.kind === 'ability') note(id, `${who(e, e.mon, refs)} ability ${e.ability.toLowerCase()}`, refs, { ability: e.ability });
     else if (e.kind === 'status') note(id, `${who(e, e.mon, refs)} ${e.status ?? 'cured'}`, refs);
+    else if (e.kind === 'boost' && e.stats.length) e.mons.forEach((m, k) => {
+      const r = [];
+      note(id + k, `${who(e, m, r)} stat ${e.stats.map((s) => `${s}${e.by > 0 ? '+' : ''}${e.by}`).join(' ')}`, r);
+    });
     else if (e.kind === 'in' || e.kind === 'out') e.mons.forEach((m, k) => {
       const r = [];
       note(id + k, `${who(e, m, r)} ${e.kind}`, r);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -357,4 +357,19 @@ test('Intimidate: Mirror Armor bounces it back (Arcanine into Corviknight), Defi
   const brave = corv.moves.find((m) => m.name === 'Brave Bird');
   assert.ok(Math.abs(damage({ ...corv, ability: null }, ours('arcanine'), brave) - damage(corv, ours('arcanine'), brave) * 2 / 3) < 1, 'and ignores ours');
   assert.ok(damage({ ...corv, ability: 'Defiant' }, ours('arcanine'), brave) > damage({ ...corv, ability: null }, ours('arcanine'), brave) * 2);
+});
+
+test('stat stages scale stats; tracked stages replace the assumed Intimidate drop', () => {
+  const chomp = ours('garchomp');
+  const eq = chomp.moves.find((m) => m.name === 'Earthquake');
+  const boosted = withBoosts(chomp, { atk: 2, spe: -1 });
+  assert.equal(boosted.stats.atk, Math.floor(chomp.stats.atk * 2));
+  assert.equal(boosted.stats.spe, Math.floor((chomp.stats.spe * 2) / 3));
+  assert.equal(withBoosts(chomp, null), chomp);
+  const gyara = { ...theirs('Gyarados'), ability: 'Intimidate' };
+  const assumed = damage(chomp, gyara, { ...eq, type: 'Rock', name: 'Rock Slide' });
+  const live = damage(withBoosts(chomp, {}), gyara, { ...eq, type: 'Rock', name: 'Rock Slide' });
+  const dropped = damage(withBoosts(chomp, { atk: -1 }), gyara, { ...eq, type: 'Rock', name: 'Rock Slide' });
+  assert.ok(live > assumed, 'in battle, Intimidate only counts once the camera reads the drop');
+  assert.ok(Math.abs(dropped - assumed) / assumed < 0.05, 'a read -1 matches the assumed Intimidate');
 });

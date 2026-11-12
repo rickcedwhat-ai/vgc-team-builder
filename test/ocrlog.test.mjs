@@ -245,3 +245,57 @@ test('camera notes read as quick-log clauses', () => {
   const r = parseClause('their gengar shadow ball my garchomp 94hp', mons);
   assert.deepEqual([r.by, r.target, r.hp[0].value, r.hp[0].unit], ['them:Gengar', 'you:garchomp', 94, 'raw']);
 });
+
+test('ability popups: "Salamence\'s" over "Intimidate" (theirs on the right), once each; a garbled nickname is kept as one', () => {
+  const n = { ...names, species: [...names.species, 'Salamence', 'Pelipper'], abilities: ['Intimidate', 'Drizzle', 'Rough Skin', 'Sand Stream'] };
+  const popup = (owner, ability, x) => [line(owner, x, 0.425), line(ability, x + 0.01, 0.464)];
+  const out = notes([
+    [line('The opposing Salamence used Protect!')],
+    popup("Salamence's", 'Intimidate', 0.763),
+    popup("Salamence's", 'Intimidate', 0.763),
+    [line('Garchomp used Rock Slide!')],
+    popup("Salamence's", 'Intimidate', 0.763),
+    popup("Arcanine's", 'Intimidate', 0.14),
+    popup("Garchomp's", 'Sitrus Berry', 0.14),
+    popup("AUN/-'S", 'Drizzle', 0.692),
+  ], n);
+  const abil = out.filter((x) => x.ability);
+  assert.deepEqual(abil.map((x) => x.text), ['their salamence ability intimidate', 'my arcanine ability intimidate', 'their aun ability drizzle']);
+  assert.deepEqual(abil.at(-1).refs, [{ them: true, mon: 'AUN', nick: true }]);
+  const c = parseClause('their salamence ability intimidate', [{ tag: 'them:Salamence', side: 'them', field: true, names: ['Salamence'], moves: [] }]);
+  assert.deepEqual([c.kind, c.tag, c.ability], ['ability', 'them:Salamence', 'Intimidate']);
+});
+
+test('a move from a name that can\'t be read goes to the one out there that could have used it', () => {
+  const n = { ...names, movesOf: { Gengar: ['Shadow Ball', 'Protect'], Charizard: ['Heat Wave', 'Protect'], Garchomp: ['Rock Slide'], Arcanine: ['Flare Blitz'] } };
+  const out = notes([
+    [line('ari_16 sent out Gengar and Charizard!')],
+    [line('The opposing Gxqzt7 used Heat Wave!')],
+    [line('The opposing Gxqzt7 used Protect!')],
+    [line('Gaxxxxx used Rock Slide!')],
+  ], n);
+  assert.deepEqual(out.map((x) => x.text).filter((t) => !t.endsWith(' in')), ['their charizard heat wave']);
+});
+
+test('stat changes: one or two Pokémon, one or more stats, by how much; only for ones out there', () => {
+  const out = notes([
+    [line('ari_16 sent out Gengar and Charizard!')],
+    [line('Go! Whimsicott and Garchomp!')],
+    [line('The opposing Charizard\'s Attack and Defense rose!')],
+    [line('Whimsicott and Garchomp\'s Attack fell!')],
+    [line('The opposing Gengar and the opposing Charizard\'s Attack fell!')],
+    [line('Garchomp\'s Sp. Def harshly fell!')],
+    [line('Arcanine\'s Attack fell!')],
+    [line('The opposing Gengar\'s Sp. Atk rose sharply!')],
+    [line('The opposing Gengar\'s accuracy fell!')],
+  ]);
+  assert.deepEqual(out.map((x) => x.text).filter((t) => t.includes(' stat ')), [
+    'their charizard stat atk+1 def+1',
+    'my whimsicott stat atk-1', 'my garchomp stat atk-1',
+    'their gengar stat atk-1', 'their charizard stat atk-1',
+    'my garchomp stat spd-2',
+    'their gengar stat spa+2',
+  ]);
+  const c = parseClause('their charizard stat atk+1 def+1', [{ tag: 'them:Charizard', side: 'them', field: true, names: ['Charizard'], moves: [] }]);
+  assert.deepEqual([c.kind, c.tag, c.boosts], ['boost', 'them:Charizard', { atk: 1, def: 1 }]);
+});

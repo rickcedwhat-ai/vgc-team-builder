@@ -7,6 +7,7 @@
 //   { kind: 'in', tag, out }   { kind: 'out', tag }   { kind: 'faint', tag }   { kind: 'status', tag, status }
 //   { kind: 'hp', tag, hp: [...], cause? ('sand' | 'burn' | 'poison' | 'item': not a move's damage) }   { kind: 'mega', tag }   { kind: 'plan' } (use the suggested moves)   { kind: 'end' }
 //   { kind: 'weather' | 'terrain', value } (value null = it ended)   { kind: 'crit', tag? } (the last move crit it, or its target)
+//   { kind: 'ability', tag, ability } (an ability popup)   { kind: 'boost', tag, boosts: { atk: 1, … } } (stat stages up or down)
 // or { error } when it can't be read. Every clause keeps its source text.
 
 export const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
@@ -172,6 +173,17 @@ export function parseClause(text, live) {
   }
   if (OUT.has(next)) return { text, kind: 'out', tag: who.tag, ambiguous };
   if (rest.every((t) => MEGA.has(t))) return { text, kind: 'mega', tag: who.tag, ambiguous };
+  // "salamence ability intimidate": the game showed its ability.
+  if (next === 'ability' && rest.length > 1) return { text, kind: 'ability', tag: who.tag, ability: titleCase(rest.slice(1)), ambiguous };
+  // "corviknight stat atk+1 def+1": its stats went up or down.
+  if (next === 'stat' && rest.length > 1) {
+    const boosts = {};
+    for (const t of rest.slice(1)) {
+      const m = t.match(/^(atk|def|spa|spd|spe)([+-]\d)$/);
+      if (m) boosts[m[1]] = (boosts[m[1]] ?? 0) + Number(m[2]);
+    }
+    return { text, kind: 'boost', tag: who.tag, boosts, ambiguous };
+  }
   if (rest.length === 1) {
     if (KO.has(next)) return { text, kind: 'faint', tag: who.tag, ambiguous };
     if (next in STATUS) return { text, kind: 'status', tag: who.tag, status: STATUS[next], ambiguous };

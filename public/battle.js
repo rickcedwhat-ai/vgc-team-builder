@@ -164,9 +164,9 @@ export function damage(att, def, move, ctx = {}) {
   if (physical && att.item === 'Choice Band') a *= 1.5;
   if (!physical && att.item === 'Choice Specs') a *= 1.5;
   if (!physical && att.ability === 'Solar Power' && ctx.weather === 'sun') a *= 1.5;
-  if (def.ability === 'Intimidate') a *= intimidated(att.ability, physical);
+  if (def.ability === 'Intimidate' && !att.boosts) a *= intimidated(att.ability, physical);
   // Mirror Armor bounces our Intimidate back onto us.
-  if (physical && att.ability === 'Intimidate' && def.ability === 'Mirror Armor') a *= 2 / 3;
+  if (physical && att.ability === 'Intimidate' && def.ability === 'Mirror Armor' && !att.boosts) a *= 2 / 3;
   if (w?.guard && move.cls === w.guard.cls && def.types.includes(w.guard.type)) d *= 1.5;
   if (!physical && def.item === 'Assault Vest') d *= 1.5;
   if (att.ability === 'Technician' && power <= 60) power *= 1.5;
@@ -252,6 +252,16 @@ export function withStatus(mon, status, maxHp) {
   else if (status === 'brn') stats.atk = Math.floor(stats.atk / 2);
   if (maxHp) stats.hp = maxHp;
   return { ...mon, stats };
+}
+
+// Stat stages from the battle (-6..+6 per stat). A fighter with boosts (even none) is in a live battle, where an
+// Intimidate drop is read off the screen instead of assumed.
+const stage = (n) => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
+export function withBoosts(mon, boosts) {
+  if (!mon || !boosts) return mon;
+  const stats = { ...mon.stats };
+  for (const [k, n] of Object.entries(boosts)) if (k in stats && k !== 'hp') stats[k] = Math.floor(stats[k] * stage(Math.max(-6, Math.min(6, n))));
+  return { ...mon, stats, boosts };
 }
 
 export const speedOf = (mon, tailwind = false) => mon.stats.spe * (mon.item === 'Choice Scarf' ? 1.5 : 1) * (tailwind ? 2 : 1);

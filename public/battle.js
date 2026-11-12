@@ -463,6 +463,49 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
   };
 }
 
+// One Mega Evolution per battle. members: [{ base, mega }] (mega null without its stone). With two or more stones the
+// lineup is judged once per choice of Mega (the others in base form) and the best one counts; .mega is its index.
+export function evaluateLineup(members, opps, ctx = {}) {
+  const holders = members.flatMap((m, i) => (m.mega ? [i] : []));
+  const judge = (k = null) => ({ ...evaluatePlan(members.map((m, i) => (i === k ? m.mega : m.base)), opps, ctx), mega: k });
+  if (holders.length <= 1) return judge(holders[0]);
+  return holders.map(judge).sort((a, b) => b.score - a.score)[0];
+}
+
+// Win chance from a plan score, fitted to logged results ([{ score, win }]): logistic regression on the standardized
+// score, with a light pull of the slope toward 0 so a few dozen battles can't overfit. null with fewer than 8.
+export function fitWinChance(points) {
+  if (points.length < 8) return null;
+  const n = points.length;
+  const mean = points.reduce((s, p) => s + p.score, 0) / n;
+  const sd = Math.sqrt(points.reduce((s, p) => s + (p.score - mean) ** 2, 0) / n) || 1;
+  let a = 0;
+  let b = 0;
+  for (let it = 0; it < 3000; it++) {
+    let ga = 0;
+    let gb = b;
+    for (const p of points) {
+      const x = (p.score - mean) / sd;
+      const err = 1 / (1 + Math.exp(-(a + b * x))) - (p.win ? 1 : 0);
+      ga += err;
+      gb += err * x;
+    }
+    a -= (0.5 * ga) / n;
+    b -= (0.5 * gb) / n;
+  }
+  return { chance: (score) => 1 / (1 + Math.exp(-(a + (b * (score - mean)) / sd))), mean, sd, slope: b / sd };
+}
+
+// How often a win scored higher than a loss, over every win/loss pair (0.5: the score says nothing; ties count half).
+export function rankAgreement(points) {
+  const wins = points.filter((p) => p.win).map((p) => p.score);
+  const losses = points.filter((p) => !p.win).map((p) => p.score);
+  if (!wins.length || !losses.length) return null;
+  let right = 0;
+  for (const w of wins) for (const l of losses) right += w > l ? 1 : w === l ? 0.5 : 0;
+  return right / (wins.length * losses.length);
+}
+
 // Plan indexes best first: score, then fewer open threats, then more strong answers, then list order.
 export function rankPlans(evals) {
   return evals

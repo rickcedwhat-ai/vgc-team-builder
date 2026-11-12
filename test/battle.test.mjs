@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -372,4 +372,28 @@ test('stat stages scale stats; tracked stages replace the assumed Intimidate dro
   const dropped = damage(withBoosts(chomp, { atk: -1 }), gyara, { ...eq, type: 'Rock', name: 'Rock Slide' });
   assert.ok(live > assumed, 'in battle, Intimidate only counts once the camera reads the drop');
   assert.ok(Math.abs(dropped - assumed) / assumed < 0.05, 'a read -1 matches the assumed Intimidate');
+});
+
+test('one Mega per battle: with two stones the lineup counts the better choice of Mega', () => {
+  const forms = (id) => ({ base: ours(id, 'base'), mega: ours(id, 'mega') });
+  const four = [forms('garchomp'), forms('tyranitar'), { base: ours('whimsicott'), mega: null }, { base: ours('arcanine'), mega: null }];
+  const opps = ['Incineroar', 'Sylveon', 'Kingambit', 'Gholdengo'].map((n) => theirs(n));
+  const fit = evaluateLineup(four, opps);
+  const each = [0, 1].map((k) => evaluatePlan(four.map((m, i) => (i === k ? m.mega : m.base)), opps).score);
+  assert.ok([0, 1].includes(fit.mega));
+  assert.equal(fit.score, Math.max(...each));
+  const one = evaluateLineup([forms('garchomp'), ...four.slice(1).map((m) => ({ base: m.base, mega: null }))], opps);
+  assert.equal(one.mega, 0);
+  assert.equal(evaluateLineup(four.map((m) => ({ base: m.base, mega: null })), opps).mega, null);
+});
+
+test('win chance fitted to results rises with the score; rank agreement', () => {
+  const points = [10, 12, 14, 15, 16, 18, 20, 22, 24, 26].map((score, i) => ({ score, win: i >= 3 && i !== 5 }));
+  const fit = fitWinChance(points);
+  assert.ok(fit.chance(26) > fit.chance(18) && fit.chance(18) > fit.chance(10));
+  assert.ok(fit.chance(26) < 1 && fit.chance(10) > 0);
+  assert.equal(fitWinChance(points.slice(0, 5)), null);
+  assert.equal(rankAgreement([{ score: 2, win: true }, { score: 1, win: false }]), 1);
+  assert.equal(rankAgreement([{ score: 1, win: true }, { score: 1, win: false }]), 0.5);
+  assert.equal(rankAgreement([{ score: 1, win: true }]), null);
 });

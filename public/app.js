@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
@@ -584,12 +584,139 @@ function hasSwitched(b, tag) {
   return first >= 0 && fields.slice(first + 1).some((f) => !f?.[side]?.includes(key));
 }
 
-function planFit(plan, opps) {
+// Our four for evaluateLineup: each in base form, and as its Mega when it holds the stone (one Mega per battle).
+const lineupForms = (lineup) => lineup.map((p) => ({ base: ourFighter(p, 'base'), mega: ourMega(p) ? ourFighter(p, 'mega') : null }));
+
+// The moves they showed in a battle replace the guessed ones (the rest of the guess fills up to four).
+function withRevealed(f, info, revealed = []) {
+  if (!f || !revealed.length) return f;
+  const known = revealed.map((n) => {
+    const mv = info.meta.moves.find((x) => x.name === n);
+    return mv ? metaMove(mv) : apiMove(n);
+  }).filter(Boolean);
+  return { ...f, moves: known.length >= 4 ? known : [...known, ...f.moves.filter((mv) => !revealed.includes(mv.name))] };
+}
+
+// revealed: { species: [moves they showed] } (a logged battle). auto: ignore the weather picked on the page.
+function planFit(plan, opps, { revealed = null, auto = false } = {}) {
   const lineup = plan.slots.map(byId).filter(Boolean);
-  const theirs = opps.map(theirFighter).filter(Boolean);
+  const theirs = opps.map((o) => withRevealed(theirFighter(o), o, revealed?.[o.name])).filter(Boolean);
   if (lineup.length < 2 || !theirs.length) return null;
-  const fixed = state.weather !== 'auto';
-  return evaluatePlan(lineup.map(ourFighter), theirs, { fixed, weather: fixed ? weatherFor(lineup, opps) : autoWeather(lineup, opps).theirs ?? null });
+  const fixed = !auto && state.weather !== 'auto';
+  const fit = evaluateLineup(lineupForms(lineup), theirs, { fixed, weather: fixed ? weatherFor(lineup, opps) : autoWeather(lineup, opps).theirs ?? null });
+  return { ...fit, megaId: fit.mega != null ? lineup[fit.mega].id : null };
+}
+
+// ---------- backtest: the plans replayed against the logged battles ----------
+
+// Each logged battle with a result: their six as logged, with the Megas and moves they showed.
+function backtestBattles() {
+  return state.data.battles.filter((x) => x.result && x.opponent?.length >= 4).map((x) => {
+    const b = { mega: x.mega ?? [], log: x.turns ?? [] };
+    const infos = x.opponent.map((name) => oppInfo(name, megaForm(b, `them:${name}`))).filter((o) => o.meta);
+    const revealed = Object.fromEntries(x.opponent.map((n) => [n, [...new Set(b.log.filter((e) => e.by === `them:${n}`).map((e) => e.move))]]));
+    return { x, infos, revealed };
+  }).filter((r) => r.infos.length >= 4);
+}
+
+function withMode(mode, fn) {
+  const was = state.mode;
+  state.mode = mode;
+  try {
+    return fn();
+  } finally {
+    state.mode = was;
+  }
+}
+
+// Wins expected over the logged battles: in each, the plan the pick step would have chosen, its score as a win chance.
+// swap: { out, in } puts one Pokémon in for a member in every plan.
+function expectedWins(rows, fit, mode, swap = null) {
+  const plans = state.data.team.plans.map((p) => ({ slots: swap ? p.slots.map((id) => (id === swap.out ? swap.in : id)) : p.slots }));
+  return withMode(mode, () => rows.reduce((sum, r) => {
+    const fits = plans.map((p) => planFit(p, r.infos, { revealed: r.revealed, auto: true }));
+    const i = rankPlans(fits)[0];
+    return sum + (i == null ? 0 : fit.chance(fits[i].score));
+  }, 0));
+}
+
+// Moves not loaded from PokéAPI yet would score low, so the backtest waits for them.
+const movesLoaded = (ps) => ps.every((p) => ['current', 'target'].every((m) => buildFor(p, m).moves.filter(Boolean).every((n) => lookup('move', n) !== 'pending')));
+
+let backtestCache = { key: null };
+function backtest() {
+  const key = `${state.data.updatedAt}|${state.meta?.month}`;
+  if (backtestCache.key === key) return backtestCache.value;
+  if (!state.meta || !movesLoaded(allPokemon())) return null;
+  const rows = backtestBattles();
+  // The score of the four actually brought (in-game builds) against the result, to turn scores into win chances.
+  const points = withMode('current', () => rows.flatMap((r) => {
+    const ids = (r.x.lineup ?? []).filter((id) => byId(id));
+    const f = ids.length >= 4 ? planFit({ slots: ids }, r.infos, { revealed: r.revealed, auto: true }) : null;
+    return f ? [{ score: f.score, win: r.x.result === 'win' }] : [];
+  }));
+  const fit = fitWinChance(points);
+  const value = fit && {
+    rows, fit, points,
+    agreement: rankAgreement(points),
+    wins: rows.filter((r) => r.x.result === 'win').length,
+    current: expectedWins(rows, fit, 'current'),
+    target: expectedWins(rows, fit, 'target'),
+  };
+  backtestCache = { key, value };
+  return value;
+}
+
+// Every Pokémon off the team tried in for every member (in the builds the page shows); runs in steps so the page stays usable.
+async function runSwaps() {
+  const bt = backtest();
+  if (!bt || state.swaps?.running) return;
+  const mode = state.mode;
+  const members = state.data.team.members.map(byId).filter(Boolean);
+  const bench = allPokemon().filter((p) => !state.data.team.members.includes(p.id) && buildFor(p, mode).moves.some(Boolean));
+  const jobs = bench.flatMap((p) => members.map((m) => ({ in: p.id, out: m.id })));
+  const base = mode === 'target' ? bt.target : bt.current;
+  state.swaps = { running: true, key: backtestCache.key, mode, done: 0, total: jobs.length, results: [] };
+  requestRender();
+  for (const job of jobs) {
+    await new Promise((r) => setTimeout(r));
+    if (state.swaps.key !== backtestCache.key) break;
+    state.swaps.results.push({ ...job, delta: expectedWins(bt.rows, bt.fit, mode, job) - base });
+    state.swaps.done++;
+    if (state.swaps.done % 4 === 0) requestRender();
+  }
+  state.swaps.running = false;
+  requestRender();
+}
+
+function backtestCard() {
+  if (!state.data.battles.length) return '';
+  const bt = backtest();
+  if (!bt) return `<section class="card backtest"><h3>Backtest</h3><p class="muted">${state.meta ? 'Loading move data…' : 'Loading usage stats…'}</p></section>`;
+  const n = bt.rows.length;
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const w = (x) => x.toFixed(1);
+  const diff = bt.target - bt.current;
+  const swaps = state.swaps?.key === backtestCache.key && state.swaps.mode === state.mode ? state.swaps : null;
+  const name = (id) => esc(byId(id)?.nickname || byId(id)?.species || id);
+  const best = swaps ? Object.values(Object.groupBy(swaps.results, (r) => r.in)).map((rs) => rs.sort((a, b) => b.delta - a.delta)) : [];
+  best.sort((a, b) => b[0].delta - a[0].delta);
+  const sign = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`;
+  return `
+    <section class="card backtest">
+      <h3>Backtest <span class="muted">your plans replayed against ${n} logged battles</span></h3>
+      <div class="bt-wins">
+        <div><b>${w(bt.current)}</b><small>expected wins, in-game builds</small></div>
+        <div><b>${w(bt.target)}</b><small>with planned changes <span class="${diff > 0.05 ? 'pos' : diff < -0.05 ? 'neg' : 'muted'}">${sign(diff)}</span></small></div>
+        <div><b>${bt.wins}</b><small>actual wins of ${n}</small></div>
+      </div>
+      <p class="hint">Each battle: their six as logged (with the Megas and moves they showed), the plan the pick step would choose, and its score as a win chance fitted to your results. One Mega per battle: a lineup with two stones counts the better one. The score tracks results, but loosely: a win outscored a loss in ${pct(bt.agreement)} of pairs (50% would mean it says nothing). It judges one-on-one duels, so Tailwind, spread moves and Fake Out only count a little. Differences under about one win are noise.</p>
+      <div class="bt-swaps">
+        <button class="small" data-action="backtest-swaps" ${swaps?.running ? 'disabled' : ''}>${swaps?.running ? `Trying swaps… ${swaps.done}/${swaps.total}` : 'Try each benched Pokémon in for each member'}</button>
+        <span class="muted">${state.mode === 'target' ? 'planned builds' : 'in-game builds'}</span>
+        ${best.length ? `<table class="swap-table"><tbody>${best.map((rs) => `<tr><th>${name(rs[0].in)}</th><td>${rs.slice(0, 3).map((r) => `<span class="${r.delta > 0.05 ? 'pos' : r.delta < -0.05 ? 'neg' : 'muted'}">for ${name(r.out)} ${sign(r.delta)}</span>`).join(' · ')}</td></tr>`).join('')}</tbody></table>` : ''}
+      </div>
+    </section>`;
 }
 
 // A lineup's holes without knowing the opponent: type weaknesses, and top-usage Pokémon nothing in it beats one-on-one.
@@ -598,16 +725,17 @@ let holesCache = { key: null, plans: new Map() };
 function planHoles(plan) {
   const lineup = plan.slots.map(byId).filter(Boolean);
   if (!state.meta || lineup.length < 2) return null;
-  const fighters = lineup.map(ourFighter);
-  if (fighters.some((f, i) => f.moves.length < buildFor(lineup[i]).moves.filter(Boolean).length)) return null;
+  const forms = lineupForms(lineup);
+  if (forms.some((f, i) => f.base.moves.length < buildFor(lineup[i]).moves.filter(Boolean).length)) return null;
   const key = `${state.data.updatedAt}|${state.meta.month}`;
   if (holesCache.key !== key) holesCache = { key, plans: new Map() };
   const k = plan.slots.join();
   if (!holesCache.plans.has(k)) {
     const top = state.meta.species.slice(0, META_THREATS).map((s) => theirFighter(oppInfo(s.name))).filter(Boolean);
-    const rows = evaluatePlan(fighters, top).rows;
+    const fit = evaluateLineup(forms, top);
+    const rows = fit.rows;
     holesCache.plans.set(k, {
-      types: typeHoles(fighters),
+      types: typeHoles(forms.map((f, i) => (i === fit.mega ? f.mega : f.base))),
       open: rows.filter((r) => r.status === 'open'),
       tailwind: rows.filter((r) => r.status === 'tailwind'),
     });
@@ -1534,13 +1662,7 @@ function battleCtx() {
       f = { ...f, ability: shown, endure: f.item === 'Focus Sash' || shown === 'Sturdy', weather: WEATHER_ABILITIES[shown] ?? null, terrain: TERRAIN_ABILITIES[shown] ?? null };
     }
     const revealed = [...new Set(b.log.filter((e) => e.by === tag).map((e) => e.move))];
-    if (f) {
-      const known = revealed.map((n) => {
-        const mv = info.meta.moves.find((x) => x.name === n);
-        return mv ? metaMove(mv) : apiMove(n);
-      }).filter(Boolean);
-      f.moves = known.length >= 4 ? known : [...known, ...f.moves.filter((mv) => !revealed.includes(mv.name))];
-    }
+    f = withRevealed(f, info, revealed);
     return { key, tag, info, f: withBoosts(withStatus(f, b.status[tag]), live ? b.boosts?.[tag] ?? {} : null), revealed };
   });
   const infos = opps.map((o) => o.info).filter((o) => o.attacks);
@@ -3516,6 +3638,7 @@ function teamPage() {
       </div>
     </div>
     ${gamePlans()}
+    ${backtestCard()}
     <div class="page-head sub"><h3>Your team</h3></div>
     ${teamSheet()}
     <div class="page-head sub">
@@ -4033,6 +4156,9 @@ document.addEventListener('click', (e) => {
     state.page = t.dataset.page;
   } else if (t.dataset.action === 'toggle-mode') {
     state.mode = state.mode === 'target' ? 'current' : 'target';
+  } else if (t.dataset.action === 'backtest-swaps') {
+    runSwaps();
+    return;
   } else if (t.dataset.mode) {
     state.mode = t.dataset.mode;
   } else if (t.dataset.scope) {

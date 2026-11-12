@@ -809,3 +809,13 @@ details summary { cursor: pointer; }
 }
 .fix-banner { border-color: var(--accent); background: rgba(242,193,78,.08); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .fix-banner button { margin-left: auto; }
+
+.backtest { margin-bottom: 16px; }
+.bt-wins { display: flex; gap: 28px; margin: 8px 0; flex-wrap: wrap; }
+.bt-wins div { display: flex; flex-direction: column; }
+.bt-wins b { font-size: 24px; }
+.bt-wins small { color: var(--muted, #999); }
+.bt-swaps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.swap-table { width: 100%; font-size: 13px; margin-top: 4px; }
+.swap-table th { text-align: left; padding: 3px 12px 3px 0; white-space: nowrap; width: 1%; }
+.swap-table td { padding: 3px 0; }

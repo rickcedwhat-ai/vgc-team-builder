@@ -148,8 +148,8 @@ test('duel: our HP left and their Tailwind change who wins', () => {
   assert.equal(duel(arc, venu, {}).win, false, 'Focus Sash survives Flare Blitz and Venusaur moves first');
   assert.equal(duel(arc, venu, { theirHp: 90 }).win, true, 'below full HP the Sash no longer works');
   assert.equal(duel(arc, theirs('Aerodactyl'), { ourHp: 10 }).win, false);
-  assert.equal(duel(ours('tyranitar'), theirs('Aerodactyl'), { tailwind: true }).first, true);
-  assert.equal(duel(ours('tyranitar'), theirs('Aerodactyl'), { tailwind: true, theirTailwind: true }).first, false);
+  assert.equal(duel(ours('garchomp'), theirs('Aerodactyl'), { tailwind: true }).first, true);
+  assert.equal(duel(ours('garchomp'), theirs('Aerodactyl'), { tailwind: true, theirTailwind: true }).first, false);
 });
 
 test('orderClue: flags a slower Pokémon moving first, not priority or Prankster', () => {
@@ -166,13 +166,13 @@ test('orderClue: flags a slower Pokémon moving first, not priority or Prankster
 
 test('orderClue: Grassy Glide from a Grassy Surge Pokémon is priority, not a Speed clue', () => {
   const rilla = theirs('Rillaboom');
-  const ttar = ours('tyranitar');
+  const chomp = ours('garchomp');
   const glide = rilla.moves.find((m) => m.name === 'Grassy Glide');
-  const slide = ttar.moves.find((m) => m.name === 'Rock Slide');
+  const slide = chomp.moves.find((m) => m.name === 'Rock Slide');
   assert.equal(rilla.ability, 'Grassy Surge');
-  assert.ok(speedOf(rilla) < speedOf(ttar));
-  assert.equal(orderClue({ mon: rilla, move: glide }, { mon: ttar, move: slide }), null);
-  assert.ok(orderClue({ mon: { ...rilla, ability: 'Overgrow' }, move: glide }, { mon: ttar, move: slide }));
+  assert.ok(speedOf(rilla) < speedOf(chomp));
+  assert.equal(orderClue({ mon: rilla, move: glide }, { mon: chomp, move: slide }), null);
+  assert.ok(orderClue({ mon: { ...rilla, ability: 'Overgrow' }, move: glide }, { mon: chomp, move: slide }));
 });
 
 test('damageClue: much more or less damage than the usual set suggests', () => {

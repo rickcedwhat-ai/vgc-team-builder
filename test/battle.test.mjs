@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove } from '../public/battle.js';
+import { bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -413,6 +413,61 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const fits = evaluatePlan(['garchomp', 'whimsicott', 'arcanine', 'sylveon'].map((id) => ours(id)), [theirs('Garchomp'), theirs('Incineroar')]);
   assert.ok(fits.synergy.length && fits.score === fits.rows.reduce((a, r) => a + r.points, 0) + fits.leads.reduce((a, l) => a + l.points, 0)
     + fits.notes.reduce((a, n) => a + (n.points ?? 0), 0) + fits.synergy.reduce((a, x) => a + x.points, 0), 'synergy points are in the plan score');
+});
+
+test('pairPlan: both of ours pick together, in the order they move', () => {
+  const opt = (move, target, dmg, extra = {}) => ({ move, target, pri: 0, dmg, cost: 0, ...extra });
+  const foes = [{ id: 'X', left: 100, speed: 100 }, { id: 'Y', left: 100, speed: 100 }];
+  const pickOf = (r, id) => r.picks.find((p) => p.id === id).opt;
+
+  // Left KOs X for sure; right could too, so it takes Y instead of overkilling X.
+  let r = pairPlan([
+    { id: 'L', speed: 150, options: [opt('Big', 'X', { X: 130 }), opt('Big', 'Y', { Y: 40 })] },
+    { id: 'R', speed: 120, options: [opt('Hit', 'X', { X: 120 }), opt('Hit', 'Y', { Y: 70 })] },
+  ], foes);
+  assert.equal(pickOf(r, 'L').target, 'X');
+  assert.equal(pickOf(r, 'R').target, 'Y');
+
+  // Neither KOs X alone, together they do (and Y is barely scratched): both into X.
+  r = pairPlan([
+    { id: 'L', speed: 150, options: [opt('A', 'X', { X: 60 }), opt('A', 'Y', { Y: 10 })] },
+    { id: 'R', speed: 120, options: [opt('B', 'X', { X: 55 }), opt('B', 'Y', { Y: 10 })] },
+  ], foes);
+  assert.equal(pickOf(r, 'L').target, 'X');
+  assert.equal(pickOf(r, 'R').target, 'X');
+  const last = r.picks.find((p) => p.id === 'R').hits[0];
+  assert.ok(last.chance > 0.9 && last.step === 1, 'the slower one finishes it');
+
+  // A shaky KO (about half the rolls) gets a backup hit when the other target can't be hurt much.
+  r = pairPlan([
+    { id: 'L', speed: 150, options: [opt('A', 'X', { X: 100 })] },
+    { id: 'R', speed: 120, options: [opt('B', 'X', { X: 30 }), opt('B', 'Y', { Y: 15 })] },
+  ], foes);
+  assert.equal(pickOf(r, 'R').target, 'X');
+
+  // Focus Sash: a KO-sized hit leaves it at 1 HP, so the partner finishes it.
+  r = pairPlan([
+    { id: 'L', speed: 150, options: [opt('A', 'X', { X: 150 }), opt('A', 'Y', { Y: 20 })] },
+    { id: 'R', speed: 120, options: [opt('B', 'X', { X: 20 }), opt('B', 'Y', { Y: 30 })] },
+  ], [{ id: 'X', left: 100, speed: 100, endure: true }, { id: 'Y', left: 100, speed: 100 }]);
+  assert.equal(pickOf(r, 'L').target, 'X');
+  assert.equal(pickOf(r, 'R').target, 'X');
+
+  // Spread moves hit both; hurting our own partner costs points.
+  r = pairPlan([
+    { id: 'L', speed: 150, options: [opt('Quake', null, { X: 45, Y: 45 }, { cost: 0.1 }), opt('Single', 'X', { X: 60 })] },
+  ], foes);
+  assert.equal(pickOf(r, 'L').move, 'Quake');
+  r = pairPlan([
+    { id: 'L', speed: 150, options: [opt('Quake', null, { X: 45, Y: 45 }, { cost: 1 }), opt('Single', 'X', { X: 60 })] },
+  ], foes);
+  assert.equal(pickOf(r, 'L').move, 'Single');
+
+  // Priority: a finishing hit that lands before the foe moves is worth more.
+  r = pairPlan([
+    { id: 'L', speed: 50, options: [opt('Quick', 'X', { X: 30 }, { pri: 1 }), opt('Slow', 'X', { X: 35 })] },
+  ], [{ id: 'X', left: 25, speed: 100 }]);
+  assert.equal(pickOf(r, 'L').move, 'Quick');
 });
 
 test('move habits: how often one of ours really uses a move, and Tailwind credit scaled by it', () => {

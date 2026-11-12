@@ -343,6 +343,75 @@ export function duel(us, them, ctx = {}) {
   return best;
 }
 
+// ---------- our two moves, picked together ----------
+
+// Damage rolls run from 85% to 100%; `damage` gives the average.
+const rollRange = (avg) => [(avg * 0.85) / 0.925, avg / 0.925];
+// The chance a total of hits with these average damages takes `left` (crude: rolls spread evenly across the sum).
+const koChance = (avgs, left) => {
+  const lo = avgs.reduce((s, a) => s + rollRange(a)[0], 0);
+  const hi = avgs.reduce((s, a) => s + rollRange(a)[1], 0);
+  return hi < left ? 0 : lo >= left ? 1 : (hi - left) / (hi - lo);
+};
+
+// The best pair of actions for our Pokémon this turn, judged together, in the order they move.
+// actors: [{ id, speed, options: [{ move, target (a foe id, null for a spread move), pri, dmg: { foeId: avg % }, cost }] }]
+//   (cost: what it costs us, e.g. hitting our own partner). foes: [{ id, left (% HP), speed, endure, moved }].
+// A single-target move whose target already fainted hits the other foe instead. A KO is worth more when it comes
+// before that foe moves. A KO under 90% sure leaves room for a backup hit from the partner.
+// Returns { score, picks: [{ id, opt, hits: [{ foe, pct, ko, chance, step, first }] }] } in actors' order (chance: the
+// foe's KO chance once this hit lands, counting earlier hits on it this turn; step: 0 for the one that moves first;
+// first: it lands before that foe moves).
+export function pairPlan(actors, foes, ctx = {}) {
+  const faster = (a, b) => (ctx.trickRoom ? a < b : a > b);
+  const first = (pri, speed, f) => !f.moved && (pri > 0 || (pri === 0 && faster(speed, f.speed)));
+  const run = (choice) => {
+    const order = [...choice].sort((x, y) => y.opt.pri - x.opt.pri || (faster(x.actor.speed, y.actor.speed) ? -1 : faster(y.actor.speed, x.actor.speed) ? 1 : 0));
+    const left = Object.fromEntries(foes.map((f) => [f.id, f.left]));
+    const sash = Object.fromEntries(foes.map((f) => [f.id, f.endure && f.left >= 100]));
+    const taken = Object.fromEntries(foes.map((f) => [f.id, []]));
+    const hits = new Map();
+    let redirects = 0;
+    for (const [step, { actor, opt }] of order.entries()) {
+      let ids = (opt.target ? [opt.target] : foes.map((f) => f.id)).filter((id) => left[id] > 0);
+      if (opt.target && !ids.length) {
+        ids = foes.filter((f) => left[f.id] > 0).map((f) => f.id);
+        redirects += ids.length;
+      }
+      hits.set(actor.id, ids.map((id) => {
+        const pct = opt.dmg[id] ?? 0;
+        if (!(pct > 0)) return { foe: id, pct: 0, ko: false, chance: 0, step };
+        const sashed = sash[id] && pct >= left[id];
+        sash[id] = false;
+        taken[id].push(pct);
+        const chance = sashed ? 0 : koChance(taken[id], foes.find((f) => f.id === id).left);
+        // Only a sure KO sends the partner's hit elsewhere; a shaky one can still use a backup hit.
+        left[id] = sashed ? 1 : chance >= 0.9 ? 0 : Math.max(left[id] - pct, 0.5);
+        return { foe: id, pct, ko: chance >= 0.5, chance, step, first: first(opt.pri, actor.speed, foes.find((f) => f.id === id)) };
+      }));
+    }
+    let score = -redirects * 0.01;
+    for (const f of foes) {
+      const all = [...hits.values()].flat().filter((h) => h.foe === f.id && h.pct > 0);
+      if (!all.length) continue;
+      score += Math.min(1, taken[f.id].reduce((s, x) => s + x, 0) / Math.max(f.left, 1));
+      const last = all.at(-1);
+      score += last.chance * (1 + (last.first ? 0.5 : 0));
+    }
+    score -= choice.reduce((s, c) => s + (c.opt.cost ?? 0), 0);
+    return { score, hits };
+  };
+  const lists = actors.map((a) => a.options.map((opt) => ({ actor: a, opt })));
+  const combos = lists.length === 1 ? lists[0].map((x) => [x]) : lists.length === 2 ? lists[0].flatMap((x) => lists[1].map((y) => [x, y])) : [];
+  let best = null;
+  for (const choice of combos) {
+    const r = run(choice);
+    if (!best || r.score > best.score + 1e-9) best = { ...r, choice };
+  }
+  if (!best) return null;
+  return { score: best.score, picks: best.choice.map(({ actor, opt }) => ({ id: actor.id, opt, hits: best.hits.get(actor.id) })) };
+}
+
 // ---------- turn log clues ----------
 
 // Grassy Glide has priority in Grassy Terrain (always from a Pokémon that sets it itself).

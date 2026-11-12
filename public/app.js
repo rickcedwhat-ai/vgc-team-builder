@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, ATE_ABILITIES, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
@@ -1906,109 +1906,94 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     });
     return moves.length === m.f.moves.length ? m.f : { ...m.f, moves };
   };
-  // A hit's worth: the share of its remaining HP it takes, plus 1 for a likely KO (not through a Focus Sash or Sturdy).
-  const hitScore = (pct, left, o) => Math.min(1, pct / Math.max(left, 1)) + (pct >= left && !(left >= 100 && o.f.endure) ? 1 : 0);
-  // The best move that hits both of theirs, scored on both targets together.
-  const spreadPick = (m) => {
-    const foes = theirs.filter((o) => hpOf(o.tag) > 0);
-    if (foes.length < 2) return null;
-    let best = null;
-    for (const mv of safeMoves(m).moves.filter((x) => x.spread && x.cls !== 'status')) {
-      const hits = foes.map((o) => {
-        const pct = damage(m.f, o.f, mv, duelCtx(ctx, m, o));
-        const left = hpOf(o.tag);
-        return { o, pct, ko: pct >= left && !(left >= 100 && o.f.endure) };
-      });
-      const score = hits.reduce((s, x) => s + hitScore(x.pct, hpOf(x.o.tag), x.o), 0);
-      if (!best || score > best.score) best = { mv, hits, score };
-    }
-    return best;
-  };
-  const targets = (m) => {
-    const f = safeMoves(m);
-    const priority = priorityMoves({ f });
-    return theirs.map((o) => {
-      const left = hpOf(o.tag);
-      const c = duelCtx(ctx, m, o);
-      const sash = left >= 100 && o.f.endure;
-      // A priority move that finishes it beats a stronger move that might come too late.
-      const fin = sash ? null : priority.find((mv) => damage(f, o.f, mv, c) >= left);
-      const h = fin ? { move: fin.name, pct: damage(f, o.f, fin, c) } : bestMove(f, o.f, c);
-      return { o, h, left, fin, ko: !!h && h.pct >= left && !sash };
-    }).filter((x) => x.h).sort((a, c) => c.ko - a.ko || !!c.fin - !!a.fin || c.h.pct / c.left - a.h.pct / a.left);
-  };
-  const acting = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag)).map((m) => {
-    const options = targets(m);
-    const w = spreadPick(m);
-    return { m, options, wide: w && (!options[0] || w.score > hitScore(options[0].h.pct, options[0].left, options[0].o) + 0.1) ? w : null };
-  });
-  // One KO per target: priority finishers first, then the faster attacker; the other one aims elsewhere.
-  const claims = new Map();
-  const gone = new Set(); // knocked out by priority before they move
-  const margin = new Map(); // how sure each claimed KO is: damage over HP left
-  for (const a of acting) {
-    for (const x of a.wide?.hits ?? []) {
-      if (!x.ko || claims.has(x.o.tag)) continue;
-      claims.set(x.o.tag, a.m);
-      margin.set(x.o.tag, x.pct / Math.max(hpOf(x.o.tag), 1));
-    }
-  }
-  for (const a of [...acting].filter((x) => !x.wide).sort((x, y) => !!y.options[0]?.fin - !!x.options[0]?.fin || ourSpe(ctx, y.m) - ourSpe(ctx, x.m))) {
-    const k = a.options.find((x) => x.ko && !claims.has(x.o.tag));
-    if (k) claims.set(k.o.tag, a.m);
-    if (k?.fin) gone.add(k.o.tag);
-  }
+  // Both attackers' moves are picked together (pairPlan): every move and target of one against every one of the other,
+  // in the order they'll move, so they split KOs, double into what neither takes alone and back up a shaky KO.
+  const foesUp = theirs.filter((o) => hpOf(o.tag) > 0);
+  const firstTurnOut = (m) => !ctx.b.log.some((e) => e.by === m.tag && !e.planned);
+  const actors = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag) && hpOf(m.tag) > 0).map((m) => ({
+    id: m.tag,
+    speed: ourSpe(ctx, m),
+    options: safeMoves(m).moves.filter((mv) => mv.cls !== 'status' && (!FIRST_TURN.has(mv.name) || firstTurnOut(m))).flatMap((mv) => {
+      const pri = priorityOf(m.f, mv, ctx.terrain);
+      const dmg = Object.fromEntries(foesUp.map((o) => [o.tag,
+        (ctx.terrain === 'psychic' && pri > 0 && grounded(o.f)) || !canAffect(m.f, o.f, mv, abilityKnown(ctx, o.tag)) ? 0
+          : damage(m.f, o.f, mv, { ...duelCtx(ctx, m, o), firstHit: hpOf(o.tag) >= 100 })]));
+      const ally = allyHit(m, mv);
+      const opt = { move: mv.name, pri, dmg, ally, cost: ally ? 0.5 * Math.min(1, ally.pct / Math.max(hpOf(ally.p.tag), 1)) : 0 };
+      return mv.spread ? [{ ...opt, target: null }] : foesUp.map((o) => ({ ...opt, target: o.tag }));
+    }),
+  })).filter((a) => a.options.length);
+  const plan = actors.length && foesUp.length
+    ? pairPlan(actors, foesUp.map((o) => ({ id: o.tag, left: hpOf(o.tag), speed: theirSpe(ctx, o), endure: !!o.f.endure, moved: moved.has(o.tag) })), { trickRoom: ctx.tr })
+    : null;
+  const pickOf = (m) => plan?.picks.find((p) => p.id === m.tag) ?? null;
+  // Knocked out (90%+ sure) before they get to move.
+  const gone = new Set((plan?.picks ?? []).flatMap((p) => p.hits.filter((h) => h.chance >= 0.9 && h.first).map((h) => h.foe)));
+  const koWord = (c) => (c >= 0.9 ? 'KO' : c >= 0.5 ? 'likely KO' : `${Math.round(c * 100)}% to KO`);
+  const main = [];
+  const sideOf = (m) => (ours.length > 1 ? `<span class="adv-side">${ours.indexOf(m) === 0 ? 'Left' : 'Right'}</span>` : '');
   for (const m of ours) {
     const hp = hpOf(m.tag);
+    const head = (text) => `${sideOf(m)}<b>${esc(m.f.name)}: ${text}</b>`;
     if (moved.has(m.tag)) {
-      out.push(`<span class="muted">${esc(m.f.name)} already moved this turn.</span>`);
+      main.push(`${sideOf(m)}<span class="muted">${esc(m.f.name)} already moved this turn.</span>`);
       continue;
     }
     if (newIn.has(m.tag)) {
-      out.push(`<span class="muted">${esc(m.f.name)} came in this turn; it moves next turn.</span>`);
+      main.push(`${sideOf(m)}<span class="muted">${esc(m.f.name)} came in this turn; it moves next turn.</span>`);
       continue;
     }
     if (waitOut.has(m.tag)) {
       const x = waitOut.get(m.tag);
       picks.push({ by: m.tag, move: 'Protect' });
-      out.push(`<b>${esc(m.f.name)}: Protect.</b> ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) faints at the end of the turn anyway; its Endeavor would drop ${esc(m.f.name)} to ~${x.to} HP.`);
+      main.push(`${head('Protect.')} ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) faints at the end of the turn anyway; its Endeavor would drop ${esc(m.f.name)} to ~${x.to} HP.`);
       continue;
     }
     if (m === encorer) {
       picks.push({ by: m.tag, move: 'Encore', target: trSetter.tag });
-      out.push(`<b>${esc(m.f.name)}: Encore on ${esc(trSetter.f.name)}.</b> Its last move was Trick Room, so Encore (Prankster goes first) makes it use Trick Room again, which ends it this turn. Only fails if it switches out or Protects.`);
+      main.push(`${head(`Encore on ${esc(trSetter.f.name)}.`)} Its last move was Trick Room, so Encore (Prankster goes first) makes it use Trick Room again, which ends it this turn. Only fails if it switches out or Protects.`);
       continue;
     }
     if (setsTailwind(m)) {
       const guard = guards(m);
       picks.push({ by: m.tag, move: guard ? 'Protect' : 'Tailwind' });
-      out.push(guard
-        ? `<b>${esc(m.f.name)}: Protect.</b> ${nameList(fakeOut.map((o) => esc(o.f.name)))} can Fake Out it. Set Tailwind next turn, once Fake Out stops working.`
-        : `<b>${esc(m.f.name)}: Tailwind.</b> ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
+      main.push(guard
+        ? `${head('Protect.')} ${nameList(fakeOut.map((o) => esc(o.f.name)))} can Fake Out it. Set Tailwind next turn, once Fake Out stops working.`
+        : `${head('Tailwind.')} ${nameList(fastOnes.map((o) => esc(o.f.name)))} outspeed${fastOnes.length === 1 ? 's' : ''} most of your lineup.`);
       continue;
     }
-    const { options, wide } = acting.find((a) => a.m === m);
-    // Everything already claimed: back up the shakiest KO.
-    const top = options.find((x) => !(claims.has(x.o.tag) && claims.get(x.o.tag) !== m))
-      ?? [...options].sort((x, y) => y.ko - x.ko || (margin.get(x.o.tag) ?? 9) - (margin.get(y.o.tag) ?? 9))[0];
-    const backup = top && claims.has(top.o.tag) && claims.get(top.o.tag) !== m ? claims.get(top.o.tag) : null;
-    if (wide) {
-      picks.push({ by: m.tag, move: wide.mv.name });
-      const ally = allyHit(m, wide.mv);
-      out.push(`<b>${esc(m.f.name)}: ${esc(wide.mv.name)}</b>, hitting both (${wide.hits.map((x) => `${esc(x.o.f.name)} ${roughPct(x.pct)}${x.ko ? ': likely KO' : ''}`).join(', ')}${ally?.pct > 0 ? `; also your ${esc(ally.p.f.name)} ${roughPct(ally.pct)}` : ''}).`);
-      spread.push(wide.mv.name);
-    } else if (top) {
-      picks.push({ by: m.tag, move: top.h.move, target: top.o.tag });
-      const mv = m.f.moves.find((x) => x.name === top.h.move);
-      const ally = mv && allyHit(m, mv);
-      out.push(`<b>${esc(m.f.name)}: ${esc(top.h.move)} on ${esc(top.o.f.name)}</b> (${roughPct(top.h.pct)}${top.left < 100 ? ` of its HP, ~${Math.round(top.left)}% left` : ''}${top.ko ? `: likely KO${top.fin ? ', and priority goes first' : ''}` : ''}${ally?.pct > 0 ? `; also hits your ${esc(ally.p.f.name)} for ${roughPct(ally.pct)}` : ''})${backup ? `, as backup in case ${esc(backup.f.name)}'s hit falls short` : ''}.`);
-      if (mv?.spread) spread.push(top.h.move);
+    const pick = pickOf(m);
+    if (pick) {
+      const { opt, hits } = pick;
+      const partner = plan.picks.find((p) => p !== pick);
+      const partnerName = partner && esc(tagName(ctx, partner.id));
+      // What this hit does to one foe, and how the partner's hit on the same foe adds up.
+      const hitText = (h) => {
+        const foe = esc(tagName(ctx, h.foe));
+        if (!h.pct) return `${foe}: no effect`;
+        const left = hpOf(h.foe);
+        const other = partner?.hits.find((x) => x.foe === h.foe && x.pct > 0);
+        let text = `${foe} ${roughPct(h.pct)}${left < 100 ? ` of its ~${Math.round(left)}%` : ''}`;
+        if (other && other.step < h.step) text += `, after ${partnerName}'s ${esc(partner.opt.move)}: ${koWord(h.chance)}`;
+        else if (h.chance >= 0.1) text += `: ${koWord(h.chance)}`;
+        if (other && other.step > h.step && other.chance > h.chance + 0.05) text += `; ${partnerName}'s ${esc(partner.opt.move)} follows up (${koWord(other.chance)})`;
+        if (h.chance >= 0.5 && opt.pri > 0 && h.first) text += ', and priority goes first';
+        return text;
+      };
+      picks.push({ by: m.tag, move: opt.move, ...(opt.target ? { target: opt.target } : {}) });
+      const ally = opt.ally?.pct > 0 ? `; also hits your ${esc(opt.ally.p.f.name)} for ${roughPct(opt.ally.pct)}` : '';
+      const redirectNote = opt.target && hits[0] && hits[0].foe !== opt.target ? ` (if ${esc(tagName(ctx, opt.target))} is already down, it hits ${esc(tagName(ctx, hits[0].foe))})` : '';
+      main.push(opt.target
+        ? `${head(`${esc(opt.move)} on ${esc(tagName(ctx, opt.target))}`)} (${hits.map(hitText).join('; ')}${ally})${redirectNote}.`
+        : `${head(esc(opt.move))}, hitting both (${hits.map(hitText).join('; ')}${ally}).`);
+      if (!opt.target) spread.push(opt.move);
     }
+    const kosFoe = (o) => pick?.hits.some((h) => h.foe === o.tag && h.chance >= 0.5);
     const skipped = m.f.moves.filter((x) => x.ally && allyHit(m, x)?.pct > 0 && !safeMoves(m).moves.includes(x));
     if (skipped.length) out.push(`<span class="muted">${esc(m.f.name)}: not ${nameList(skipped.map((x) => esc(x.name)))}, it would hit your ${esc(partnerOf(m).f.name)} too hard.</span>`);
     for (const o of theirs) {
       const left = hpOf(o.tag);
-      if (left >= 100 || (top?.ko && top.o === o)) continue;
+      if (left >= 100 || kosFoe(o)) continue;
       const fin = priorityMoves(m).find((mv) => damage(m.f, o.f, mv, duelCtx(ctx, m, o)) >= left);
       if (fin) out.push(`${esc(m.f.name)}'s ${esc(fin.name)} finishes ${esc(o.f.name)} (~${Math.round(left)}% left) before it moves.`);
     }
@@ -2037,7 +2022,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   for (const x of endeavors) {
     const open = x.hits.filter(({ m }) => !waitOut.has(m.tag));
     if (!open.length) continue;
-    const first = ours.filter((m) => !moved.has(m.tag) && goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)) && claims.get(x.o.tag) === m);
+    const first = ours.filter((m) => pickOf(m)?.hits.some((h) => h.foe === x.o.tag && h.chance >= 0.5 && h.first));
     out.push(`<b>Endeavor:</b> ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) can drop ${nameList(open.map(({ m }) => esc(m.f.name)))} to ~${x.to} HP for its partner to finish${first.length ? `; ${esc(first[0].f.name)} knocks it out before it moves` : x.doomed ? '' : '. Knock it out first, or Protect the one it will likely aim at'}.`);
   }
   if (!ctx.tw && !ctx.tr && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
@@ -2045,7 +2030,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   if (wide.length && spread.length) out.push(`${nameList(wide.map((o) => esc(o.f.name)))} may use Wide Guard, which blocks ${nameList([...new Set(spread)].map(esc))}.`);
   const redirect = theirs.filter((o) => runs(o, 'Rage Powder') || runs(o, 'Follow Me'));
   if (redirect.length) out.push(`${nameList(redirect.map((o) => esc(o.f.name)))} may pull single-target attacks onto itself (Rage Powder / Follow Me). Moves that hit both still work.`);
-  return out;
+  return [...main, ...out];
 }
 
 // One of ours on the field holds its Mega Stone and nobody on our side has Mega Evolved yet.
@@ -2222,6 +2207,43 @@ const turnsLeft = (n) => `${n} turn${n === 1 ? '' : 's'} left`;
 const moveType = (f, mv) => (ATE_ABILITIES[f?.ability] && mv.type === 'Normal' && mv.cls !== 'status' ? ATE_ABILITIES[f.ability] : mv.type);
 const runsMove = (o, name, min = 20) => o.revealed?.includes(name) || (o.info?.meta?.moves.find((mv) => mv.name === name)?.pct ?? 0) >= min;
 
+// The damage one move does to each Pokémon on the field it can hit (the foes, and its own partner for moves like
+// Earthquake): [{ tag, label, range, verdict, cls }], ours in HP and theirs in %, with a KO verdict (cls: ko / maybe /
+// sash / none / '').
+function moveHits(ctx, att, mv, { oursOn, theirsOn } = onField(ctx)) {
+  if (!att?.f || !mv || mv.cls === 'status') return [];
+  const you = att.tag.startsWith('you:');
+  const type = moveType(att.f, mv);
+  const pri = priorityOf(att.f, mv, ctx.terrain);
+  const foes = (you ? theirsOn : oursOn).filter((x) => x.f && hpOf(x.tag) > 0);
+  const partner = (you ? oursOn : theirsOn).find((x) => x.tag !== att.tag && x.f && hpOf(x.tag) > 0);
+  const targets = mv.spread ? [...foes, ...(mv.ally && partner ? [partner] : [])] : foes;
+  const why = (t) => {
+    if (type === 'Ground' && t.f.item === 'Air Balloon') return 'Air Balloon';
+    if (ctx.terrain === 'psychic' && pri > 0 && grounded(t.f)) return 'Psychic Terrain blocks priority';
+    return effectiveness(type, t.f.types) ? t.f.ability : `${t.f.types.join('/')} type`;
+  };
+  return targets.map((t) => {
+    const left = hpOf(t.tag);
+    const mine = t.tag.startsWith('you:');
+    const label = `${t === partner ? (you ? 'Your ' : 'Their ') : ''}${esc(tagName(ctx, t.tag))}`;
+    const blocked = ctx.terrain === 'psychic' && pri > 0 && grounded(t.f);
+    const avg = !blocked && canAffect(att.f, t.f, mv, abilityKnown(ctx, t.tag)) ? damage(att.f, t.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain, firstHit: left >= 100 }) : 0;
+    if (!avg) return { tag: t.tag, label, range: 'No effect', verdict: esc(why(t)), cls: 'none' };
+    const lo = (avg * 0.85) / 0.925;
+    const hi = avg / 0.925;
+    const sash = left >= 100 && t.f.endure;
+    const holder = t.f.item === 'Focus Sash' ? 'its Focus Sash' : 'Sturdy';
+    const verdict = hi < left ? `${Math.ceil(left / avg)} hits to KO`
+      : sash ? `${holder} leaves it at 1 HP`
+        : lo >= left ? 'KO' : `may KO (${Math.round(((hi - left) / (hi - lo)) * 100)}% of rolls)`;
+    const [a, z] = mine ? [rawHp(ctx, t.tag, Math.min(lo, 100)), rawHp(ctx, t.tag, Math.min(hi, 100))] : [Math.round(lo), Math.round(Math.min(hi, 999))];
+    const range = `${a === z ? a : `${a}–${z}`}${mine ? ' HP' : '%'}`;
+    const cls = hi < left ? '' : sash ? 'sash' : lo >= left ? 'ko' : 'maybe';
+    return { tag: t.tag, label, range, verdict: `${verdict}${left < 100 ? ` · ${hpShort(ctx, t.tag)} left` : ''}`, cls };
+  });
+}
+
 // What one move does this turn: its numbers, the damage to each Pokémon it can hit (as % of their HP, with a KO
 // verdict), who it moves before, and anything that would stop it.
 function movePanel(ctx, sel) {
@@ -2236,7 +2258,6 @@ function movePanel(ctx, sel) {
   const l = ready(lookup('move', mv.name));
   const pri = priorityOf(att.f, mv, ctx.terrain);
   const foes = (you ? theirsOn : oursOn).filter((x) => x.f && hpOf(x.tag) > 0);
-  const partner = (you ? oursOn : theirsOn).find((x) => x.tag !== att.tag && x.f && hpOf(x.tag) > 0);
   const spe = (x) => (x.tag.startsWith('you:') ? ourSpe(ctx, x) : theirSpe(ctx, x));
   const facts = [
     typeChip(type),
@@ -2246,30 +2267,8 @@ function movePanel(ctx, sel) {
     pri ? `priority ${pri > 0 ? '+' : ''}${pri}` : '',
     mv.spread ? (mv.ally ? 'hits everyone else on the field' : 'hits both of theirs') : '',
   ].filter(Boolean);
-  const targets = mv.cls === 'status' ? [] : mv.spread ? [...foes, ...(mv.ally && partner ? [partner] : [])] : foes;
-  const why = (t) => {
-    if (type === 'Ground' && t.f.item === 'Air Balloon') return 'Air Balloon';
-    if (ctx.terrain === 'psychic' && pri > 0 && grounded(t.f)) return 'Psychic Terrain blocks priority';
-    return effectiveness(type, t.f.types) ? t.f.ability : `${t.f.types.join('/')} type`;
-  };
-  const rows = targets.map((t) => {
-    const left = hpOf(t.tag);
-    const name = esc(tagName(ctx, t.tag));
-    const mine = t.tag.startsWith('you:');
-    const label = `${t === partner ? (you ? 'Your ' : 'Their ') : ''}${name}`;
-    const avg = canAffect(att.f, t.f, mv, abilityKnown(ctx, t.tag)) ? damage(att.f, t.f, mv, { weather: ctx.wctx.weather, terrain: ctx.terrain, firstHit: left >= 100 }) : 0;
-    if (!avg) return `<li class="none"><b>${label}</b><span>No effect</span><small>${esc(why(t))}</small></li>`;
-    const lo = (avg * 0.85) / 0.925;
-    const hi = avg / 0.925;
-    const sash = left >= 100 && t.f.endure;
-    const holder = t.f.item === 'Focus Sash' ? 'its Focus Sash' : 'Sturdy';
-    const verdict = hi < left ? `${Math.ceil(left / avg)} hits to KO`
-      : sash ? `${holder} leaves it at 1 HP`
-        : lo >= left ? 'KO' : `may KO (${Math.round(((hi - left) / (hi - lo)) * 100)}% of rolls)`;
-    const range = mine ? `${rawHp(ctx, t.tag, Math.min(lo, 100))}–${rawHp(ctx, t.tag, Math.min(hi, 100))} HP` : `${Math.round(lo)}–${Math.round(Math.min(hi, 999))}%`;
-    const cls = hi < left ? '' : sash ? 'sash' : lo >= left ? 'ko' : 'maybe';
-    return `<li class="${cls}"><b>${label}</b><span>${range}</span><small>${verdict}${left < 100 ? ` · ${hpShort(ctx, t.tag)} left` : ''}</small></li>`;
-  }).join('');
+  const rows = moveHits(ctx, att, mv, { oursOn, theirsOn })
+    .map((h) => `<li class="${h.cls}"><b>${h.label}</b><span>${h.range}</span><small>${h.verdict}</small></li>`).join('');
   const notes = [];
   if (mv.cls === 'status' && l?.effect) notes.push(esc(l.effect));
   if (mv.spread && !mv.ally && foes.length) {
@@ -2310,6 +2309,7 @@ function stepPlay(ctx) {
     .sort((a, c) => place(a) - place(c));
   const thisTurn = turnLog(b);
   const { oursOn, theirsOn } = onField(ctx);
+  const field = { oursOn, theirsOn };
   const picks = [];
   const advice = oursOn.length && theirsOn.length ? turnOneAdvice(ctx, oursOn, theirsOn, picks) : [];
   const sel = state.btMoveInfo && [...oursOn, ...theirsOn].some((x) => x.tag === state.btMoveInfo.tag) ? state.btMoveInfo : null;
@@ -2349,17 +2349,33 @@ function stepPlay(ctx) {
         <div class="hp-row"><div class="hp ${hp <= 25 ? 'low' : hp <= 50 ? 'mid' : ''}"><i style="width:${hp}%"></i></div><span class="hp-text">${you ? `${rawHp(ctx, x.tag)} / ${x.f.stats.hp}` : `${Math.round(hp)}%`}</span></div>
         ${boosts ? `<div class="fd-boosts">${boosts}</div>` : ''}
         <dl class="fd-facts"><dt>Ability</dt><dd>${abilities}</dd><dt>Item</dt><dd>${item}</dd></dl>
-        <div class="fd-moves">
+        <ul class="mvl">
           ${moves.map(({ name: mvName, pct }) => {
             const mv = moveOf(ctx, x.tag, mvName);
             const t = mv ? moveType(x.f, mv) : null;
             const used = thisTurn.some((e) => e.by === x.tag && e.move === mvName && !e.planned);
-            const sug = you && !used && picks.some((p) => p.by === x.tag && p.move === mvName);
+            const sug = you && !used ? picks.find((p) => p.by === x.tag && p.move === mvName) : null;
             const on = sel?.tag === x.tag && sel.move === mvName;
             const cls = [used ? 'used' : sug ? 'sug' : !you && x.revealed.includes(mvName) ? 'seen' : '', on ? 'open' : ''].join(' ');
-            return `<button class="mv ${cls}" ${t ? `style="--c:${TYPE_COLORS[t]}"` : ''} data-bt-info="${tag}" data-bt-mv="${esc(mvName)}" title="${used ? 'Used this turn. ' : sug ? 'Suggested. ' : ''}Tap for its damage and Speed">${t ? typeIcon(t) : ''}<span>${esc(mvName)}</span>${pct != null ? `<small>${Math.round(pct)}%</small>` : ''}</button>`;
+            const l = mv ? ready(lookup('move', mv.name)) : null;
+            const pri = mv && x.f ? priorityOf(x.f, mv, ctx.terrain) : mv?.priority ?? 0;
+            const meta = mv ? [
+              `${categoryIcon(mv.cls)}${cap(mv.cls)}`,
+              mv.power ? `${mv.power}` : '',
+              l?.accuracy ? `${l.accuracy}%` : '',
+              pri ? `priority ${pri > 0 ? '+' : ''}${pri}` : '',
+              mv.spread ? (mv.ally ? 'hits all' : 'hits both') : '',
+            ].filter(Boolean).join(' · ') : 'Loading…';
+            const hits = mv && x.f ? moveHits(ctx, x, mv, field) : [];
+            const aimed = (h) => sug && (sug.target ? sug.target === h.tag : !h.tag.startsWith(x.tag.split(':')[0]));
+            return `<li class="mvl-row ${cls}" ${t ? `style="--c:${TYPE_COLORS[t]}"` : ''}>
+              <button class="mvl-head" data-bt-info="${tag}" data-bt-mv="${esc(mvName)}" title="${used ? 'Used this turn. ' : sug ? 'Suggested. ' : ''}Tap for who it moves before and what could stop it">
+                ${t ? typeIcon(t) : ''}<b>${esc(mvName)}</b><span class="mvl-meta">${meta}</span>${sug ? '<span class="mvl-tag">Suggested</span>' : used ? '<span class="mvl-tag used">Used</span>' : ''}${pct != null ? `<small class="mvl-pct" title="Share of players who run it">${Math.round(pct)}%</small>` : ''}
+              </button>
+              ${hits.length ? `<ul class="mvl-hits">${hits.map((h) => `<li class="${h.cls} ${aimed(h) ? 'aim' : ''}"><span>${h.label}</span><b>${h.range}</b><small>${h.verdict}</small></li>`).join('')}</ul>` : ''}
+            </li>`;
           }).join('')}
-        </div>
+        </ul>
       </div>`;
   };
   const empty = '<div class="fd-mon empty"><span>Empty</span></div>';

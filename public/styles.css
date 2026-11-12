@@ -823,3 +823,32 @@ details summary { cursor: pointer; }
 .syn.pos { border-color: rgba(76,195,138,.4); }
 .syn.neg { border-color: rgba(229,90,90,.4); }
 .syn b { margin-left: 3px; }
+
+/* Battle field cards: one row per move, its damage to each target indented under it. */
+.mvl { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.mvl-row { border-left: 3px solid var(--c, var(--border)); border-radius: 6px; background: rgba(255,255,255,.025); }
+.mvl-row.sug { background: rgba(242,193,78,.08); box-shadow: inset 0 0 0 1px rgba(242,193,78,.45); }
+.mvl-row.used { background: rgba(242,193,78,.16); }
+.mvl-row.seen .mvl-head b { color: #ffb4b4; }
+.mvl-row.open { box-shadow: inset 0 0 0 1px var(--accent); }
+.mvl-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border: 0; background: transparent; color: var(--text); text-align: left; font-size: 12.5px; }
+.mvl-head .ticon { width: 14px; height: 14px; flex: none; }
+.mvl-head b { font-size: 12.5px; white-space: nowrap; }
+.mvl-meta { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mvl-meta .cat-icon svg { width: 13px; height: 13px; }
+.mvl-tag { margin-left: auto; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; color: #1a1d24; background: var(--accent); }
+.mvl-tag.used { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+.mvl-pct { margin-left: auto; font-size: 10.5px; color: var(--muted); }
+.mvl-tag + .mvl-pct { margin-left: 4px; }
+.mvl-hits { list-style: none; margin: 0; padding: 0 8px 5px 26px; display: grid; gap: 1px; }
+.mvl-hits li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: 11.5px; }
+.mvl-hits li span { color: #cfd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mvl-hits li b { font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; }
+.mvl-hits li small { grid-column: 1 / -1; font-size: 10.5px; color: var(--muted); }
+.mvl-hits li.ko b, .mvl-hits li.ko small { color: var(--neg); }
+.mvl-hits li.maybe b, .mvl-hits li.maybe small { color: var(--warn); }
+.mvl-hits li.sash small { color: var(--accent); }
+.mvl-hits li.none b { color: var(--muted); font-weight: 600; }
+.mvl-hits li.aim span { color: var(--accent); font-weight: 600; }
+.mvl-hits li.aim span::before { content: '→ '; }
+.adv-side { display: inline-block; min-width: 38px; margin-right: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }

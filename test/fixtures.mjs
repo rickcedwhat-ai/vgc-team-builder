@@ -25,12 +25,21 @@ const MOVES = {
   'Dragon Claw': { type: 'Dragon', cls: 'physical', power: 80 },
   'Shadow Claw': { type: 'Ghost', cls: 'physical', power: 70 },
   Sandstorm: { type: 'Rock', cls: 'status', power: null },
+  'Dragon Pulse': { type: 'Dragon', cls: 'special', power: 85 },
+  'Earth Power': { type: 'Ground', cls: 'special', power: 90 },
+  'Power Gem': { type: 'Rock', cls: 'special', power: 80 },
+};
+
+// Builds the tests were written against, so retraining in the game doesn't break them (Garchomp: the physical
+// Mega Garchomp set it had until Nov 12).
+const PINNED = {
+  garchomp: { ability: 'Rough Skin', item: 'Garchompite', nature: 'Adamant', moves: ['Earthquake', 'Rock Slide', 'Dragon Claw', 'Protect'], statPoints: { hp: 2, atk: 32, def: 0, spa: 0, spd: 0, spe: 32 } },
 };
 
 // Mirrors the app: Mega when it holds a Mega Stone (form 'mega' / 'base' forces it).
 export function ours(id, form = null) {
   const p = roster.pokemon.find((x) => x.id === id);
-  const b = p.current;
+  const b = PINNED[id] ?? p.current;
   const stone = !!b.item && b.item !== 'Eviolite' && /ite( [XYZ])?$/.test(b.item);
   const form1 = (p.megas ?? []).find((m) => m.stone === b.item) ?? p.mega;
   const mega = form1 && form !== 'base' && (form === 'mega' || stone) ? form1 : null;

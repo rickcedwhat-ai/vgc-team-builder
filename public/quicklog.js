@@ -218,7 +218,8 @@ export function parseClause(text, live) {
       // Same name on both sides: a target is usually on the field, on the other side.
       const pick = m.mons.find((x) => x.side === foe && x.field) ?? m.mons.find((x) => x.field) ?? m.mons.find((x) => x.side === foe) ?? m.mons[0];
       i += m.len;
-      if (!target) target = pick;
+      // Its own HP (recoil, Rough Skin) isn't its target, whichever order the HP came in.
+      if (!target && pick.tag !== who.tag) target = pick;
       current = pick;
       continue;
     }

@@ -142,6 +142,7 @@ for (const { base, entries } of groups.values()) {
         ...m, type: mv.type, cat: mv.category, power: mv.basePower || null,
         ...(mv.priority ? { priority: mv.priority } : {}),
         ...(['allAdjacentFoes', 'allAdjacent'].includes(mv.target) ? { spread: true } : {}),
+        ...(mv.target === 'allAdjacent' ? { ally: true } : {}),
         ...(mv.multihit ? { hits: mv.multihit } : {}),
       };
     }),

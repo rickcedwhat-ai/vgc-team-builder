@@ -545,7 +545,7 @@ function ourFighter(p, form = null) {
 
 // Their likely set: Mega if most players use it, top-4 moves plus anything 20%+ run, the usual item if 50%+ hold it.
 const MEGA_STONE = /ite( [XYZ])?$/;
-const metaMove = (mv) => ({ name: mv.name, type: mv.type, cls: mv.cat.toLowerCase(), power: mv.power, priority: mv.priority ?? 0, spread: !!mv.spread, hits: mv.hits, pct: mv.pct });
+const metaMove = (mv) => ({ name: mv.name, type: mv.type, cls: mv.cat.toLowerCase(), power: mv.power, priority: mv.priority ?? 0, spread: !!mv.spread, ally: !!mv.ally, hits: mv.hits, pct: mv.pct });
 
 // A guessed Mega that 20-80% of players use could go either way: f.alt is its other form, and plans are judged on both.
 // Palafin counts as Hero (what it spends most battles as) unless o.zero (it hasn't switched out yet).
@@ -1582,7 +1582,7 @@ const UNTARGETED = new Set(['user', 'users-field', 'user-and-allies', 'all-allie
 function apiMove(name) {
   const l = ready(lookup('move', name));
   if (!l) return null;
-  return { name, type: l.type, cls: l.cls, power: l.power, priority: l.priority ?? 0, spread: SPREAD_TARGETS.includes(l.target), target: l.target, pct: 0 };
+  return { name, type: l.type, cls: l.cls, power: l.power, priority: l.priority ?? 0, spread: SPREAD_TARGETS.includes(l.target), ally: l.target === 'all-other-pokemon', target: l.target, pct: 0 };
 }
 
 const needsTarget = (ctx, e) => {

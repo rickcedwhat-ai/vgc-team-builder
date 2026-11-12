@@ -106,3 +106,9 @@ test('unknown moves are kept as typed, unknown Pokémon are errors', () => {
   assert.match(parseClause('zzz protect', mons).error, /Who's/);
   assert.match(parseClause('sylv', mons).error, /What did/);
 });
+
+test('its own HP first (recoil, Rough Skin) is not its target', () => {
+  const c = parseClause('my arcanine extreme speed my arcanine 171hp their glimmora 0%', mons);
+  assert.equal(c.target, 'them:Glimmora');
+  assert.deepEqual(c.hp.map((h) => h.tag), ['you:arcanine', 'them:Glimmora']);
+});

@@ -404,6 +404,8 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const s = synergies([grass, bug], [them]);
   assert.equal(pick(s, 'leadspread').points, -0.25, 'their likely lead spreads into both our leads');
   assert.equal(pick(s, 'holes').points, -0.25, 'both weak to a type they carry');
+  const them2 = mon('Them2', ['Fire'], [{ name: 'Flamethrower', type: 'Fire', cls: 'special', power: 90, pct: 70 }]);
+  assert.equal(pick(synergies([grass, bug], [them, them2]), 'holes').points, -0.5, 'two of theirs carry it: twice the cost');
   assert.equal(pick(synergies([grass, bug]), 'holes'), undefined, 'holes only count against a team that carries the type');
 
   const fast = (name, spe, moves = []) => mon(name, ['Normal'], moves, { stats: { spe } });
@@ -468,6 +470,13 @@ test('pairPlan: both of ours pick together, in the order they move', () => {
     { id: 'L', speed: 50, options: [opt('Quick', 'X', { X: 30 }, { pri: 1 }), opt('Slow', 'X', { X: 35 })] },
   ], [{ id: 'X', left: 25, speed: 100 }]);
   assert.equal(pickOf(r, 'L').move, 'Quick');
+
+  // Both choices KO with the partner's follow-up: the harder hit wins (Power Gem over Dragon Pulse into Froslass).
+  r = pairPlan([
+    { id: 'L', speed: 200, options: [opt('Dragon Pulse', 'X', { X: 64 }), opt('Power Gem', 'X', { X: 81 })] },
+    { id: 'R', speed: 100, options: [opt('Hyper Voice', null, { X: 61 })] },
+  ], [{ id: 'X', left: 100, speed: 150 }]);
+  assert.equal(pickOf(r, 'L').move, 'Power Gem');
 });
 
 test('sendInPicks: the one that finishes the job with the partner, unless it gets knocked out coming in', () => {

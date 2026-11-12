@@ -1964,6 +1964,18 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   for (const x of endeavors.filter((e) => e.doomed)) {
     for (const { m } of x.hits) if (!protectedLast(m) && m.f.moves.some((mv) => mv.name === 'Protect')) waitOut.set(m.tag, x);
   }
+  // Their likely attacks that knock m out before it moves (priority counts; ourPri: the priority of what m would use).
+  const koThreats = (m, ourPri = 0) => {
+    const hp = hpOf(m.tag);
+    return theirs.filter((o) => hpOf(o.tag) > 0 && !moved.has(o.tag) && !newIn.has(o.tag)).flatMap((o) => o.f.moves
+      .filter((mv) => mv.cls !== 'status' && !FIRST_TURN.has(mv.name) && (o.revealed.includes(mv.name) || (mv.pct ?? 100) >= 20))
+      .map((mv) => ({ o, mv, pri: priorityOf(o.f, mv, ctx.terrain), pct: damage(o.f, m.f, mv, duelCtx(ctx, m, o)) }))
+      .filter((x) => x.pct >= hp && !(hp >= 100 && m.f.endure) && !(x.pri > 0 && ctx.terrain === 'psychic' && grounded(m.f))
+        && (x.pri > ourPri || (x.pri === ourPri && goesFirst(ctx, theirSpe(ctx, o), ourSpe(ctx, m))))));
+  };
+  const ownPri = (m) => (setsTailwind(m) ? priorityOf(m.f, m.f.moves.find((mv) => mv.name === 'Tailwind'), ctx.terrain) : 0);
+  const protectOf = (m) => m.f.moves.find((mv) => PROTECTS.has(mv.name));
+  const canGuard = (m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && hpOf(m.tag) > 0 && !waitOut.has(m.tag) && !guards(m) && !protectedLast(m) && protectOf(m);
   const shielded = new Set(ours.filter((m) => guards(m) || waitOut.has(m.tag) || ctx.b.log.some((e) => e.turn === ctx.b.turn && e.by === m.tag && PROTECTS.has(e.move))).map((m) => m.tag));
   const priorityMoves = (m) => m.f.moves.filter((mv) => mv.cls !== 'status' && (mv.priority ?? 0) > 0).sort((a, c) => c.priority - a.priority);
   // Moves like Earthquake also hit our partner: skipped when they'd KO it or take 30%+ of its HP.
@@ -1983,22 +1995,35 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   // in the order they'll move, so they split KOs, double into what neither takes alone and back up a shaky KO.
   const foesUp = theirs.filter((o) => hpOf(o.tag) > 0);
   const firstTurnOut = (m) => !ctx.b.log.some((e) => e.by === m.tag && !e.planned);
-  const actors = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag) && hpOf(m.tag) > 0).map((m) => ({
-    id: m.tag,
-    speed: ourSpe(ctx, m),
-    options: attackOptions(ctx, m, foesUp, { moves: safeMoves(m).moves, firstOut: firstTurnOut(m), allyHit }),
-  })).filter((a) => a.options.length);
-  const plan = actors.length && foesUp.length
-    ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag) })), { trickRoom: ctx.tr })
-    : null;
-  const pickOf = (m) => plan?.picks.find((p) => p.id === m.tag) ?? null;
+  const planWithout = (skip) => {
+    const actors = ours.filter((m) => m !== encorer && !moved.has(m.tag) && !newIn.has(m.tag) && !setsTailwind(m) && !waitOut.has(m.tag) && !skip.has(m.tag) && hpOf(m.tag) > 0).map((m) => ({
+      id: m.tag,
+      speed: ourSpe(ctx, m),
+      options: attackOptions(ctx, m, foesUp, { moves: safeMoves(m).moves, firstOut: firstTurnOut(m), allyHit }),
+    })).filter((a) => a.options.length);
+    return actors.length && foesUp.length
+      ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag) })), { trickRoom: ctx.tr })
+      : null;
+  };
   // Knocked out (90%+ sure) before they get to move.
-  const gone = new Set((plan?.picks ?? []).flatMap((p) => p.hits.filter((h) => h.chance >= 0.9 && h.first).map((h) => h.foe)));
+  const goneIn = (p) => new Set((p?.picks ?? []).flatMap((x) => x.hits.filter((h) => h.chance >= 0.9 && h.first).map((h) => h.foe)));
+  let plan = planWithout(new Set());
+  let gone = goneIn(plan);
+  // One of ours that would be knocked out before it moves (by a foe the partner doesn't take out first) Protects, and
+  // the partner plays the turn alone.
+  const endangered = new Map(ours.filter(canGuard).map((m) => [m.tag, koThreats(m, ownPri(m)).filter((x) => !gone.has(x.o.tag))]).filter(([, xs]) => xs.length));
+  if (endangered.size) {
+    for (const tag of endangered.keys()) shielded.add(tag);
+    plan = planWithout(new Set(endangered.keys()));
+    gone = goneIn(plan);
+  }
+  const pickOf = (m) => plan?.picks.find((p) => p.id === m.tag) ?? null;
   const main = [];
   const sideOf = (m) => (ours.length > 1 ? `<span class="adv-side">${ours.indexOf(m) === 0 ? 'Left' : 'Right'}</span>` : '');
+  const megaNow = megaReady(ctx, ours);
   for (const m of ours) {
     const hp = hpOf(m.tag);
-    const head = (text) => `${sideOf(m)}<b>${esc(m.f.name)}: ${text}</b>`;
+    const head = (text) => `${sideOf(m)}<b>${esc(m.f.name)}: ${megaNow[0] === m ? '<span class="mega-first">✦ Mega Evolve</span>, then ' : ''}${text}</b>`;
     if (moved.has(m.tag)) {
       main.push(`${sideOf(m)}<span class="muted">${esc(m.f.name)} already moved this turn.</span>`);
       continue;
@@ -2016,6 +2041,12 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     if (m === encorer) {
       picks.push({ by: m.tag, move: 'Encore', target: trSetter.tag });
       main.push(`${head(`Encore on ${esc(trSetter.f.name)}.`)} Its last move was Trick Room, so Encore (Prankster goes first) makes it use Trick Room again, which ends it this turn. Only fails if it switches out or Protects.`);
+      continue;
+    }
+    if (endangered.has(m.tag)) {
+      const byFoe = [...new Map(endangered.get(m.tag).sort((a, c) => c.pri - a.pri || c.pct - a.pct).map((x) => [x.o.tag, x])).values()];
+      picks.push({ by: m.tag, move: protectOf(m).name });
+      main.push(`${head(`${esc(protectOf(m).name)}.`)} ${nameList(byFoe.map((x) => `${esc(x.o.f.name)}'s ${esc(x.mv.name)}${x.pri > 0 ? ' (priority)' : ''}`))} can knock it out${hp < 100 ? ` (~${Math.round(hp)}% left)` : ''} before it moves. Switch it out next turn if that's still true.`);
       continue;
     }
     if (setsTailwind(m)) {
@@ -2070,9 +2101,10 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
         .map((mv) => ({ o, mv, likely: o.revealed.includes(mv.name) || mv.pct >= 30, h: { move: mv.name, pct: damage(o.f, m.f, mv, duelCtx(ctx, m, o)) } }));
     });
     const firstKos = firstHits.filter((x) => x.likely && kills(x));
-    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag) && !newIn.has(o.tag) && !firstKos.some((x) => x.o === o)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter(kills);
-    const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}${x.mv ? ' (first turn out: it goes first)' : ''}`).join(', ');
-    const before = [...firstKos, ...kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)))];
+    const priKos = koThreats(m).filter((x) => x.pri > 0 && !gone.has(x.o.tag) && !firstKos.some((y) => y.o === x.o)).map((x) => ({ o: x.o, h: { move: x.mv.name, pct: x.pct }, pri: true }));
+    const kos = theirs.filter((o) => !moved.has(o.tag) && !gone.has(o.tag) && !newIn.has(o.tag) && !firstKos.some((x) => x.o === o) && !priKos.some((x) => x.o === o)).map((o) => ({ o, h: bestMove(o.f, m.f, duelCtx(ctx, m, o)) })).filter(kills);
+    const list = (xs) => xs.map((x) => `${esc(x.o.f.name)}'s ${esc(x.h.move)}${x.mv ? ' (first turn out: it goes first)' : x.pri ? ' (priority)' : ''}`).join(', ');
+    const before = [...firstKos, ...priKos, ...kos.filter((x) => !goesFirst(ctx, ourSpe(ctx, m), theirSpe(ctx, x.o)))];
     for (const x of firstHits.filter((y) => !y.likely && kills(y))) {
       out.push(`<span class="muted">${esc(x.o.f.name)} may carry ${esc(x.mv.name)} (${Math.round(x.mv.pct)}% of sets): it goes first on its first turn out and would knock out ${esc(m.f.name)}.</span>`);
     }
@@ -2097,22 +2129,24 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   return [...main, ...out];
 }
 
-// One of ours on the field holds its Mega Stone and nobody on our side has Mega Evolved yet.
-function megaReminder(ctx, ours) {
+// Ours on the field that hold their Mega Stone, can move this turn, while nobody on our side has Mega Evolved yet.
+function megaReady(ctx, ours) {
   const b = ctx.b;
-  if (b.mega.some((t) => t.startsWith('you:')) || b.editing) return '';
+  if (b.mega.some((t) => t.startsWith('you:')) || b.editing) return [];
   const moved = new Set(b.log.filter((e) => e.turn === b.turn && !e.planned).map((e) => e.by));
-  const ready = ours.filter((m) => megaOf(m.p) && isMegaStone(buildFor(m.p).item) && hpOf(m.tag) > 0 && !moved.has(m.tag) && !(b.cameIn ?? []).includes(m.tag));
-  if (!ready.length) return '';
-  const m = ready[0];
+  return ours.filter((m) => megaOf(m.p) && isMegaStone(buildFor(m.p).item) && hpOf(m.tag) > 0 && !moved.has(m.tag) && !(b.cameIn ?? []).includes(m.tag));
+}
+
+// The first row of its move list: Mega Evolve before picking a move.
+function megaRow(m, ready) {
   const mega = megaOf(m.p);
   const spe = [ourFighter(m.p, 'base').stats.spe, ourFighter(m.p, 'mega').stats.spe];
+  const others = ready.filter((x) => x !== m);
   return `
-    <div class="mega-now">
-      <span class="mega-spark">✦</span>
-      <div><b>Mega Evolve ${esc(m.p.nickname || m.p.species)} this turn${ready.length > 1 ? ` <i>(or ${nameList(ready.slice(1).map((x) => esc(x.p.nickname || x.p.species)))}: only one per battle)</i>` : ''}</b>
-        <small>Turn it on before picking its move: ${esc(mega.ability)}, ${mega.types.map(esc).join('/')}${spe[0] !== spe[1] ? `, Speed ${spe[0]} → ${spe[1]}` : ''}.</small></div>
-    </div>`;
+    <li class="mvl-row mega-row">
+      <div class="mvl-head"><span class="mega-spark">✦</span><b>Mega Evolve first</b>${others.length ? `<small class="mvl-pct">or ${nameList(others.map((x) => esc(x.f.name)))}: one per battle</small>` : ''}</div>
+      <small class="mega-why">Press the button before picking a move: ${esc(mega.ability)}, ${mega.types.map(esc).join('/')}${spe[0] !== spe[1] ? `, Speed ${spe[0]} → ${spe[1]}` : ''}.</small>
+    </li>`;
 }
 
 function battleField(ctx) {
@@ -2374,6 +2408,7 @@ function stepPlay(ctx) {
   const thisTurn = turnLog(b);
   const { oursOn, theirsOn } = onField(ctx);
   const field = { oursOn, theirsOn };
+  const megaNow = megaReady(ctx, oursOn);
   const picks = [];
   const advice = oursOn.length && theirsOn.length ? turnOneAdvice(ctx, oursOn, theirsOn, picks) : [];
   const sel = state.btMoveInfo && [...oursOn, ...theirsOn].some((x) => x.tag === state.btMoveInfo.tag) ? state.btMoveInfo : null;
@@ -2414,6 +2449,7 @@ function stepPlay(ctx) {
         ${boosts ? `<div class="fd-boosts">${boosts}</div>` : ''}
         <dl class="fd-facts"><dt>Ability</dt><dd>${abilities}</dd><dt>Item</dt><dd>${item}</dd></dl>
         <ul class="mvl">
+          ${you && megaNow.includes(x) ? megaRow(x, megaNow) : ''}
           ${moves.map(({ name: mvName, pct }) => {
             const mv = moveOf(ctx, x.tag, mvName);
             const t = mv ? moveType(x.f, mv) : null;
@@ -2519,7 +2555,6 @@ function stepPlay(ctx) {
       ${sel ? movePanel(ctx, sel) : '<p class="hint">Tap a move for its damage to each Pokémon on the field and who it moves before.</p>'}
     </section>
     <section class="card turn-card">
-      ${megaReminder(ctx, oursOn)}
       ${cameraBox()}
       <div class="turn-grid">
         <div>

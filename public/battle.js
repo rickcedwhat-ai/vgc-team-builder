@@ -399,6 +399,8 @@ export function pairPlan(actors, foes, ctx = {}) {
       score += last.chance * (1 + (last.first ? 0.5 : 0));
     }
     score -= choice.reduce((s, c) => s + (c.opt.cost ?? 0), 0);
+    // Ties (both choices KO) go to the one that hits harder: more room for a low roll or a miss.
+    score += 1e-4 * [...hits.values()].flat().reduce((s, h) => s + h.pct, 0);
     return { score, hits };
   };
   const lists = actors.map((a) => a.options.map((opt) => ({ actor: a, opt })));
@@ -667,11 +669,13 @@ export function synergies(lineup, opps = []) {
     const points = Math.round(Math.min(1.5, n * 0.15) * odds * 100) / 100;
     if (n) out.push({ kind: 'tailwind', points, text: `${tailwinder.name}'s Tailwind${habit} lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs` });
   }
-  const theirTypes = new Set(opps.flatMap((o) => o.moves.filter(used).map((m) => moveType(o, m))));
-  const holes = typeHoles(lineup).filter((h) => theirTypes.has(h.type));
+  // Each hole costs more the more of theirs carry the type and the more of ours it hits (4× counts extra).
+  const holes = typeHoles(lineup)
+    .map((h) => ({ ...h, by: opps.filter((o) => o.moves.some((m) => used(m) && moveType(o, m) === h.type)) }))
+    .filter((h) => h.by.length);
   if (holes.length) {
-    const points = sumCapped(holes.map((h) => -0.5 - (h.x4.length ? 0.25 : 0)), -1.5, 0);
-    out.push({ kind: 'holes', points, text: `${holes.map((h) => `${h.type} hits ${list(h.weak.map(name))}`).join('; ')}, and they carry it` });
+    const points = sumCapped(holes.map((h) => -0.25 * h.by.length * (h.weak.length - h.resist.length + (h.x4.length ? 1 : 0))), -3, 0);
+    out.push({ kind: 'holes', points, text: `${holes.map((h) => `${h.type} hits ${list(h.weak.map(name))}, and ${list(h.by.map(name))} carr${h.by.length > 1 ? 'y' : 'ies'} it`).join('; ')}` });
   }
 
   const theirLeads = opps.filter((o) => o.lead != null).sort((a, b) => b.lead - a.lead).slice(0, 2);

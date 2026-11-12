@@ -2345,8 +2345,18 @@ function moveHits(ctx, att, mv, { oursOn, theirsOn } = onField(ctx)) {
     const [a, z] = mine ? [rawHp(ctx, t.tag, Math.min(lo, 100)), rawHp(ctx, t.tag, Math.min(hi, 100))] : [Math.round(lo), Math.round(Math.min(hi, 999))];
     const range = `${a === z ? a : `${a}–${z}`}${mine ? ' HP' : '%'}`;
     const cls = hi < left ? '' : sash ? 'sash' : lo >= left ? 'ko' : 'maybe';
-    return { tag: t.tag, label, range, verdict: `${verdict}${left < 100 ? ` · ${hpShort(ctx, t.tag)} left` : ''}`, cls };
+    // Where its HP bar lands (% of max HP): surely kept, maybe kept (the damage roll), surely lost.
+    const floor = sash ? 1 : 0;
+    const bar = { left, keep: Math.max(floor, left - hi), roll: Math.max(floor, left - lo), after: Math.max(floor, left - avg) };
+    return { tag: t.tag, label, range, verdict: `${verdict}${left < 100 ? ` · ${hpShort(ctx, t.tag)} left` : ''}`, cls, bar, short: cls === 'ko' ? 'KO' : cls === 'maybe' ? 'may KO' : cls === 'sash' ? '1 HP' : '' };
   });
+}
+
+// A target's HP bar after the hit: what it surely keeps, the damage roll's range, and the HP it surely loses.
+function dmgBar({ left, keep, roll, after }) {
+  const tone = after <= 25 ? 'low' : after <= 50 ? 'mid' : '';
+  const seg = (cls, from, to) => (to > from ? `<i class="${cls}" style="left:${from}%;width:${to - from}%"></i>` : '');
+  return `<span class="dbar ${tone}">${seg('keep', 0, keep)}${seg('roll', keep, roll)}${seg('lose', roll, Math.min(100, left))}</span>`;
 }
 
 // What one move does this turn: its numbers, the damage to each Pokémon it can hit (as % of their HP, with a KO
@@ -2467,19 +2477,18 @@ function stepPlay(ctx) {
             const l = mv ? ready(lookup('move', mv.name)) : null;
             const pri = mv && x.f ? priorityOf(x.f, mv, ctx.terrain) : mv?.priority ?? 0;
             const meta = mv ? [
-              `${categoryIcon(mv.cls)}${cap(mv.cls)}`,
-              mv.power ? `${mv.power}` : '',
-              l?.accuracy ? `${l.accuracy}%` : '',
-              pri ? `priority ${pri > 0 ? '+' : ''}${pri}` : '',
+              categoryIcon(mv.cls),
+              l?.accuracy && l.accuracy < 100 ? `${l.accuracy}%` : '',
+              pri ? `${pri > 0 ? '+' : ''}${pri}` : '',
               mv.spread ? (mv.ally ? 'hits all' : 'hits both') : '',
-            ].filter(Boolean).join(' · ') : 'Loading…';
+            ].filter(Boolean).join(' ') : 'Loading…';
             const hits = mv && x.f ? moveHits(ctx, x, mv, field) : [];
             const aimed = (h) => sug && (sug.target ? sug.target === h.tag : !h.tag.startsWith(x.tag.split(':')[0]));
             return `<li class="mvl-row ${cls}" ${t ? `style="--c:${TYPE_COLORS[t]}"` : ''}>
-              <button class="mvl-head" data-bt-info="${tag}" data-bt-mv="${esc(mvName)}" title="${used ? 'Used this turn. ' : sug ? 'Suggested. ' : ''}Tap for who it moves before and what could stop it">
+              <button class="mvl-head" data-bt-info="${tag}" data-bt-mv="${esc(mvName)}" title="${used ? 'Used this turn. ' : sug ? 'Suggested. ' : ''}${mv ? `${cap(mv.cls)}${mv.power ? `, ${mv.power} power` : ''}${l?.accuracy ? `, ${l.accuracy}% accurate` : ''}${pri ? `, priority ${pri > 0 ? '+' : ''}${pri}` : ''}. ` : ''}Tap for the damage numbers, who it moves before and what could stop it">
                 ${t ? typeIcon(t) : ''}<b>${esc(mvName)}</b><span class="mvl-meta">${meta}</span>${sug ? '<span class="mvl-tag">Suggested</span>' : used ? '<span class="mvl-tag used">Used</span>' : ''}${pct != null ? `<small class="mvl-pct" title="Share of players who run it">${Math.round(pct)}%</small>` : ''}
               </button>
-              ${hits.length ? `<ul class="mvl-hits">${hits.map((h) => `<li class="${h.cls} ${aimed(h) ? 'aim' : ''}"><span>${h.label}</span><b>${h.range}</b><small>${h.verdict}</small></li>`).join('')}</ul>` : ''}
+              ${hits.length ? `<ul class="mvl-hits">${hits.map((h) => `<li class="${h.cls} ${aimed(h) ? 'aim' : ''}" title="${h.range}: ${h.verdict}"><span>${h.label}</span>${h.bar ? dmgBar(h.bar) : `<em>${h.verdict}</em>`}<b>${h.short}</b></li>`).join('')}</ul>` : ''}
             </li>`;
           }).join('')}
         </ul>

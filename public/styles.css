@@ -847,22 +847,22 @@ details summary { cursor: pointer; }
 .mvl-tag.used { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .mvl-pct { margin-left: auto; font-size: 10.5px; color: var(--muted); }
 .mvl-tag + .mvl-pct { margin-left: 4px; }
-/* Narrow cards: the move's numbers go on a second line under its name. */
-@container (max-width: 360px) {
-  .mvl-head { flex-wrap: wrap; row-gap: 1px; }
-  .mvl-meta { display: block; order: 1; flex-basis: 100%; padding-left: 20px; white-space: normal; }
-  .mvl-meta .cat-icon { display: inline-block; vertical-align: -2px; margin-right: 2px; }
-  .mvl-meta .cat-icon svg { display: inline-block; }
-}
-.mvl-hits { list-style: none; margin: 0; padding: 0 8px 5px 26px; display: grid; gap: 1px; }
-.mvl-hits li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; font-size: 11.5px; }
-.mvl-hits li span { color: #cfd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mvl-hits li b { font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right; }
-.mvl-hits li small { grid-column: 1 / -1; font-size: 10.5px; color: var(--muted); }
-.mvl-hits li.ko b, .mvl-hits li.ko small { color: var(--neg); }
-.mvl-hits li.maybe b, .mvl-hits li.maybe small { color: var(--warn); }
-.mvl-hits li.sash small { color: var(--accent); }
-.mvl-hits li.none b { color: var(--muted); font-weight: 600; }
-.mvl-hits li.aim span { color: var(--accent); font-weight: 600; }
-.mvl-hits li.aim span::before { content: '→ '; }
+.mvl-hits { list-style: none; margin: 0; padding: 0 8px 6px 26px; display: grid; gap: 3px; }
+.mvl-hits li { display: grid; grid-template-columns: minmax(0, 5.5em) minmax(0, 1fr) 3.4em; column-gap: 6px; align-items: center; font-size: 11px; }
+.mvl-hits li span { color: #aeb5c3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mvl-hits li b { font-size: 10.5px; text-align: right; white-space: nowrap; }
+.mvl-hits li em { font-style: normal; font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mvl-hits li.ko b { color: var(--neg); }
+.mvl-hits li.maybe b { color: var(--warn); }
+.mvl-hits li.sash b { color: var(--accent); }
+.mvl-hits li.aim span { color: var(--accent); font-weight: 700; }
+.mvl-hits li.aim .dbar { border-color: var(--accent); }
+/* Expected HP after the hit: solid is surely kept, faded is the damage roll, red is surely lost. */
+.dbar { position: relative; height: 7px; border-radius: 999px; background: #10141b; border: 1px solid var(--border); overflow: hidden; }
+.dbar i { position: absolute; top: 0; bottom: 0; }
+.dbar .keep { background: #3fb97f; }
+.dbar .roll { background: #3fb97f; opacity: .4; }
+.dbar.mid .keep, .dbar.mid .roll { background: #f2c14e; }
+.dbar.low .keep, .dbar.low .roll { background: #ff6b6b; }
+.dbar .lose { background: repeating-linear-gradient(135deg, rgba(255,107,107,.45) 0 3px, rgba(255,107,107,.18) 3px 6px); }
 .adv-side { display: inline-block; min-width: 38px; margin-right: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }

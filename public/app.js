@@ -1,6 +1,6 @@
 import {
   STATS, NATURES, TYPES, TR_MIN, attackType, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
-  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, sendInPicks, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
+  effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, DOUBLES_WEIGHT, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, sendInPicks, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, speedBound, changesSpeed, SPEED_ABILITIES, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
 import { parseClause } from './quicklog.js';
@@ -722,7 +722,7 @@ function backtestCard() {
         <div><b>${w(bt.target)}</b><small>with planned changes <span class="${diff > 0.05 ? 'pos' : diff < -0.05 ? 'neg' : 'muted'}">${sign(diff)}</span></small></div>
         <div><b>${bt.wins}</b><small>actual wins of ${n}</small></div>
       </div>
-      <p class="hint">Each battle: their six as logged (with the Megas and moves they showed), the plan the pick step would choose, and its score as a win chance fitted to your results. One Mega per battle: a lineup with two stones counts the better one. The score tracks results, but loosely: a win outscored a loss in ${pct(bt.agreement)} of pairs (50% would mean it says nothing). It judges one-on-one duels plus a few doubles synergies (team weather, Tailwind, spread moves that hit partners, Fake Out support, shared weaknesses). Differences under about one win are noise.</p>
+      <p class="hint">Each battle: their six as logged (with the Megas and moves they showed), the plan the pick step would choose, and its score as a win chance fitted to your results. One Mega per battle: a lineup with two stones counts the better one. The score tracks results, but loosely: a win outscored a loss in ${pct(bt.agreement)} of pairs (50% would mean it says nothing). It judges one-on-one duels, one turn of every pair against every pair (where spread moves count on both foes), and a few doubles synergies (team weather, Tailwind, spread moves that hit partners, Fake Out support, shared weaknesses). Differences under about one win are noise.</p>
       <div class="bt-swaps">
         <button class="small" data-action="backtest-swaps" ${swaps?.running ? 'disabled' : ''}>${swaps?.running ? `Trying swaps… ${swaps.done}/${swaps.total}` : 'Try each benched Pokémon in for each member'}</button>
         <span class="muted">${state.mode === 'target' ? 'planned builds' : 'in-game builds'}</span>
@@ -744,7 +744,7 @@ function planHoles(plan) {
   const k = plan.slots.join();
   if (!holesCache.plans.has(k)) {
     const top = state.meta.species.slice(0, META_THREATS).map((s) => theirFighter(oppInfo(s.name))).filter(Boolean);
-    const fit = evaluateLineup(forms, top);
+    const fit = evaluateLineup(forms, top, { doubles: false });
     const rows = fit.rows;
     const chosen = forms.map((f, i) => (i === fit.mega ? f.mega : f.base));
     holesCache.plans.set(k, {
@@ -4378,7 +4378,7 @@ function gamePlans() {
       No answer to: among the ${META_THREATS} most used Pokémon, ones nothing in the four beats one-on-one with their usual set (hover for who they beat).</p>`}`;
 }
 
-const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads. Ties go to the higher plan in the list.</p>`;
+const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads, and every pair of yours against every pair of theirs for one turn ("2 vs 2": your best two attacks together, where spread moves hit both, against theirs). Ties go to the higher plan in the list.</p>`;
 
 function fitBlock(fit, best) {
   const names = (status) => fit.rows.filter((r) => r.status === status).map((r) => esc(r.o.name));
@@ -4386,6 +4386,7 @@ function fitBlock(fit, best) {
   const tw = names('tailwind');
   const trOpen = fit.trickRoom.length ? fit.rows.filter((r) => r.tr.status === 'open').map((r) => esc(r.o.name)) : null;
   const syn = Math.round(fit.synergy.reduce((s, x) => s + x.points, 0) * 100) / 100;
+  const duo = Math.round(DOUBLES_WEIGHT * (fit.doubles ?? 0) * 100) / 100;
   return `
     <div class="plan-fit">
       <span class="fit-pos" title="Opponents a Pokémon in this lineup beats one-on-one">Beats ${fit.answered}/${fit.rows.length}</span>
@@ -4393,6 +4394,7 @@ function fitBlock(fit, best) {
       ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
       ${trOpen ? `<span class="${trOpen.length ? 'fit-neg' : 'fit-pos'}" title="${esc(nameList(fit.trickRoom.map((o) => `${o.name} (${Math.round(o.moves.find((mv) => mv.name === 'Trick Room')?.pct ?? 100)}% run it)`)))} may set Trick Room, so each of theirs counts ${Math.round(fit.trickRoomWeight * 100)}% as it goes under Trick Room">Trick Room: ${trOpen.length ? `open ${trOpen.join(', ')}` : 'beats all'}</span>` : ''}
       ${syn ? `<span class="${syn > 0 ? 'fit-pos' : 'fit-neg'}" title="${esc(fit.synergy.filter((x) => x.points).map((x) => `${signed(x.points)} ${x.text}`).join('\n'))}">Together ${signed(syn)}</span>` : ''}
+      ${duo ? `<span class="${duo > 0 ? 'fit-pos' : 'fit-neg'}" title="Each pair of yours against each pair of theirs for one turn: your best two attacks together (spread moves hit both) against theirs. Positive: your pairs hit harder than theirs.">2 vs 2 ${signed(duo)}</span>` : ''}
       ${best ? '<span class="fit-best">Best fit</span>' : ''}
     </div>
     <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>`;

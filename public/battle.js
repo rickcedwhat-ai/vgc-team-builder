@@ -433,6 +433,24 @@ export function pairPlan(actors, foes, ctx = {}) {
   return { score: best.score, picks: best.choice.map(({ actor, opt }) => ({ id: actor.id, opt, hits: best.hits.get(actor.id) })) };
 }
 
+// One turn of two against two, everyone at full HP: how well `side` does with its best pair of attacks (pairPlan)
+// against `other`. A spread move counts on both foes; one that also hits the partner costs what it takes off it.
+// ctx: { weather, trickRoom }.
+export function pairTurn(side, other, ctx = {}) {
+  const foes = other.map((o, i) => ({ id: `f${i}`, left: 100, speed: speedOf(o), endure: !!o.endure }));
+  const actors = side.map((p, i) => {
+    const partner = side[1 - i];
+    const options = p.moves.filter((m) => m.cls !== 'status' && !(SUN_ONLY.has(m.name) && ctx.weather !== 'sun')).flatMap((mv) => {
+      const dmg = Object.fromEntries(other.map((o, k) => [`f${k}`, canAffect(p, o, mv) ? damage(p, o, mv, { weather: ctx.weather, firstHit: true }) : 0]));
+      const ally = mv.ally && partner && canAffect(p, partner, mv) ? damage(p, partner, mv, { weather: ctx.weather }) : 0;
+      const opt = { move: mv.name, pri: priorityOf(p, mv), dmg, cost: 0.5 * Math.min(1, ally / 100) };
+      return mv.spread ? [{ ...opt, target: null }] : other.map((_, k) => ({ ...opt, target: `f${k}` }));
+    });
+    return { id: `a${i}`, speed: speedOf(p), options };
+  }).filter((a) => a.options.length);
+  return actors.length ? pairPlan(actors, foes, ctx)?.score ?? 0 : 0;
+}
+
 // Who to send in after one of ours faints: each option (one from the back, or two when both fainted) is judged on the
 // next turn: the moves it and whoever is still out would pick together (pairPlan) against the foes on the field, minus
 // the risk of coming in: a foe that knocks it out before it moves costs 1 (and its own hit doesn't count), one that
@@ -523,10 +541,15 @@ const NO_WEATHER = new Set(['Cloud Nine', 'Air Lock']);
 // Weather during a one-on-one: a setter's own weather (the slower setter's wins), else the team weather.
 // ctx.weather is their team's weather; ctx.fixed means the user picked one for everything.
 export function duelWeather(p, o, ctx = {}) {
+  return fieldWeather([p, o], ctx);
+}
+
+// The weather with these Pokémon on the field: the slowest setter's (its ability goes off last), else ctx.weather.
+function fieldWeather(mons, ctx = {}) {
   if (ctx.fixed) return ctx.weather ?? null;
-  if (NO_WEATHER.has(p.ability) || NO_WEATHER.has(o.ability)) return null;
-  if (p.weather && o.weather) return speedOf(p) < speedOf(o) ? p.weather : o.weather;
-  return p.weather ?? o.weather ?? ctx.weather ?? null;
+  if (mons.some((m) => NO_WEATHER.has(m.ability))) return null;
+  const setters = mons.filter((m) => m.weather).sort((a, b) => speedOf(a) - speedOf(b));
+  return setters[0]?.weather ?? ctx.weather ?? null;
 }
 
 // Attacking types that hit at least two of the lineup super-effectively and more of them than resist it,
@@ -566,6 +589,42 @@ export function moveHabits(battles, id) {
 }
 // How likely a fighter is to use a move it carries: its habit (p.habits from moveHabits) if it has played, else 1.
 export const usesMove = (p, move) => (p.habits?.battles ? p.habits.rates[move] ?? 1 / (p.habits.battles + 2) : 1);
+
+// ---------- two against two ----------
+
+// Each pair of ours against each pair of theirs, one turn both ways (pairTurn): our best pair of attacks minus theirs,
+// averaged. This is where spread moves count on both foes (the one-on-one duels can't see that). Under their Trick Room
+// it counts by trickRoomWeight, like the duels. Checked against the logged battles (rankAgreement of the brought four,
+// Nov 12, 55 battles): 0.56 without it, 0.61 at this weight (older half 0.59 → 0.60, newer half 0.53 → 0.60).
+export const DOUBLES_WEIGHT = 4;
+const pairsOf = (xs) => xs.flatMap((a, i) => xs.slice(i + 1).map((b) => [a, b]));
+const keys = new WeakMap();
+const keyOf = (p) => {
+  if (!keys.has(p)) keys.set(p, [p.name, p.ability, p.item, Object.values(p.stats).join(','), p.moves.map((m) => `${m.name}:${m.type}:${m.power}:${m.spread ? 1 : 0}${m.ally ? 1 : 0}`).join(',')].join('|'));
+  return keys.get(p);
+};
+const turnMemo = new Map();
+function pairTurnMemo(side, other, ctx) {
+  const k = `${side.map(keyOf).join('&')}>${other.map(keyOf).join('&')}|${ctx.weather}|${ctx.trickRoom ? 1 : 0}`;
+  if (!turnMemo.has(k)) {
+    if (turnMemo.size > 200000) turnMemo.clear();
+    turnMemo.set(k, pairTurn(side, other, ctx));
+  }
+  return turnMemo.get(k);
+}
+export function doublesEdge(lineup, opps, ctx = {}) {
+  const ours = pairsOf(lineup);
+  const theirs = pairsOf(opps);
+  if (!ours.length || !theirs.length) return 0;
+  const trW = trickRoomWeight(opps);
+  let sum = 0;
+  for (const a of ours) for (const b of theirs) {
+    const weather = fieldWeather([...a, ...b], ctx);
+    const edge = (trickRoom) => pairTurnMemo(a, b, { weather, trickRoom }) - pairTurnMemo(b, a, { weather, trickRoom });
+    sum += trW ? edge(false) * (1 - trW) + edge(true) * trW : edge(false);
+  }
+  return sum / (ours.length * theirs.length);
+}
 
 // When they bring a Trick Room setter, each opponent scores half as it does under Trick Room (row.tr).
 // Tailwind counts as much as the most reliable setter actually sets it (usesMove); below half it doesn't count as an answer.
@@ -617,10 +676,11 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
   }
 
   const synergy = synergies(lineup, opps);
+  const doubles = ctx.doubles === false ? 0 : doublesEdge(lineup, opps, ctx);
   const score = rows.reduce((s, r) => s + r.points, 0) + leads.reduce((s, l) => s + l.points, 0)
-    + notes.reduce((s, n) => s + (n.points ?? 0), 0) + synergy.reduce((s, x) => s + x.points, 0);
+    + notes.reduce((s, n) => s + (n.points ?? 0), 0) + synergy.reduce((s, x) => s + x.points, 0) + DOUBLES_WEIGHT * doubles;
   return {
-    score, rows, leads, notes, synergy, trickRoom: setters, trickRoomWeight: trWeight,
+    score, rows, leads, notes, synergy, doubles, trickRoom: setters, trickRoomWeight: trWeight,
     open: rows.filter((r) => r.status === 'open').length,
     answered: rows.filter((r) => r.status === 'strong' || r.status === 'answered').length,
     strong: rows.filter((r) => r.status === 'strong').length,

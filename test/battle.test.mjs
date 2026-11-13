@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attackType, speedBound, changesSpeed, bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, trickRoomWeight, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan, sendInPicks } from '../public/battle.js';
+import { attackType, speedBound, changesSpeed, bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, trickRoomWeight, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan, sendInPicks, pairTurn, doublesEdge, DOUBLES_WEIGHT } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -481,7 +481,20 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
 
   const fits = evaluatePlan(['garchomp', 'whimsicott', 'arcanine', 'sylveon'].map((id) => ours(id)), [theirs('Garchomp'), theirs('Incineroar')]);
   assert.ok(fits.synergy.length && fits.score === fits.rows.reduce((a, r) => a + r.points, 0) + fits.leads.reduce((a, l) => a + l.points, 0)
-    + fits.notes.reduce((a, n) => a + (n.points ?? 0), 0) + fits.synergy.reduce((a, x) => a + x.points, 0), 'synergy points are in the plan score');
+    + fits.notes.reduce((a, n) => a + (n.points ?? 0), 0) + fits.synergy.reduce((a, x) => a + x.points, 0) + DOUBLES_WEIGHT * fits.doubles, 'synergy points are in the plan score');
+});
+
+test('two against two: a spread move counts on both foes, one that hits the partner costs', () => {
+  const mon = (name, types, moves, spe = 100) => ({ name, types, ability: null, item: null, stats: { hp: 175, atk: 150, def: 100, spa: 150, spd: 100, spe }, moves: moves.map((m) => ({ priority: 0, ...m })) });
+  const single = { name: 'Rock Smash', type: 'Rock', cls: 'physical', power: 75 };
+  const slide = { name: 'Rock Slide', type: 'Rock', cls: 'physical', power: 75, spread: true };
+  const quake = { name: 'Earthquake', type: 'Ground', cls: 'physical', power: 100, spread: true, ally: true };
+  const foes = [mon('A', ['Fire'], [{ name: 'Tackle', type: 'Normal', cls: 'physical', power: 40 }], 50), mon('B', ['Flying'], [{ name: 'Tackle', type: 'Normal', cls: 'physical', power: 40 }], 50)];
+  const partner = (types) => mon('Partner', types, [single]);
+  assert.ok(pairTurn([mon('Slider', ['Rock'], [slide]), partner(['Normal'])], foes) > pairTurn([mon('Single', ['Rock'], [single]), partner(['Normal'])], foes), 'Rock Slide hits both');
+  assert.ok(pairTurn([mon('Quaker', ['Ground'], [quake]), partner(['Flying'])], foes) > pairTurn([mon('Quaker', ['Ground'], [quake]), partner(['Fire'])], foes), 'Earthquake next to a Flying partner costs nothing');
+  const edge = (moves) => doublesEdge([mon('X', ['Rock'], moves), partner(['Normal'])], foes);
+  assert.ok(edge([slide]) > edge([single]), 'and the plan score sees it');
 });
 
 test('pairPlan: both of ours pick together, in the order they move', () => {

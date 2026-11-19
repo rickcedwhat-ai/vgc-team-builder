@@ -2,6 +2,7 @@
 
 Ideas to pick up later, newest first.
 
+- **Guide by scenario, not just blanket suggestions.** The app already picks lineups by matchup (Trick Room, Fake Out, weather…). Lean harder into that: the Battle page should help rehearse "against this lineup, try this" — show what is likely to happen if you take a suggested line, and name the moves the opponent is likely to use (from Smogon usage / what they've shown), instead of only recommending our side. Keep recording matches for review; use the same data to coach the next turn. Build it in pieces (enemy-move callouts first, then a light turn preview, then richer what-ifs).
 - **Take the game's picture straight from the source instead of a camera pointed at the TV.** Cleaner frames (no glare, angle or people in front of the TV) should mean fewer misread names, HP and sprites. The game runs on a Switch into a Fire TV, so the route is a capture card:
   - Not ADB: the Fire TV's ADB only sees Fire OS apps. A Fire TV stick never sees the Switch at all (both plug into the TV), and on a Fire TV Edition TV the HDMI input is a hardware overlay that `screencap` returns black.
   - A USB HDMI capture dongle (UVC, ~$15–30, one with HDMI passthrough so the TV still gets the picture with no lag) between the Switch dock and the TV, plugged into the Mac. The Switch doesn't use HDCP for games, so no splitter tricks. It shows up as a webcam, so `/capture.html` opened on the Mac could pick it as its camera with little or no change (add a camera picker if it grabs the FaceTime camera by default).

@@ -10,10 +10,34 @@ const out = path.join(root, 'data', 'demo', 'roster.json');
 const roster = JSON.parse(await readFile(path.join(root, 'data', 'roster.json'), 'utf8'));
 const live = process.argv.includes('--live');
 
-// The mock battle is played with this four; it's added as a plan if none brings it in this order.
+// The mock battle is played with this four; reuse a matrix pick that brings it, or add one.
 const FOUR = ['whimsicott', 'tyranitar', 'sylveon', 'arcanine'];
-let planIndex = roster.team.plans.findIndex((p) => p.slots.join() === FOUR.join());
-if (planIndex < 0) planIndex = roster.team.plans.push({ title: 'Mock battle four', when: 'Demo only', slots: FOUR, turn1: '' }) - 1;
+roster.team.lineups ??= [];
+roster.team.strats ??= [];
+roster.team.matrix ??= [];
+const lineupOf = (id) => roster.team.lineups.find((l) => l.id === id);
+let activePick = null;
+for (const cell of roster.team.matrix) {
+  const i = cell.picks.findIndex((p) => (lineupOf(p.lineupId)?.slots || []).join() === FOUR.join());
+  if (i >= 0) { activePick = { pace: cell.pace, vs: cell.vs, i }; break; }
+}
+if (!activePick) {
+  let lineup = roster.team.lineups.find((l) => (l.slots || []).join() === FOUR.join());
+  if (!lineup) {
+    lineup = { id: 'demo-four', name: 'Mock battle four', about: 'Demo only', slots: FOUR };
+    roster.team.lineups.push(lineup);
+  }
+  let strat = roster.team.strats[0] || { id: 'demo-play', name: 'Demo play', about: 'Demo only', pace: 'neutral', turn1: '' };
+  if (!roster.team.strats.includes(strat)) roster.team.strats.push(strat);
+  let cell = roster.team.matrix.find((c) => c.pace === 'neutral' && c.vs === 'general');
+  if (!cell) {
+    cell = { pace: 'neutral', vs: 'general', picks: [] };
+    roster.team.matrix.push(cell);
+  }
+  cell.picks.unshift({ lineupId: lineup.id, stratId: strat.id });
+  cell.picks = cell.picks.slice(0, 3);
+  activePick = { pace: 'neutral', vs: 'general', i: 0 };
+}
 
 // Our max HP (level 50 builds): our HP is written in real HP like in game, theirs in %.
 const MAX = { whimsicott: 137, tyranitar: 177, sylveon: 202, arcanine: 197 };
@@ -118,7 +142,9 @@ function playToTheEnd() {
 if (!live) playToTheEnd();
 
 roster.opponent = ['Incineroar', 'Rillaboom', 'Garchomp', 'Kingambit', 'Sneasler', 'Gholdengo'];
-roster.team.activePlan = planIndex;
+delete roster.team.plans;
+delete roster.team.activePlan;
+roster.team.activePick = activePick;
 roster.battle = b;
 roster.updatedBy = 'agent';
 roster.updatedAt = new Date().toISOString();

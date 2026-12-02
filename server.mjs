@@ -166,8 +166,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+// Bind all interfaces so a phone on the same Wi‑Fi can open the app (not only localhost).
+const HOST = process.env.HOST || '0.0.0.0';
+server.listen(PORT, HOST, () => {
   console.log(`VGC Team Builder running at http://localhost:${PORT}`);
   const lan = Object.values(networkInterfaces()).flat().find((i) => i?.family === 'IPv4' && !i.internal);
-  if (lan) console.log(`Camera page for another device: http://${lan.address}:${PORT}/capture.html`);
+  if (lan) {
+    console.log(`On your phone (same Wi‑Fi): http://${lan.address}:${PORT}`);
+    console.log(`Camera page: http://${lan.address}:${PORT}/capture.html`);
+  }
 });

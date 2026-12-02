@@ -9,6 +9,7 @@
     "start": "node server.mjs",
     "meta": "node scripts/update-meta.mjs",
     "demo": "node scripts/demo.mjs",
+    "matrix": "node scripts/fill-matrix.mjs",
     "test": "node --test test/"
   }
 }

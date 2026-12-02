@@ -1,8 +1,14 @@
 import {
-  STATS, NATURES, TYPES, TR_MIN, attackType, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
+  STATS, NATURES, TYPES, CHART, TR_MIN, attackType, WEATHER_ABILITIES, WEATHER, WEATHER_MOVES, TERRAIN, TERRAIN_ABILITIES, TERRAIN_MOVES,
   effectiveness, calcStats, hitMult, evaluatePlan, evaluateLineup, DOUBLES_WEIGHT, fitWinChance, rankAgreement, synergies, moveHabits, pairPlan, sendInPicks, rankPlans, bestMove, damage, duel, duelWeather, speedOf,
   priorityOf, orderClue, speedBound, changesSpeed, SPEED_ABILITIES, damageClue, withStatus, withBoosts, typeHoles, grounded, endeavor, endOfTurnLoss, heroForm, hurtsUser, canAffect,
 } from './battle.js';
+import {
+  MATRIX_PACE_ORDER, MATRIX_VS_ORDER, MATRIX_VS, MATRIX_MAX_PICKS, MATRIX_POOL,
+  fitTone, metaThreatNames, buildMatrix, matrixEqual,
+} from './matrix.js';
+import { matchCores } from './cores.js';
+import { typeMatchups, typeNote, speedError, scoreSpeedRound } from './learn.js';
 import { parseClause } from './quicklog.js';
 import { nickLike } from './ocrlog.js';
 import { nickOdds, pickNick } from './nicknames.js';
@@ -59,6 +65,9 @@ const state = {
   picker: null,
   pickerFilter: '',
   editPlans: false,
+  matrixExtraCols: [], // typing columns added in edit mode before they have picks
+  pickPop: null, // { pace, vs, i, x, y }: lineup+strat detail popover
+  detailsOpen: {}, // data-details-key → open (survives poll re-renders)
   pickerSort: 'name',
   meta: null,
   oppQuery: '',
@@ -67,13 +76,53 @@ const state = {
   oppTypes: [],
   btMoveInfo: null, // { tag, move }: the move whose damage panel is open on the Battle page
   btAbility: null, // { tag, kind: ability | item, name }: the ability or item whose description is open on a field card
+  movePop: null, // { name, x, y }: floating move description (Learn, team sheet, opp cards, …)
   btReplay: null, // { from: index into battles, turn }: a saved battle shown on the Battle page as it was at that turn
   // unsaved: camera notes logged here since the last save (re-applied if the save is refused, since they're claimed).
   camera: { live: false, notes: [], ask: null, failed: [], busy: false, unsaved: [] },
   btHistory: [],
   btBase: null,
   weather: 'auto',
-  quiz: { pool: 60, mode: 'choice', current: null, options: [], answer: null, recent: [], right: 0, total: 0, streak: 0 },
+  // Speed ladder forecast (UI only): { tw, ttw, tr }. null = follow the battle's Tailwind / Trick Room.
+  speFc: null,
+  learnTab: 'meta', // meta | types | moves | speeds
+  quiz: {
+    pool: 60, mode: 'choice', current: null, options: [], answer: null, recent: [],
+    right: 0, total: 0, streak: 0,
+    moveChoices: null, movePicked: [], moveAnswer: null, top4: [],
+    // After moves: usual ability, then Mega typing / Mega ability when it has a common Mega.
+    abilityChoices: null, abilityGuess: null, abilityAnswer: null,
+    mega: null, // primary mega being quizzed (or null)
+    megaTypeChoices: null, megaTypeGuess: null, megaTypeAnswer: null,
+    megaAbChoices: null, megaAbGuess: null, megaAbAnswer: null,
+    finished: false,
+  },
+  typeLookup: 'Fire', // type shown in Learn → Types → Look up
+  typeView: 'lookup', // lookup | quiz
+  typeQuiz: {
+    current: null, marks: {}, // type → '' | 'se' | 'nve'
+    answer: null, recent: [], right: 0, total: 0, streak: 0,
+  },
+  moveQuiz: {
+    fields: { type: true, cat: true, power: true, accuracy: false, effect: false },
+    current: null, // { name, info, choices }
+    guess: {},
+    answer: null,
+    recent: [],
+    right: 0, total: 0, streak: 0,
+  },
+  // Match 6 Pokémon to 6 Speeds (meta slow / typical / fast).
+  speedQuiz: {
+    pool: 60,
+    mode: 'typical', // typical = only the shown Spe; any = any of that mon's common Speeds on the board
+    mons: null, // [{ name, types, sprite…, bands: {slow,typical,fast}, target }]
+    speeds: [], // shuffled Spe numbers on the board
+    guess: {}, // name → Spe
+    answer: null,
+    recent: [],
+    right: 0, total: 0, streak: 0,
+    errSum: 0, best: null, // total absolute error across rounds (Speed points) and the lowest one this session
+  },
 };
 
 const moveInfo = new Map();
@@ -143,15 +192,86 @@ function normalize() {
   d.settings ??= {};
   d.settings.costs ??= { recruit: 2500, move: 250, nature: 500, ability: 500, statPoint: 5, megaStone: 2000 };
   d.team ??= { members: [], notes: '' };
-  d.team.plans ??= [];
-  for (const plan of d.team.plans) {
-    plan.title ??= '';
-    plan.when ??= '';
-    plan.turn1 ??= '';
-    plan.about ??= '';
-    plan.slots = [0, 1, 2, 3].map((i) => plan.slots?.[i] ?? '');
+  d.team.lineups ??= [];
+  d.team.strats ??= [];
+  d.team.matrix ??= [];
+  // Strat pace can be tw/tr (how it plays); matrix columns are only neutral | anti-tw | anti-tr.
+  const STRAT_PACE = new Set(['neutral', 'tw', 'tr', 'anti-tw', 'anti-tr']);
+  const MATRIX_PACE = new Set(['neutral', 'anti-tw', 'anti-tr']);
+  for (const lu of d.team.lineups) {
+    lu.id ??= `lineup-${Math.random().toString(36).slice(2, 8)}`;
+    lu.name ??= '';
+    lu.about ??= '';
+    lu.slots = [0, 1, 2, 3].map((i) => lu.slots?.[i] ?? '');
   }
-  if (!(d.team.activePlan in d.team.plans)) d.team.activePlan = null;
+  for (const st of d.team.strats) {
+    st.id ??= `strat-${Math.random().toString(36).slice(2, 8)}`;
+    st.name ??= '';
+    st.about ??= '';
+    st.turn1 ??= '';
+    st.pace = STRAT_PACE.has(st.pace) ? st.pace : '';
+    // Enemy-side chip badges (ours come from pace). Only known tags kept.
+    const TAGS = new Set(['fo']);
+    st.tags = (Array.isArray(st.tags) ? st.tags : []).map((t) => String(t).toLowerCase()).filter((t) => TAGS.has(t));
+    // Once: strats that already say Fake Out in the open are FO-aware.
+    if (!st.tags.includes('fo') && /\bfake out\b/i.test(`${st.about} ${st.turn1}`)) st.tags.push('fo');
+  }
+  // Migrate legacy team.plans → matrix once.
+  if (Array.isArray(d.team.plans) && d.team.plans.length && !d.team.matrix.length) {
+    const map = new Map();
+    const add = (pace, vs, lineupId, stratId) => {
+      const col = pace === 'tw' || pace === 'tr' ? 'neutral' : pace;
+      if (!MATRIX_PACE.has(col) || !lineupId || !stratId) return;
+      const k = `${col}|${vs}`;
+      if (!map.has(k)) map.set(k, { pace: col, vs, picks: [] });
+      const c = map.get(k);
+      if (c.picks.length < MATRIX_MAX_PICKS && !c.picks.some((p) => p.lineupId === lineupId && p.stratId === stratId)) {
+        c.picks.push({ lineupId, stratId });
+      }
+    };
+    for (const p of d.team.plans) {
+      const pace = STRAT_PACE.has(p.pace) ? p.pace : 'neutral';
+      const types = Array.isArray(p.vs) && p.vs.length ? p.vs : ['general'];
+      for (const vs of types) add(pace, String(vs).toLowerCase() || 'general', p.lineupId, p.stratId);
+    }
+    d.team.matrix = [...map.values()];
+  }
+  delete d.team.plans;
+  // Fold Our TW / Our TR columns into Neutral, and legacy type rows into matchup tags.
+  {
+    const foldRank = { neutral: 0, tw: 1, tr: 2, 'anti-tw': 3, 'anti-tr': 4 };
+    const vsRank = Object.fromEntries(MATRIX_VS_ORDER.map((v, i) => [v, i]));
+    const fold = new Map();
+    const sorted = [...d.team.matrix].sort((a, b) =>
+      (foldRank[a.pace] ?? 9) - (foldRank[b.pace] ?? 9)
+      || (vsRank[LEGACY_VS[a.vs] || a.vs] ?? 9) - (vsRank[LEGACY_VS[b.vs] || b.vs] ?? 9)
+      || String(a.vs).localeCompare(String(b.vs)));
+    for (const cell of sorted) {
+      const pace = cell.pace === 'tw' || cell.pace === 'tr' ? 'neutral' : (MATRIX_PACE.has(cell.pace) ? cell.pace : 'neutral');
+      const raw = cell.vs === 'general' || !cell.vs ? 'general' : String(cell.vs).toLowerCase();
+      const vs = MATRIX_VS[raw] ? raw : (LEGACY_VS[raw] || 'general');
+      const k = `${pace}|${vs}`;
+      if (!fold.has(k)) fold.set(k, { pace, vs, picks: [] });
+      const into = fold.get(k);
+      for (const p of cell.picks || []) {
+        if (!p?.lineupId || !p?.stratId) continue;
+        if (into.picks.some((x) => x.lineupId === p.lineupId && x.stratId === p.stratId)) continue;
+        if (into.picks.length < MATRIX_MAX_PICKS) into.picks.push({ lineupId: p.lineupId, stratId: p.stratId });
+      }
+    }
+    d.team.matrix = [...fold.values()].filter((c) => c.picks.length);
+  }
+  // activePick: { pace, vs, i }. Accept legacy numeric activePlan by clearing it.
+  if (d.team.activePick && typeof d.team.activePick === 'object') {
+    if (d.team.activePick.pace === 'tw' || d.team.activePick.pace === 'tr') d.team.activePick.pace = 'neutral';
+    const raw = String(d.team.activePick.vs || 'general').toLowerCase();
+    d.team.activePick.vs = MATRIX_VS[raw] ? raw : (LEGACY_VS[raw] || 'general');
+    const c = d.team.matrix.find((x) => x.pace === d.team.activePick.pace && x.vs === d.team.activePick.vs);
+    if (!c || d.team.activePick.i < 0 || d.team.activePick.i >= c.picks.length) d.team.activePick = null;
+  } else {
+    d.team.activePick = null;
+  }
+  delete d.team.activePlan;
   d.opponent ??= [];
   d.battle = { ...newBattle(), ...(d.battle ?? {}) };
   d.battle.field = { you: [], them: [], ...(d.battle.field ?? {}) };
@@ -373,6 +493,10 @@ function loadMeta() {
       state.meta = m;
       metaById = new Map(m.species.map((s) => [toId(s.name), s]));
       requestRender();
+      // After tones can be scored: put greener picks above amber/red in each cell.
+      queueMicrotask(() => {
+        if (state.data && reorderMatrixByTone()) markEdited();
+      });
     })
     .catch(() => {});
 }
@@ -609,7 +733,8 @@ function withRevealed(f, info, revealed = []) {
 
 // revealed: { species: [moves they showed] } (a logged battle). auto: ignore the weather picked on the page.
 function planFit(plan, opps, { revealed = null, auto = false } = {}) {
-  const lineup = plan.slots.map(byId).filter(Boolean);
+  const slots = plan.slots ?? [];
+  const lineup = slots.map(byId).filter(Boolean);
   let theirs = opps.map((o) => withRevealed(theirFighter(o), o, revealed?.[o.name])).filter(Boolean);
   if (lineup.length < 2 || !theirs.length) return null;
   // With their own terrain setter, an Unburden Pokémon's seed goes on turn 1: it plays at double Speed.
@@ -641,10 +766,16 @@ function withMode(mode, fn) {
   }
 }
 
+const lineupKey = (ids) => [...ids].filter(Boolean).sort().join();
+const sameLineup = (a, b) => a?.length >= 4 && b?.length >= 4 && lineupKey(a) === lineupKey(b);
+
 // Wins expected over the logged battles: in each, the plan the pick step would have chosen, its score as a win chance.
 // swap: { out, in } puts one Pokémon in for a member in every plan.
 function expectedWins(rows, fit, mode, swap = null) {
-  const plans = state.data.team.plans.map((p) => ({ slots: swap ? p.slots.map((id) => (id === swap.out ? swap.in : id)) : p.slots }));
+  const plans = allPlans().map((p) => ({
+    ...p,
+    slots: swap ? p.slots.map((id) => (id === swap.out ? swap.in : id)) : p.slots,
+  }));
   return withMode(mode, () => rows.reduce((sum, r) => {
     const fits = plans.map((p) => planFit(p, r.infos, { revealed: r.revealed, auto: true }));
     const i = rankPlans(fits)[0];
@@ -652,12 +783,84 @@ function expectedWins(rows, fit, mode, swap = null) {
   }, 0));
 }
 
+// Today's matrix pick vs the four you actually brought in each logged battle.
+function matrixPickReview(rows, chanceFit) {
+  const plans = allPlans();
+  if (!plans.length) return null;
+  return withMode('current', () => {
+    const cases = [];
+    for (const r of rows) {
+      const brought = (r.x.lineup ?? []).filter((id) => byId(id));
+      if (brought.length < 4) continue;
+      const fits = plans.map((p) => planFit(p, r.infos, { revealed: r.revealed, auto: true }));
+      const bestI = rankPlans(fits)[0];
+      if (bestI == null) continue;
+      const pick = plans[bestI];
+      const pickFit = fits[bestI];
+      const broughtFit = planFit({ slots: brought }, r.infos, { revealed: r.revealed, auto: true });
+      if (!broughtFit || !pickFit) continue;
+      const match = sameLineup(brought, pick.slots);
+      const overlap = brought.filter((id) => pick.slots.includes(id)).length;
+      cases.push({
+        date: r.x.date,
+        result: r.x.result,
+        win: r.x.result === 'win',
+        planNote: r.x.plan || '',
+        brought,
+        broughtTitle: r.x.plan || brought.map((id) => byId(id)?.species || id).join('+'),
+        broughtScore: broughtFit.score,
+        pick,
+        pickScore: pickFit.score,
+        match,
+        overlap,
+        // Matrix preferred a different four and scores it higher than what you brought.
+        matrixBetter: !match && pickFit.score > broughtFit.score + 0.5,
+        youBetter: !match && broughtFit.score > pickFit.score + 0.5,
+      });
+    }
+    if (!cases.length) return null;
+    const matched = cases.filter((c) => c.match);
+    const miss = cases.filter((c) => !c.match);
+    const wl = (xs) => ({
+      n: xs.length,
+      wins: xs.filter((c) => c.win).length,
+      losses: xs.filter((c) => !c.win).length,
+    });
+    const avgChance = (xs, scoreOf) => xs.length
+      ? xs.reduce((s, c) => s + chanceFit.chance(scoreOf(c)), 0) / xs.length
+      : null;
+    return {
+      n: cases.length,
+      matched: wl(matched),
+      missed: wl(miss),
+      matchRate: matched.length / cases.length,
+      // Among mismatches: how often today's matrix four outscores what you brought.
+      matrixBetter: miss.filter((c) => c.matrixBetter).length,
+      youBetter: miss.filter((c) => c.youBetter).length,
+      broughtChance: avgChance(cases, (c) => c.broughtScore),
+      pickChance: avgChance(cases, (c) => c.pickScore),
+      // Worst disagreements to skim: matrix wanted something else and you lost, or matrix scored much higher.
+      samples: miss
+        .map((c) => ({
+          ...c,
+          delta: c.pickScore - c.broughtScore,
+        }))
+        .sort((a, b) => {
+          const aw = a.win ? 0 : 1;
+          const bw = b.win ? 0 : 1;
+          return bw - aw || Math.abs(b.delta) - Math.abs(a.delta);
+        })
+        .slice(0, 12),
+    };
+  });
+}
+
 // Moves not loaded from PokéAPI yet would score low, so the backtest waits for them.
 const movesLoaded = (ps) => ps.every((p) => ['current', 'target'].every((m) => buildFor(p, m).moves.filter(Boolean).every((n) => lookup('move', n) !== 'pending')));
 
 let backtestCache = { key: null };
 function backtest() {
-  const key = `${state.data.updatedAt}|${state.meta?.month}`;
+  const key = `${state.data.updatedAt}|${state.meta?.month}|matrix:${state.data.team.matrix?.length}|plans:${allPlans().length}`;
   if (backtestCache.key === key) return backtestCache.value;
   if (!state.meta || !movesLoaded(allPokemon())) return null;
   const rows = backtestBattles();
@@ -668,8 +871,9 @@ function backtest() {
     return f ? [{ score: f.score, win: r.x.result === 'win' }] : [];
   }));
   const fit = fitWinChance(points);
+  const review = fit ? matrixPickReview(rows, fit) : null;
   const value = fit && {
-    rows, fit, points,
+    rows, fit, points, review,
     agreement: rankAgreement(points),
     wins: rows.filter((r) => r.x.result === 'win').length,
     current: expectedWins(rows, fit, 'current'),
@@ -714,15 +918,52 @@ function backtestCard() {
   const best = swaps ? Object.values(Object.groupBy(swaps.results, (r) => r.in)).map((rs) => rs.sort((a, b) => b.delta - a.delta)) : [];
   best.sort((a, b) => b[0].delta - a[0].delta);
   const sign = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1)}`;
+  const rv = bt.review;
+  const four = (ids) => ids.map((id) => byId(id)?.species || id).join(', ');
+  const reviewBlock = rv ? `
+    <div class="bt-review">
+      <h4>Matrix vs what you brought</h4>
+      <div class="bt-wins">
+        <div><b>${pct(rv.matchRate)}</b><small>same four as today’s matrix pick (${rv.matched.n}/${rv.n})</small></div>
+        <div><b>${rv.matched.wins}–${rv.matched.losses}</b><small>when you matched the matrix</small></div>
+        <div><b>${rv.missed.wins}–${rv.missed.losses}</b><small>when you brought something else</small></div>
+      </div>
+      <p class="hint">
+        For each logged battle, the pick step’s best matrix chip (today’s lineups + builds) is compared to the four you locked in.
+        ${rv.missed.n ? `Of ${rv.missed.n} mismatches, the matrix four scores higher in ${rv.matrixBetter} and yours scores higher in ${rv.youBetter} (ties ignored).` : 'No mismatches.'}
+        ${rv.broughtChance != null && rv.pickChance != null
+          ? ` Average fitted win chance: you brought ${pct(rv.broughtChance)} · matrix pick ${pct(rv.pickChance)}.`
+          : ''}
+        Old plan titles (“Default”, “Fighting heavy”) are labels only — the comparison uses the four Pokémon that actually came out.
+      </p>
+      ${rv.samples.length ? `
+        <details class="bt-miss">
+          <summary>Mismatches to skim (${rv.samples.length} shown)</summary>
+          <table class="bt-miss-table">
+            <thead><tr><th>Date</th><th>Result</th><th>You brought</th><th>Matrix wanted</th><th>Score</th></tr></thead>
+            <tbody>
+              ${rv.samples.map((c) => `
+                <tr class="${c.win ? '' : 'miss-loss'}">
+                  <td>${esc(c.date)}</td>
+                  <td class="${c.win ? 'pos' : 'neg'}">${c.win ? 'Win' : 'Loss'}</td>
+                  <td title="${esc(c.broughtTitle)}">${esc(four(c.brought))} <span class="muted">(${c.overlap}/4 overlap)</span></td>
+                  <td>${esc(c.pick.title)} <span class="muted">${esc(c.pick.pace)}/${esc(c.pick.vs)}</span></td>
+                  <td class="${c.delta > 0.5 ? 'pos' : c.delta < -0.5 ? 'neg' : 'muted'}">${c.broughtScore.toFixed(1)} → ${c.pickScore.toFixed(1)}</td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </details>` : ''}
+    </div>` : '';
   return `
     <section class="card backtest">
-      <h3>Backtest <span class="muted">your plans replayed against ${n} logged battles</span></h3>
+      <h3>Backtest <span class="muted">matrix picks vs ${n} logged battles</span></h3>
       <div class="bt-wins">
-        <div><b>${w(bt.current)}</b><small>expected wins, in-game builds</small></div>
-        <div><b>${w(bt.target)}</b><small>with planned changes <span class="${diff > 0.05 ? 'pos' : diff < -0.05 ? 'neg' : 'muted'}">${sign(diff)}</span></small></div>
+        <div><b>${w(bt.current)}</b><small>expected wins if always taking today’s best matrix chip</small></div>
+        <div><b>${w(bt.target)}</b><small>same with planned builds <span class="${diff > 0.05 ? 'pos' : diff < -0.05 ? 'neg' : 'muted'}">${sign(diff)}</span></small></div>
         <div><b>${bt.wins}</b><small>actual wins of ${n}</small></div>
       </div>
-      <p class="hint">Each battle: their six as logged (with the Megas and moves they showed), the plan the pick step would choose, and its score as a win chance fitted to your results. One Mega per battle: a lineup with two stones counts the better one. The score tracks results, but loosely: a win outscored a loss in ${pct(bt.agreement)} of pairs (50% would mean it says nothing). It judges one-on-one duels, one turn of every pair against every pair (where spread moves count on both foes), and a few doubles synergies (team weather, Tailwind, spread moves that hit partners, Fake Out support, shared weaknesses). Differences under about one win are noise.</p>
+      ${reviewBlock}
+      <p class="hint">Score→win chance is fitted to the fours you actually brought (a win outscored a loss in ${pct(bt.agreement)} of pairs). Duels + one turn of every pair vs every pair + a few doubles synergies. Differences under about one expected win are noise.</p>
       <div class="bt-swaps">
         <button class="small" data-action="backtest-swaps" ${swaps?.running ? 'disabled' : ''}>${swaps?.running ? `Trying swaps… ${swaps.done}/${swaps.total}` : 'Try each benched Pokémon in for each member'}</button>
         <span class="muted">${state.mode === 'target' ? 'planned builds' : 'in-game builds'}</span>
@@ -731,17 +972,63 @@ function backtestCard() {
     </section>`;
 }
 
-// A lineup's holes without knowing the opponent: type weaknesses, and top-usage Pokémon nothing in it beats one-on-one.
+// Meta pool for a matrix matchup tag: General = top usage; else top species matching that tag's types.
 const META_THREATS = 30;
+function matrixThreats(vs, pace = 'neutral') {
+  if (!state.meta?.species?.length) return [];
+  return metaThreatNames(state.meta.species, vs || 'general', { pace })
+    .map((name) => theirFighter(oppInfo(name)))
+    .filter(Boolean);
+}
+
+// Favored / even / losing for a matrix chip vs that cell's typing (cached with planHoles).
+let cellToneCache = { key: null, tones: new Map() };
+function cellFitTone(plan, vs) {
+  const slots = plan?.slots ?? [];
+  const lineup = slots.map(byId).filter(Boolean);
+  if (!state.meta || lineup.length < 2) return null;
+  const forms = lineupForms(lineup);
+  if (forms.some((f, i) => f.base.moves.length < buildFor(lineup[i]).moves.filter(Boolean).length)) return null;
+  const key = `${state.data.updatedAt}|${state.meta.month}|${state.mode}`;
+  if (cellToneCache.key !== key) cellToneCache = { key, tones: new Map() };
+  const k = `${slots.join()}|${vs || 'general'}`;
+  if (!cellToneCache.tones.has(k)) {
+    const opps = matrixThreats(vs || 'general');
+    if (opps.length < 2) {
+      cellToneCache.tones.set(k, null);
+    } else {
+      const fit = evaluateLineup(forms, opps, { doubles: false });
+      const toneInfo = fitTone(fit);
+      const label = vsLabel(vs);
+      const tip = toneInfo
+        ? `${toneInfo.tone === 'win' ? 'Favored' : toneInfo.tone === 'loss' ? 'Losing' : 'Even'} vs ${label}: beats ${toneInfo.answered}/${toneInfo.n}, open ${toneInfo.open}${toneInfo.open ? ` (${fit.rows.filter((r) => r.status === 'open').map((r) => r.o.name).slice(0, 4).join(', ')})` : ''}`
+        : '';
+      cellToneCache.tones.set(k, toneInfo ? { ...toneInfo, tip } : null);
+    }
+  }
+  return cellToneCache.tones.get(k);
+}
+
+// Tone from a live opponent planFit (Battle pick step).
+function oppFitTone(fit) {
+  if (!fit?.rows?.length) return null;
+  const n = fit.rows.length;
+  let tone = 'even';
+  if (fit.open === 0 && fit.answered >= Math.ceil(n * 0.7)) tone = 'win';
+  else if (fit.open >= Math.ceil(n * 0.4) || fit.answered < n * 0.5) tone = 'loss';
+  return { tone, tip: `${tone === 'win' ? 'Favored' : tone === 'loss' ? 'Losing' : 'Even'} vs their six: beats ${fit.answered}/${n}, open ${fit.open}` };
+}
+
 let holesCache = { key: null, plans: new Map() };
 function planHoles(plan) {
-  const lineup = plan.slots.map(byId).filter(Boolean);
+  const slots = plan?.slots ?? [];
+  const lineup = slots.map(byId).filter(Boolean);
   if (!state.meta || lineup.length < 2) return null;
   const forms = lineupForms(lineup);
   if (forms.some((f, i) => f.base.moves.length < buildFor(lineup[i]).moves.filter(Boolean).length)) return null;
   const key = `${state.data.updatedAt}|${state.meta.month}`;
   if (holesCache.key !== key) holesCache = { key, plans: new Map() };
-  const k = plan.slots.join();
+  const k = slots.join();
   if (!holesCache.plans.has(k)) {
     const top = state.meta.species.slice(0, META_THREATS).map((s) => theirFighter(oppInfo(s.name))).filter(Boolean);
     const fit = evaluateLineup(forms, top, { doubles: false });
@@ -752,6 +1039,7 @@ function planHoles(plan) {
       synergy: synergies(chosen),
       open: rows.filter((r) => r.status === 'open'),
       tailwind: rows.filter((r) => r.status === 'tailwind'),
+      n: slots.filter(Boolean).length,
     });
   }
   return holesCache.plans.get(k);
@@ -770,7 +1058,7 @@ function holesBlock(plan) {
   const h = planHoles(plan);
   if (!h) return '';
   const names = (xs) => xs.map((f) => esc(f.name)).join(', ');
-  const types = h.types.slice(0, 4).map((t) => `<span class="hole" title="${t.type}: ${names(t.weak)} ${t.weak.length === 1 ? 'is' : 'are'} weak${t.x4.length ? ` (${names(t.x4)} 4×)` : ''}; ${t.resist.length ? `${names(t.resist)} resist${t.resist.length === 1 ? 's' : ''}` : 'nothing resists'}">${typeIcon(t.type)}${t.type} <span class="muted">${t.weak.length}/${plan.slots.filter(Boolean).length}</span>${t.x4.length ? ' <b>4×</b>' : ''}</span>`).join('');
+  const types = h.types.slice(0, 4).map((t) => `<span class="hole" title="${t.type}: ${names(t.weak)} ${t.weak.length === 1 ? 'is' : 'are'} weak${t.x4.length ? ` (${names(t.x4)} 4×)` : ''}; ${t.resist.length ? `${names(t.resist)} resist${t.resist.length === 1 ? 's' : ''}` : 'nothing resists'}">${typeIcon(t.type)}${t.type} <span class="muted">${t.weak.length}/${h.n}</span>${t.x4.length ? ' <b>4×</b>' : ''}</span>`).join('');
   const threat = (r) => `<span class="threat" title="${esc(r.o.name)} beats ${r.beats.length ? names(r.beats) : 'none of them'} one-on-one, and nothing in this four beats it${r.status === 'tailwind' ? ' without Tailwind' : ''}">${esc(r.o.name)}</span>`;
   const more = (xs, n) => (xs.length > n ? ` <span class="muted">+${xs.length - n}</span>` : '');
   const lines = [
@@ -782,7 +1070,147 @@ function holesBlock(plan) {
   return `<div class="plan-holes">${lines.join('') || '<p class="muted">No big type holes, and it has an answer to every top-30 Pokémon.</p>'}</div>`;
 }
 
-const activePlan = () => state.data.team.plans[state.data.team.activePlan] ?? null;
+function lineupById(id) {
+  return state.data.team.lineups?.find((l) => l.id === id) ?? null;
+}
+function stratById(id) {
+  return state.data.team.strats?.find((s) => s.id === id) ?? null;
+}
+
+const PLAN_PACE = {
+  neutral: { label: 'Neutral', tip: 'No Trick Room; Tailwind optional — Our TW / Our TR live here as chips with icons' },
+  tw: { label: 'Our TW', tip: 'Built to set and win under our Tailwind' },
+  tr: { label: 'Our TR', tip: 'We set Trick Room and win under it (not just flipping their TW)' },
+  'anti-tw': { label: 'Anti-TW', tip: 'Prankster Trick Room to flip their Tailwind' },
+  'anti-tr': { label: 'Anti-TR', tip: 'Answer their Trick Room (not our TR offense)' },
+};
+// MATRIX_* (pace columns, matchup rows, pick cap) come from matrix.js.
+// Legacy type / Fake Out rows → matchup tags (normalize folds these).
+const LEGACY_VS = {
+  general: 'general', water: 'water', ice: 'water', fighting: 'fighting',
+  fire: 'fire-steel', steel: 'fire-steel', 'fake-out': 'general',
+  fairy: 'general', ghost: 'general', psychic: 'general', dark: 'general',
+  electric: 'fire-steel', grass: 'general', ground: 'fighting', rock: 'general',
+  dragon: 'general', poison: 'general', flying: 'general', bug: 'general',
+  normal: 'general',
+};
+const vsLabel = (vs) => MATRIX_VS[vs]?.label || cap(vs || 'general');
+
+// Chip badges: front = ours (speed control from strat.pace); back = theirs (strat.tags).
+// Ours: never both TW and TR. Theirs: fo = this strat answers their Fake Out.
+function stratOurIcons(strat) {
+  if (!strat?.pace) return [];
+  if (strat.pace === 'tw') return ['tw'];
+  if (strat.pace === 'tr' || strat.pace === 'anti-tw') return ['tr'];
+  return [];
+}
+function stratTheirIcons(strat) {
+  const tags = new Set(strat?.tags || []);
+  const out = [];
+  if (tags.has('fo')) out.push('fo');
+  return out;
+}
+
+function matrixCell(pace, vs) {
+  return state.data.team.matrix.find((c) => c.pace === pace && c.vs === vs) ?? null;
+}
+
+function ensureMatrixCell(pace, vs) {
+  let c = matrixCell(pace, vs);
+  if (!c) {
+    c = { pace, vs, picks: [] };
+    state.data.team.matrix.push(c);
+  }
+  return c;
+}
+
+// A matrix pick resolved to slots + strat text (battleCtx still calls this activePlan).
+function resolvedPick(pick, { pace = '', vs = 'general', i = 0 } = {}) {
+  if (!pick?.lineupId) return null;
+  const lineup = lineupById(pick.lineupId);
+  const strat = stratById(pick.stratId);
+  const slots = lineup?.slots ?? ['', '', '', ''];
+  return {
+    lineupId: pick.lineupId,
+    stratId: pick.stratId,
+    slots: [0, 1, 2, 3].map((j) => slots[j] ?? ''),
+    turn1: strat?.turn1 || '',
+    pace: pace || strat?.pace || '',
+    vs: vs || 'general',
+    pickIndex: i,
+    about: [lineup?.about, strat?.about].filter(Boolean).join(' '),
+    title: [lineup?.name, strat?.name].filter(Boolean).join(' · ') || 'Untitled',
+    lineupName: lineup?.name || '',
+    stratName: strat?.name || '',
+    lineupAbout: lineup?.about || '',
+    stratAbout: strat?.about || '',
+  };
+}
+
+function allPlans() {
+  const out = [];
+  for (const cell of state.data.team.matrix) {
+    cell.picks.forEach((pick, i) => {
+      const r = resolvedPick(pick, { pace: cell.pace, vs: cell.vs, i });
+      if (r) out.push(r);
+    });
+  }
+  return out;
+}
+
+function activePlan() {
+  const ap = state.data.team.activePick;
+  if (!ap) return null;
+  const cell = matrixCell(ap.pace, ap.vs);
+  const pick = cell?.picks?.[ap.i];
+  return pick ? resolvedPick(pick, { pace: ap.pace, vs: ap.vs, i: ap.i }) : null;
+}
+
+function setActivePick(pace, vs, i) {
+  state.data.team.activePick = { pace, vs, i: Number(i) || 0 };
+}
+
+function setActiveFromFlatIndex(idx) {
+  const p = allPlans()[idx];
+  if (p) setActivePick(p.pace, p.vs, p.pickIndex);
+}
+
+function isActivePick(pace, vs, i) {
+  const ap = state.data.team.activePick;
+  return !!ap && ap.pace === pace && ap.vs === vs && ap.i === i;
+}
+
+function matrixTypeCols() {
+  const extra = new Set(state.matrixExtraCols);
+  for (const c of state.data.team.matrix) {
+    const vs = c.vs || 'general';
+    if (!MATRIX_VS[vs]) extra.add(vs);
+  }
+  return [...MATRIX_VS_ORDER, ...[...extra].filter((t) => !MATRIX_VS[t])];
+}
+
+// Which matchup rows to show on the Battle pick step for their six.
+function matchupTagsFor(infos) {
+  const hits = { water: 0, fighting: 0, 'fire-steel': 0 };
+  for (const o of infos) {
+    const types = (o.types || []).map((t) => String(t).toLowerCase());
+    if (types.some((t) => t === 'water' || t === 'ice')) hits.water++;
+    if (types.some((t) => t === 'fighting')) hits.fighting++;
+    if (types.some((t) => t === 'fire' || t === 'steel')) hits['fire-steel']++;
+  }
+  return MATRIX_VS_ORDER.filter((vs) => vs === 'general' || hits[vs] >= 1);
+}
+
+function openPickPop(pace, vs, i, el) {
+  const r = el.getBoundingClientRect();
+  const w = Math.min(360, window.innerWidth - 16);
+  const same = state.pickPop && state.pickPop.pace === pace && state.pickPop.vs === vs && state.pickPop.i === i;
+  state.pickPop = same ? null : {
+    pace, vs, i,
+    x: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)),
+    y: Math.min(r.bottom + 8, window.innerHeight - 12),
+  };
+}
 
 function effectiveMoveType(p, info, name) {
   return attackType({ ability: activeAbility(p) }, { ...info, name });
@@ -881,12 +1309,12 @@ async function load() {
   state.btBase = battleState();
 }
 
-// Undo for the Battle page (this tab only, last 50): the battle, their team and the picked plan before each edit.
+// Undo for the Battle page (this tab only, last 50): the battle, their team and the picked chip before each edit.
 // The note is left out of the comparison so typing it doesn't fill the history.
 function battleState() {
   const { battle, opponent, team } = state.data;
-  const full = JSON.stringify({ battle, opponent, activePlan: team.activePlan });
-  return { full, key: JSON.stringify({ battle: { ...battle, note: '' }, opponent, activePlan: team.activePlan }), saved: state.data.battles.length };
+  const full = JSON.stringify({ battle, opponent, activePick: team.activePick });
+  return { full, key: JSON.stringify({ battle: { ...battle, note: '' }, opponent, activePick: team.activePick }), saved: state.data.battles.length };
 }
 
 function rememberBattle() {
@@ -1062,15 +1490,15 @@ function sidebar() {
       </li>`;
   };
   return `
-    <div class="side-section">
+    <div class="side-section side-team">
       <h3>Team <span class="muted">${team.length}/6</span></h3>
       <ul class="mon-list">${team.map(row).join('') || '<li class="muted empty">Star Pokémon to add them</li>'}</ul>
     </div>
-    <div class="side-section">
+    <div class="side-section side-bench desk-only">
       <h3>Bench / candidates</h3>
       <ul class="mon-list">${rest.map(row).join('') || '<li class="muted empty">Nothing else yet</li>'}</ul>
     </div>
-    <form class="add-form" data-add-form>
+    <form class="add-form desk-only" data-add-form>
       <h3>Add Pokémon</h3>
       <input name="species" placeholder="Species (e.g. Garchomp)" required autocomplete="off" data-key="add-species">
       <select name="status" data-key="add-status">
@@ -1097,6 +1525,9 @@ function detail() {
       <button class="${planMode ? 'on' : ''}" data-mode="target">Planned changes${p.target ? ` · ${planCost(p).total.toLocaleString()} VP` : ''}</button>
     </div>`;
 
+  const mobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
+  const plan = planMode && p.target ? planCard(p) : '';
+
   let body;
   if (planMode && !p.target) {
     body = `
@@ -1108,9 +1539,10 @@ function detail() {
   } else {
     body = `
       ${planMode && p.status === 'trial' ? '<p class="warn">Trial recruits can\'t be trained. Change status to Candidate if you intend to recruit it.</p>' : ''}
+      ${mobile ? plan : ''}
       <div class="detail-grid">
         <section class="card">
-          <h3>Build ${planMode ? '<span class="muted">(fields that differ from in-game are highlighted)</span>' : ''}</h3>
+          <h3>Build ${planMode ? '<span class="muted desk-only">(fields that differ from in-game are highlighted)</span>' : ''}</h3>
           ${buildFields(p, b, prefix, planMode, form)}
         </section>
         <section class="card">
@@ -1119,10 +1551,10 @@ function detail() {
         </section>
       </div>
       <section class="card">
-        <h3>Moves <span class="muted">click a move to see what else ${esc(p.species)} can learn</span></h3>
+        <h3>Moves <span class="muted desk-only">click a move to see what else ${esc(p.species)} can learn</span></h3>
         <div class="moves">${b.moves.map((m, i) => moveField(p, m, i, prefix, planMode)).join('')}</div>
       </section>
-      ${planMode ? planCard(p) : ''}`;
+      ${mobile ? '' : plan}`;
   }
 
   return `
@@ -1134,23 +1566,23 @@ function detail() {
           ${form.types.map((t) => typeChip(t)).join('')}
         </div>
         <div class="title-controls">
-          <input placeholder="Nickname" data-path="nickname" value="${esc(p.nickname)}">
+          <input class="desk-only" placeholder="Nickname" data-path="nickname" value="${esc(p.nickname)}">
           <select data-path="status">
             ${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}" ${p.status === k ? 'selected' : ''}>${v}</option>`).join('')}
           </select>
           <button data-team-toggle="${p.id}">${inTeam(p) ? '★ On team' : '☆ Add to team'}</button>
           ${megaOf(p) ? `<button class="${state.showMega ? 'on' : ''}" data-action="toggle-mega">${state.showMega ? 'Showing Mega' : 'Show Mega'}</button>` : ''}
-          <button class="danger" data-action="remove">Remove</button>
+          <button class="danger desk-only" data-action="remove">Remove</button>
         </div>
       </div>
     </div>
     ${tabs}
     ${body}
-    <section class="card">
+    <section class="card desk-only">
       <h3>Notes</h3>
       <textarea rows="3" data-path="notes" placeholder="Role, matchups, things to remember…">${esc(p.notes)}</textarea>
     </section>
-    ${baseDataCard(p)}`;
+    <div class="desk-only">${baseDataCard(p)}</div>`;
 }
 
 function diffClass(p, planMode, key) {
@@ -1271,14 +1703,17 @@ function movePicker(p, current, slot, planMode) {
     else if (elsewhere) tags.push('<span class="mtag known">Known</span>');
     else if (isNew && moveCost) tags.push(`<span class="mtag cost">${moveCost} VP</span>`);
     return `
-      <button class="lm ${isCurrent ? 'cur' : ''}" ${isCurrent || elsewhere ? 'disabled' : ''} data-choose-move="${esc(name)}" title="${esc(info?.effect ?? '')}" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
-        <span class="lm-icon">${type ? typeIcon(type) : '<span class="q">…</span>'}</span>
-        <span class="lm-name">${esc(name)}</span>
-        <span class="lm-tags">${tags.join('')}</span>
-        <span class="lm-cat">${info ? categoryIcon(info.cls) : ''}</span>
-        <span class="lm-num">${info?.power ?? '—'}</span>
-        <span class="lm-num">${info?.accuracy ?? '—'}</span>
-      </button>`;
+      <div class="lm-row" style="--c:${type ? TYPE_COLORS[type] : '#4a5263'}">
+        <button class="lm ${isCurrent ? 'cur' : ''}" ${isCurrent || elsewhere ? 'disabled' : ''} data-choose-move="${esc(name)}" title="${esc(info?.effect ?? '')}">
+          <span class="lm-icon">${type ? typeIcon(type) : '<span class="q">…</span>'}</span>
+          <span class="lm-name">${esc(name)}</span>
+          <span class="lm-tags">${tags.join('')}</span>
+          <span class="lm-cat">${info ? categoryIcon(info.cls) : ''}</span>
+          <span class="lm-num">${info?.power ?? '—'}</span>
+          <span class="lm-num">${info?.accuracy ?? '—'}</span>
+        </button>
+        <button type="button" class="move-i lm-info" data-move-info="${esc(name)}" title="Move info">i</button>
+      </div>`;
   }).join('');
 
   const sortBtn = (k, label) => `<button class="${state.pickerSort === k ? 'on' : ''}" data-picker-sort="${k}">${label}</button>`;
@@ -1378,8 +1813,72 @@ const metaMonth = () => {
   return y ? new Date(y, m - 1).toLocaleString('en', { month: 'short', year: 'numeric' }) : '';
 };
 
-const metaMoveRow = (mv) => `<li style="--c:${TYPE_COLORS[mv.type]}" title="${esc(mv.type)} · ${esc(mv.cat)}${mv.power ? ` · ${mv.power} BP` : ''}">
-    ${typeIcon(mv.type)}<span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b></li>`;
+const MOVE_TARGET = {
+  'selected-pokemon': 'One adjacent',
+  'selected-pokemon-me-first': 'One adjacent',
+  'all-opponents': 'Both opponents',
+  'all-other-pokemon': 'Everyone else',
+  'entire-field': 'Whole field',
+  'users-field': 'Your side',
+  'opponents-field': 'Their side',
+  'user': 'Self',
+  'user-and-allies': 'You and ally',
+  'all-allies': 'Ally',
+  'ally': 'Ally',
+  'random-opponent': 'Random foe',
+  'all-pokemon': 'Everyone',
+  'specific-move': 'Varies',
+};
+
+function toggleMovePop(name, el) {
+  if (!name) return;
+  if (state.movePop?.name === name) {
+    state.movePop = null;
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const w = Math.min(320, window.innerWidth - 16);
+  state.movePop = {
+    name,
+    x: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)),
+    y: Math.min(r.bottom + 8, window.innerHeight - 12),
+  };
+}
+
+function movePopHtml() {
+  const pop = state.movePop;
+  if (!pop) return '';
+  const raw = lookup('move', pop.name);
+  const info = ready(raw);
+  const type = info?.type;
+  const facts = info ? [
+    type ? typeChip(type) : '',
+    `<span class="mv-cat">${categoryIcon(info.cls)}${cap(info.cls)}</span>`,
+    info.power != null ? `${info.power} power` : '— power',
+    info.accuracy != null ? `${info.accuracy}% acc` : '— acc',
+    info.pp != null ? `${info.pp} PP` : '',
+    info.priority ? `${info.priority > 0 ? '+' : ''}${info.priority} prio` : '',
+    MOVE_TARGET[info.target] || '',
+  ].filter(Boolean) : [];
+  const body = raw === 'pending' ? '<p class="muted">Loading…</p>'
+    : info ? `<p class="move-pop-effect">${esc(info.effect || 'No description.')}</p>`
+      : '<p class="muted">No data for this move.</p>';
+  return `
+    <div class="move-pop" style="left:${pop.x}px;top:${pop.y}px;--c:${type ? TYPE_COLORS[type] : 'var(--border)'}" role="dialog" aria-label="${esc(pop.name)}">
+      <div class="move-pop-head">
+        ${type ? typeIcon(type, 'ticon-lg') : ''}
+        <b>${esc(pop.name)}</b>
+        <button type="button" class="x" data-move-pop-close title="Close">×</button>
+      </div>
+      ${facts.length ? `<div class="move-pop-facts">${facts.join('<i>·</i>')}</div>` : ''}
+      ${body}
+    </div>`;
+}
+
+const metaMoveRow = (mv) => `<li style="--c:${TYPE_COLORS[mv.type]}">
+    <button type="button" class="move-ref" data-move-info="${esc(mv.name)}" title="Move info">
+      ${typeIcon(mv.type)}<span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b>
+    </button></li>`;
 
 const monImg = (s, cls = '') => `<img class="${cls}" src="${sdSprite(s.sprite)}" alt="" loading="lazy" onerror="this.onerror=null;this.src='https://play.pokemonshowdown.com/sprites/gen5/${s.sprite}.png'">`;
 
@@ -1428,7 +1927,7 @@ function oppChip(o, i) {
       ${o.speed || o.lead != null ? `<div class="opp-pace">${o.lead != null ? `<span title="How often it's one of the two leads when on a team (average is about 33%)">Leads ${o.lead}%</span>` : ''}${o.speed ? `<span title="Speed at level 50: half of players are at or above ${o.speed.typical}; range ${o.speed.slow}–${o.speed.fast}${o.mega ? ' (as Mega)' : ''}">Spe ~${o.speed.typical}</span>` : ''}</div>` : ''}
       ${m ? `
         <ul class="opp-moves">${top4.map(metaMoveRow).join('')}</ul>
-        ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `${typeIcon(a.type)} ${esc(a.name)} ${Math.round(a.pct)}%`).join(', ')}</div>` : ''}
+        ${extra.length ? `<div class="opp-also">Also: ${extra.map((a) => `<button type="button" class="move-ref inline" data-move-info="${esc(a.name)}">${typeIcon(a.type)} ${esc(a.name)} ${Math.round(a.pct)}%</button>`).join(', ')}</div>` : ''}
         <div class="opp-extra">${ability ? `${esc(ability.name)} ${Math.round(ability.pct)}%` : ''}${item ? ` · ${esc(item.name)} ${Math.round(item.pct)}%` : ''}</div>`
         : '<small class="muted">No usage data: types only</small>'}
     </div>`;
@@ -1475,6 +1974,44 @@ function opponentCard() {
 
 const speedTip = (o) => (o.speed ? `${o.speed.slow}–${o.speed.fast} across 80% of players${o.mega ? ', as Mega' : ''}` : '');
 const nameList = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] ?? '');
+
+// Speed ladder forecast: toggles don't touch battle.tailwind / theirTailwind / trickRoom.
+function speFcState(b = state.data?.battle) {
+  return state.speFc ?? {
+    tw: (b?.tailwind ?? 0) > 0,
+    ttw: (b?.theirTailwind ?? 0) > 0,
+    tr: (b?.trickRoom ?? 0) > 0,
+  };
+}
+function speFcDirty(b = state.data?.battle) {
+  if (!state.speFc) return false;
+  const a = { tw: (b?.tailwind ?? 0) > 0, ttw: (b?.theirTailwind ?? 0) > 0, tr: (b?.trickRoom ?? 0) > 0 };
+  return state.speFc.tw !== a.tw || state.speFc.ttw !== a.ttw || state.speFc.tr !== a.tr;
+}
+function speFcTogglesHtml(b = state.data?.battle) {
+  const fc = speFcState(b);
+  const dirty = speFcDirty(b);
+  const btn = (key, label, tip) =>
+    `<button type="button" class="sp-fc-btn ${fc[key] ? 'on' : ''}" data-spe-fc="${key}" title="${esc(tip)}">${label}</button>`;
+  return `
+    <div class="sp-fc" title="Forecast only — doesn't change the battle">
+      <span class="sp-fc-label">Forecast</span>
+      ${btn('tw', 'Our TW', 'Show speeds as if our Tailwind is up')}
+      ${btn('ttw', 'Their TW', 'Show speeds as if their Tailwind is up')}
+      ${btn('tr', 'TR', 'Show order as if Trick Room is up (slowest first)')}
+      ${dirty ? '<button type="button" class="link sp-fc-reset" data-spe-fc="reset" title="Back to the field\'s Tailwind / Trick Room">Match field</button>' : ''}
+    </div>`;
+}
+function speLadderHtml(rows, { tr = false, dirty = false } = {}) {
+  const sorted = [...rows].sort((a, c) => (tr ? a.spe - c.spe : c.spe - a.spe));
+  return `<ol class="sp-ladder">${sorted.map((r) => {
+    const changed = dirty && r.speNow != null && Math.round(r.speNow) !== Math.round(r.spe);
+    const nums = changed
+      ? `<span class="sp-nums" title="Forecast ${Math.round(r.spe)} · now ${Math.round(r.speNow)}"><b>${Math.round(r.spe)}</b><small class="sp-was">${Math.round(r.speNow)}</small></span>`
+      : `<b title="${esc(r.tip || '')}">${Math.round(r.spe)}</b>`;
+    return `<li class="${r.you ? 'you' : 'them'} ${r.on ? 'lead' : ''} ${r.unseen ? 'unseen' : ''} ${changed ? 'fc-changed' : ''}" title="${esc(r.tip || '')}">${nums}<img src="${r.img}" alt="">${esc(r.name)}${r.on ? '<small>on field</small>' : r.lead ? `<small>${r.you ? 'your lead' : 'likely lead'}</small>` : ''}</li>`;
+  }).join('')}</ol>`;
+}
 
 function speedCard() {
   const opps = opponents().filter((o) => o.types);
@@ -1532,10 +2069,21 @@ function speedCard() {
     if (form) notes.push(`<b>${esc(o.name)} (${esc(o.defAbility)}):</b> ${form}`);
   }
 
+  const fc = speFcState(null);
+  const dirty = !!(state.speFc && (fc.tw || fc.ttw || fc.tr));
   const ladder = [
-    ...opps.filter((o) => spe(o)).map((o) => ({ spe: spe(o), name: o.name, img: o.sprite, theirs: true, lead: leads.includes(o), tip: speedTip(o) })),
-    ...mine.map((m) => ({ spe: m.spe, name: m.name, img: sprite(formFor(m.p).spriteId), lead: ourLeads.includes(m), tip: 'Your current build' })),
-  ].sort((a, b) => b.spe - a.spe);
+    ...opps.filter((o) => spe(o)).map((o) => {
+      const base = spe(o);
+      return {
+        spe: base * (fc.ttw ? 2 : 1), speNow: base, name: o.name, img: o.sprite,
+        you: false, lead: leads.includes(o), tip: speedTip(o),
+      };
+    }),
+    ...mine.map((m) => ({
+      spe: m.spe * (fc.tw ? 2 : 1), speNow: m.spe, name: m.name, img: sprite(formFor(m.p).spriteId),
+      you: true, lead: ourLeads.includes(m), tip: 'Your current build',
+    })),
+  ];
   const monRow = (o) => `<span class="sp-mon" title="Leads ${o.lead ?? '?'}% of its games${o.speed ? ` · Spe ~${spe(o)}` : ''}"><img src="${o.sprite}" alt="">${esc(o.name)}<small>${o.lead != null ? `${o.lead}%` : '?'}</small></span>`;
   return `
     <section class="card speed-card">
@@ -1546,11 +2094,13 @@ function speedCard() {
           ${back.length ? `<div class="sp-group"><span class="sp-label">Likely back</span>${back.map(monRow).join('')}</div>` : ''}
           <ul class="sp-notes">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>
         </div>
-        <ol class="sp-ladder">
-          ${ladder.map((r) => `<li class="${r.theirs ? 'them' : 'you'} ${r.lead ? 'lead' : ''}" title="${esc(r.tip)}"><b>${r.spe}</b><img src="${r.img}" alt="">${esc(r.name)}${r.lead ? `<small>${r.theirs ? 'likely lead' : 'your lead'}</small>` : ''}</li>`).join('')}
-        </ol>
+        <div class="sp-ladder-wrap">
+          ${speFcTogglesHtml(null)}
+          <h4 class="sp-ladder-title">${dirty ? 'Speed forecast' : 'Speed'}${fc.tr ? ' <span class="muted">Trick Room: slowest first</span>' : ''}</h4>
+          ${speLadderHtml(ladder, { tr: fc.tr, dirty })}
+        </div>
       </div>
-      <p class="hint">Leads: how often each one starts when it's on a team (Smogon ${metaMonth()}, about 33% is average), so it's a guess, not a read. Their Speed is the middle value players run at level 50 (hover for the range; a Mega counts if most players use it). Yours comes from your current builds${plan ? `, with ${esc(plan.title || 'the picked lineup')}'s first two as your leads` : '; pick a lineup to compare leads'}.</p>
+      <p class="hint">Leads: how often each one starts when it's on a team (Smogon ${metaMonth()}, about 33% is average), so it's a guess, not a read. Their Speed is the middle value players run at level 50 (hover for the range; a Mega counts if most players use it). Yours comes from your current builds${plan ? `, with ${esc(plan.title || 'the picked lineup')}'s first two as your leads` : '; pick a lineup to compare leads'}. Forecast toggles only change this ladder.</p>
     </section>`;
 }
 
@@ -1876,7 +2426,20 @@ const stepNav = (back, next, label, disabled = false) => `
   </div>`;
 
 function stepPreview(ctx) {
-  return `${opponentCard()}${speedCard()}${stepNav(null, 'pick', 'Pick your four', !ctx.opps.length)}${battleHistory()}`;
+  return `${opponentCard()}${coreTips(ctx, { compact: true })}${speedCard()}${stepNav(null, 'pick', 'Pick your four', !ctx.opps.length)}${battleHistory()}`;
+}
+
+// Known opponent pairs on their six (public/cores.js): what the pair does and how to play into it.
+function coreTips(ctx, { compact = false } = {}) {
+  const found = matchCores(state.data.opponent, ctx.b.leads);
+  if (!found.length) return '';
+  const card = (c) => `
+    <div class="core-tip ${c.leadMatch ? 'lead' : ''}">
+      <div class="core-tip-head"><b>${esc(c.names.join(' + '))}</b> <span class="muted">${esc(c.label)}${c.leadMatch ? ' · they led it' : ''}</span></div>
+      ${compact ? '' : `<p class="core-tip-about">${esc(c.about)}</p>`}
+      <p class="core-tip-play">${esc(c.tip)}</p>
+    </div>`;
+  return `<section class="card core-tips"><h4>Their common ${found.length > 1 ? 'pairs' : 'pair'}</h4>${found.map(card).join('')}</section>`;
 }
 
 // What this four does against the team you're facing: who takes whom, what's left open, how the leads match up.
@@ -1905,26 +2468,6 @@ function fitSummary(fit) {
   return text ? `${text[0].toUpperCase()}${text.slice(1)}.` : '';
 }
 
-// tie: the names of the plans that score the same as this one.
-function pickCard(plan, i, fit, best, active, tie = []) {
-  return `
-    <article class="plan-card selectable ${active ? 'active' : ''}" data-battle-plan="${i}">
-      <header>
-        <div class="plan-title-row">
-          <h4 title="${esc(plan.when)}">${esc(plan.title || 'Untitled')}</h4>
-          ${active ? '<span class="plan-badge on">Picked</span>' : '<span class="plan-badge">Pick</span>'}
-        </div>
-        ${plan.about ? `<p class="plan-about">${esc(plan.about)}</p>` : plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
-        ${fit ? fitBlock(fit, best) : ''}
-        ${tie.length ? `<p class="plan-tie">Same score as ${nameList(tie.map((t) => `“${esc(t)}”`))}${best ? ': ranked first for being higher in the list' : ''}. Compare what each is for above.</p>` : ''}
-      </header>
-      <div class="plan-lineup">
-        <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1, false)}${planMon(plan.slots[1], 2, false)}</div></div>
-        <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(plan.slots[2], 3, false)}${planMon(plan.slots[3], 4, false)}</div></div>
-      </div>
-    </article>`;
-}
-
 const REDIRECTS = ['Follow Me', 'Rage Powder'];
 
 // % of its players that run Trick Room (an opponent info from oppInfo).
@@ -1938,28 +2481,128 @@ function trickRoomBanner(infos) {
   return `<div class="tr-banner"><b>⏳ Trick Room on their team:</b> ${list}. If it goes up, the slowest move first for 5 turns and your Tailwind only makes yours slower. Each card's “Trick Room” chip says what's left open under it.</div>`;
 }
 
+// Battle pick: recommend the best-scoring chip up front; matrix rows stay as alternates.
 function stepPick(ctx) {
-  const plans = state.data.team.plans;
   const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
+  const cols = matchupTagsFor(infos);
+  const plans = allPlans();
   const fits = plans.map((p) => (infos.length ? planFit(p, infos) : null));
   const ranked = rankPlans(fits);
-  const order = [...ranked, ...plans.map((_, i) => i).filter((i) => !ranked.includes(i))];
-  const sel = state.data.team.activePlan;
-  const fit = ctx.plan ? fits[sel] : null;
-  const same = (a, c) => a && c && a.score === c.score && a.open === c.open && a.strong === c.strong;
-  const ties = (i) => plans.map((p, k) => (k !== i && same(fits[i], fits[k]) ? p.title || 'Untitled' : null)).filter(Boolean);
+  const best = ranked[0] != null ? plans[ranked[0]] : null;
+  const bestFit = best && ranked[0] != null ? fits[ranked[0]] : null;
+  const fitOf = (pace, vs, i) => {
+    const idx = plans.findIndex((p) => p.pace === pace && p.vs === vs && p.pickIndex === i);
+    return idx >= 0 ? fits[idx] : null;
+  };
+  const isBest = (pace, vs, i) => best && best.pace === pace && best.vs === vs && best.pickIndex === i;
+
+  const sections = cols.map((vs) => {
+    const cells = MATRIX_PACE_ORDER.map((pace) => {
+      const entries = orderCellPicks(pace, vs, { fitOf });
+      if (!entries.length) return '';
+      // Battle pick: top 2 per pace cell — the rest live on Team overview.
+      const top = entries.slice(0, 2);
+      return `
+        <div class="mx-battle-cell">
+          <div class="mx-battle-col" title="${esc(PLAN_PACE[pace]?.tip || '')}">${esc(PLAN_PACE[pace]?.label || pace)}</div>
+          ${renderChipList(top, { selectable: true, isBest, named: true })}
+        </div>`;
+    }).filter(Boolean);
+    if (!cells.length) return '';
+    const tag = MATRIX_VS[vs];
+    const title = `<span title="${esc(tag?.tip || '')}">${esc(vsLabel(vs))}</span>`;
+    return `<section class="mx-battle-row"><h4>${title}</h4><div class="mx-battle-cells">${cells.join('')}</div></section>`;
+  }).filter(Boolean).join('');
+
+  const ap = activePlan();
+  const apFit = ap && infos.length ? planFit(ap, infos) : null;
+  const show = ap || best;
+  const showFit = ap ? apFit : bestFit;
+  const selectedBest = !!(ap && best && isBest(ap.pace, ap.vs, ap.pickIndex));
+  const recommended = best ? pickRecommendCard(best, bestFit, { selected: selectedBest }) : '';
+
   return `
     <div class="page-head sub">
-      <h3>Pick your four <span class="muted">best fit first · the first two lead</span></h3>
-      <a data-page="team">Edit plans on Team overview</a>
+      <h3>Pick your four <span class="muted">best fit first · first two lead</span></h3>
+      <a data-page="team">Edit matrix on Team overview</a>
     </div>
     ${trickRoomBanner(infos)}
+    ${coreTips(ctx)}
     ${ctx.b.picks?.length ? `<p class="hint">The camera saw you bring ${nameList(ctx.b.picks.map((id) => esc(byId(id)?.species ?? id)))}.</p>` : ''}
-    <div class="plan-grid">${order.map((i) => pickCard(plans[i], i, fits[i], i === ranked[0], i === sel, ties(i))).join('') || '<div class="card muted">No game plans yet: add some on Team overview.</div>'}</div>
-    ${infos.length ? fitLegend() : '<p class="hint">Add their team in step 1 to rank these.</p>'}
-    ${fit ? `<details class="card four-why"><summary>Why ${esc(ctx.plan.title || 'this lineup')} fits</summary>${fitSummary(fit) ? `<p class="plan-vs">${esc(fitSummary(fit))}</p>` : ''}${fitWhy(fit)}</details>` : ''}
+    ${infos.length ? recommended : '<p class="hint">Add their team in step 1 to rank these.</p>'}
+    ${ap && best && !selectedBest
+      ? `<p class="pick-alt-note">You selected <b>${esc(ap.title)}</b> instead of the top-scored chip.</p>` : ''}
+    ${showFit ? `<details class="card four-why" data-details-key="four-why"${state.detailsOpen['four-why'] ? ' open' : ''}><summary>Matchup detail · ${esc(show.title || 'this lineup')}</summary>${fitWhy(showFit)}</details>` : ''}
+    ${sections ? `<details class="card pick-alts" data-details-key="pick-alts"${state.detailsOpen['pick-alts'] ? ' open' : ''}><summary>Other matrix chips <span class="muted">by matchup · Neutral / Anti-TW / Anti-TR</span></summary>${sections}</details>` : '<div class="card muted">No matrix picks yet — add them on Team overview.</div>'}
     ${matchupCard()}
-    ${stepNav('preview', 'play', 'Start the battle', !ctx.plan)}`;
+    ${stepNav('preview', 'play', ap ? 'Start the battle' : (best ? 'Bring recommended' : 'Start the battle'), !(ap || best))}`;
+}
+
+// Stone holders on this four, and which one the fit score Megad (one Mega per battle).
+function planMegaPick(plan, fit = null) {
+  const holders = (plan?.slots ?? []).map(byId).filter((p) => p && ourMega(p));
+  if (!holders.length) return null;
+  const chosen = (fit?.megaId && holders.find((p) => p.id === fit.megaId)) || holders[0];
+  const rest = holders.filter((p) => p.id !== chosen.id);
+  return { chosen, rest, holders };
+}
+
+function pickRecommendCard(plan, fit, { selected = false } = {}) {
+  if (!plan) return '';
+  const tone = fit ? oppFitTone(fit) : null;
+  const leads = [0, 1].map((j) => byId(plan.slots[j])).filter(Boolean);
+  const back = [2, 3].map((j) => byId(plan.slots[j])).filter(Boolean);
+  const megaPick = planMegaPick(plan, fit);
+  const mon = (p, lead) => {
+    const asMega = megaPick?.chosen?.id === p.id;
+    const mega = asMega ? megaOf(p) : null;
+    const src = mega
+      ? sprite(mega.spriteId ?? p.dexId)
+      : (p.dexId ? sprite(p.dexId) : '');
+    const label = asMega ? `Mega ${p.nickname || p.species}` : (p.nickname || p.species);
+    return `<div class="pick-rec-mon ${asMega ? 'mega' : ''}" title="${esc(label)}${lead ? ' (lead)' : ''}">
+      ${src ? `<img src="${src}" alt="">` : '<span class="noimg">?</span>'}
+      <span>${asMega ? `<span class="mega-spark">✦</span> ` : ''}${esc(asMega ? `Mega ${p.nickname || p.species}` : (p.nickname || p.species))}</span>
+    </div>`;
+  };
+  const beats = fit ? `Beats <b>${fit.answered}/${fit.rows.length}</b>${fit.open ? ` · open ${fit.open}` : ''} · score ${fit.score.toFixed(1)}` : '';
+  const why = fit && fitSummary(fit) ? `<p class="pick-rec-why">${esc(fitSummary(fit))}</p>` : '';
+  const megaLine = megaPick
+    ? `<p class="pick-rec-mega"><span class="mega-spark">✦</span> <b>Mega ${esc(megaPick.chosen.nickname || megaPick.chosen.species)}</b>${
+      megaPick.rest.length
+        ? ` — not ${esc(nameList(megaPick.rest.map((p) => p.nickname || p.species)))} (one Mega per battle; score used this one)`
+        : ''
+    }</p>`
+    : '';
+  const pace = PLAN_PACE[plan.pace];
+  const tags = [
+    pace ? `<span class="plan-tag pace-${plan.pace}">${esc(pace.label)}</span>` : '',
+    plan.vs && plan.vs !== 'general' ? `<span class="plan-tag vs">${esc(vsLabel(plan.vs))}</span>` : '',
+    ...(stratById(plan.stratId)?.tags || []).includes('fo') ? ['<span class="plan-tag">FO</span>'] : [],
+    megaPick ? `<span class="plan-tag mega">✦ Mega ${esc(megaPick.chosen.nickname || megaPick.chosen.species)}</span>` : '',
+  ].filter(Boolean).join('');
+  return `
+    <section class="card pick-rec ${selected ? 'on' : ''} ${tone?.tone ? `mx-${tone.tone}` : ''}">
+      <div class="pick-rec-head">
+        <span class="pick-rec-badge">${selected ? 'Selected' : 'Bring this'}</span>
+        <h3>${esc(plan.lineupName || 'Lineup')}${plan.stratName ? ` · ${esc(plan.stratName)}` : ''}</h3>
+        <div class="pick-rec-tags">${tags}</div>
+      </div>
+      <div class="pick-rec-line">
+        <div class="pick-rec-group"><small>Lead</small><div class="pick-rec-pair">${leads.map((p) => mon(p, true)).join('')}</div></div>
+        <div class="pick-rec-group"><small>Back</small><div class="pick-rec-pair">${back.map((p) => mon(p, false)).join('')}</div></div>
+      </div>
+      ${megaLine}
+      ${beats ? `<p class="pick-rec-score">${beats}</p>` : ''}
+      ${why}
+      ${plan.turn1 ? `<p class="pick-rec-t1"><b>Turn 1:</b> ${esc(plan.turn1)}</p>` : ''}
+      <div class="pick-rec-actions">
+        <button type="button" class="primary" data-pick-go data-pick-pace="${esc(plan.pace)}" data-pick-vs="${esc(plan.vs)}" data-pick-i="${plan.pickIndex}">
+          ${selected ? 'Start battle →' : 'Bring this four →'}
+        </button>
+        <button type="button" class="small" data-pick-pop="${esc(plan.pace)}|${esc(plan.vs)}|${plan.pickIndex}">Details</button>
+      </div>
+    </section>`;
 }
 
 // m's attacks as pairPlan options against the foes still up: its damage to each, and a cost when it also hits our
@@ -1977,6 +2620,23 @@ function attackOptions(ctx, m, foesUp, { moves = m.f.moves, firstOut = false, al
 }
 const foeOf = (ctx, o) => ({ id: o.tag, left: hpOf(o.tag), speed: theirSpe(ctx, o), endure: !!o.f.endure, moved: false });
 const koWord = (c) => (c >= 0.9 ? 'KO' : c >= 0.5 ? 'likely KO' : `${Math.round(c * 100)}% to KO`);
+
+// Chance their side has Wide Guard this turn (blocks Rock Slide, EQ, Hyper Voice…). Same shape as Follow Me pull:
+// certain once used this turn, else usage % × 0.6; bumped if they Wide Guarded last turn (Toxapex / Araquanid often repeat).
+function wideGuardOdds(ctx, o) {
+  const b = ctx.b;
+  if (!o?.f || hpOf(o.tag) <= 0 || (b.cameIn ?? []).includes(o.tag)) return 0;
+  const done = b.log.find((e) => e.turn === b.turn && !e.planned && e.by === o.tag);
+  if (done) return done.move === 'Wide Guard' ? 1 : 0;
+  const meta = o.info?.meta?.moves?.find((mv) => mv.name === 'Wide Guard');
+  const mv = o.f.moves.find((x) => x.name === 'Wide Guard') ?? (meta ? metaMove(meta) : null);
+  if (!mv && !o.revealed?.includes('Wide Guard')) return 0;
+  const pct = mv?.pct ?? meta?.pct ?? (o.revealed?.includes('Wide Guard') ? 100 : 0);
+  if (!o.revealed?.includes('Wide Guard') && pct < 20) return 0;
+  let odds = o.revealed?.includes('Wide Guard') ? 0.85 : (pct / 100) * 0.6;
+  if (b.log.some((e) => e.turn === b.turn - 1 && e.by === o.tag && e.move === 'Wide Guard')) odds = Math.max(odds, 0.75);
+  return odds;
+}
 
 // After one of ours faints: who to send in from the back (sendInPicks), judged on the next turn with whoever is still
 // out, against the foes on the field.
@@ -2007,7 +2667,7 @@ function sendInAdvice(ctx, oursOn, theirsOn) {
       })),
     };
   });
-  const ranked = sendInPicks(options, foesUp.map((o) => foeOf(ctx, o)), { trickRoom: ctx.tr });
+  const ranked = sendInPicks(options, foesUp.map((o) => ({ ...foeOf(ctx, o), guard: wideGuardOdds(ctx, o) })), { trickRoom: ctx.tr });
   const names = (r) => nameList(r.ins.map((m) => esc(m.f.name)));
   const why = (r) => {
     const parts = [];
@@ -2171,7 +2831,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       options: attackOptions(ctx, m, foesUp, { moves: safeMoves(m).moves, firstOut: firstTurnOut(m), allyHit }),
     })).filter((a) => a.options.length);
     return actors.length && foesUp.length
-      ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag), pull: pullOf(o) })), { trickRoom: ctx.tr })
+      ? pairPlan(actors, foesUp.map((o) => ({ ...foeOf(ctx, o), moved: moved.has(o.tag), pull: pullOf(o), guard: wideGuardOdds(ctx, o) })), { trickRoom: ctx.tr })
       : null;
   };
   // Knocked out (90%+ sure) before they get to move.
@@ -2299,8 +2959,17 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
     out.push(`<b>Endeavor:</b> ${esc(x.o.f.name)} (~${Math.round(x.left)}% left) can drop ${nameList(open.map(({ m }) => esc(m.f.name)))} to ~${x.to} HP for its partner to finish${first.length ? `; ${esc(first[0].f.name)} knocks it out before it moves` : x.doomed ? '' : '. Knock it out first, or Protect the one it will likely aim at'}.`);
   }
   if (!ctx.tw && !ctx.tr && !fastOnes.length && ours.some((m) => m.f.moves.some((mv) => mv.name === 'Tailwind'))) out.push('No Tailwind needed: their team is slower than most of yours.');
-  const wide = theirs.filter((o) => runs(o, 'Wide Guard'));
-  if (wide.length && spread.length) out.push(`${nameList(wide.map((o) => esc(o.f.name)))} may use Wide Guard, which blocks ${nameList([...new Set(spread)].map(esc))}.`);
+  const wide = theirs.map((o) => ({ o, odds: wideGuardOdds(ctx, o) })).filter((x) => x.odds > 0);
+  if (wide.length) {
+    const who = nameList(wide.map(({ o }) => esc(o.f.name)));
+    const pct = Math.round(Math.max(...wide.map((x) => x.odds)) * 100);
+    const ourSpreads = [...new Set(ours.flatMap((m) => m.f.moves.filter((mv) => mv.spread && mv.cls !== 'status').map((mv) => mv.name)))];
+    if (spread.length) {
+      out.push(`⚠ ${who} may Wide Guard (~${pct}%): that blocks ${nameList([...new Set(spread)].map(esc))}. Prefer a single-target move (Knock Off, Iron Head, Moonblast…) unless you are baiting it.`);
+    } else if (ourSpreads.length) {
+      out.push(`⚠ ${who} may Wide Guard (~${pct}%): Rock Slide / Earthquake / Hyper Voice and other spreads would blank. Single-target is safer.`);
+    }
+  }
   const redirect = theirs.filter((o) => runs(o, 'Rage Powder') || runs(o, 'Follow Me'));
   if (redirect.length) out.push(`${nameList(redirect.map((o) => esc(o.f.name)))} may pull single-target attacks onto itself (Rage Powder / Follow Me). Moves that hit both still work.`);
   return [...main, ...out];
@@ -2389,6 +3058,12 @@ function turnTabs(b, shown) {
 // ---------- replay: a past turn on the live layout, read-only ----------
 
 // What a replay is built from: the battle going on now ('live') or a saved one (its index in battles).
+function activePickFromTitle(title) {
+  if (!title) return null;
+  const p = allPlans().find((x) => x.title === title);
+  return p ? { pace: p.pace, vs: p.vs, i: p.pickIndex } : null;
+}
+
 function replaySource(from) {
   if (from === 'live') {
     const b = state.data.battle;
@@ -2396,30 +3071,29 @@ function replaySource(from) {
       log: b.log.filter((e) => !e.planned), snapshots: b.snapshots ?? [], leads: b.leads, lineup: battleCtx().mine.map((m) => m.p.id),
       opponent: state.data.opponent, mega: b.mega, abilities: b.abilities ?? {}, maxHp: b.maxHp ?? {}, blocked: b.blocked ?? [],
       advice: Object.fromEntries((b.snapshots ?? []).filter((s) => s.advice?.length).map((s) => [s.turn, s.advice])),
-      last: b.turn, activePlan: state.data.team.activePlan, result: b.result,
+      last: b.turn, activePick: state.data.team.activePick, result: b.result,
     };
   }
   const r = state.data.battles[from];
   if (!r) return null;
-  const plan = state.data.team.plans.findIndex((p) => p.title === r.plan);
   return {
     log: r.turns ?? [], snapshots: r.snapshots ?? [], leads: r.leads ?? [], lineup: r.lineup ?? [], opponent: r.opponent ?? [],
     mega: r.mega ?? [], abilities: r.abilities ?? {}, maxHp: r.maxHp ?? {}, blocked: r.blocked ?? [], advice: r.advice ?? {},
-    last: Math.max(1, ...(r.turns ?? []).map((e) => e.turn)), activePlan: plan >= 0 ? plan : null, result: r.result, record: r,
+    last: Math.max(1, ...(r.turns ?? []).map((e) => e.turn)), activePick: activePickFromTitle(r.plan), result: r.result, record: r,
   };
 }
 
 // Renders fn() as if view were the battle on the page. Only for rendering: nothing may save in between.
 function withBattle(view, fn) {
   const d = state.data;
-  const keep = [d.battle, d.opponent, d.team.activePlan];
+  const keep = [d.battle, d.opponent, d.team.activePick];
   d.battle = view.battle;
   d.opponent = view.opponent;
-  d.team.activePlan = view.activePlan;
+  d.team.activePick = view.activePick ?? null;
   try {
     return fn();
   } finally {
-    [d.battle, d.opponent, d.team.activePlan] = keep;
+    [d.battle, d.opponent, d.team.activePick] = keep;
   }
 }
 
@@ -2427,7 +3101,7 @@ function withBattle(view, fn) {
 // the rest carried over), HP and KOs, Tailwind / Trick Room / weather / terrain from the moves and setters coming in.
 // Status and stat stages weren't logged, so they're missing.
 function rebuildSnapshots(src) {
-  const view = { battle: { ...newBattle(), step: 'play', lineup: [...src.lineup], leads: [...src.leads] }, opponent: src.opponent, activePlan: src.activePlan };
+  const view = { battle: { ...newBattle(), step: 'play', lineup: [...src.lineup], leads: [...src.leads] }, opponent: src.opponent, activePick: src.activePick };
   const setterOf = withBattle(view, () => {
     const ctx = battleCtx();
     return (tag, key) => fighterOf(ctx, tag)?.[key] ?? null;
@@ -2492,7 +3166,7 @@ function replayState(src, n) {
     // Old snapshots don't say when a Mega happened: count it from the first turn it had moved by.
     mega: s.mega ?? src.mega.filter((t) => log.some((e) => e.by === t)),
   };
-  return { battle, opponent: src.opponent, activePlan: src.activePlan, rebuilt };
+  return { battle, opponent: src.opponent, activePick: src.activePick, rebuilt };
 }
 
 // Turn n of a battle (from: 'live' or a saved one's index) on the live layout, as it started.
@@ -2632,10 +3306,13 @@ function movePanel(ctx, sel) {
   const rows = moveHits(ctx, att, mv, { oursOn, theirsOn })
     .map((h) => `<li class="${h.cls}"><b>${h.label}</b><span>${h.range}</span><small>${h.verdict}</small></li>`).join('');
   const notes = [];
-  if (mv.cls === 'status' && l?.effect) notes.push(esc(l.effect));
-  if (mv.spread && !mv.ally && foes.length) {
-    const guards = foes.filter((o) => runsMove(o, 'Wide Guard'));
-    if (guards.length) notes.push(`${nameList(guards.map((o) => esc(tagName(ctx, o.tag))))} may use Wide Guard, which blocks it.`);
+  if (l?.effect) notes.push(esc(l.effect));
+  if (mv.spread && foes.length) {
+    const guards = foes.map((o) => ({ o, odds: wideGuardOdds(ctx, o) })).filter((x) => x.odds > 0);
+    if (guards.length) {
+      const pct = Math.round(Math.max(...guards.map((x) => x.odds)) * 100);
+      notes.push(`⚠ ${nameList(guards.map(({ o }) => esc(tagName(ctx, o.tag))))} may Wide Guard (~${pct}%) — this move does nothing to them if they do.`);
+    }
   }
   if (!mv.spread && mv.cls !== 'status' && foes.length > 1) {
     const pull = foes.filter((o) => runsMove(o, 'Follow Me') || runsMove(o, 'Rage Powder'));
@@ -2812,10 +3489,18 @@ function stepPlay(ctx, replay = null) {
     return `<li class="${cls}"><img src="${o.info.sprite}" alt=""><div><b>${esc(o.info.name)}</b> <small class="muted">${where}${left < 100 ? ` · ~${left}% left` : ''}</small>
       <p>${esc(text)}${before.length ? ` <span class="muted">It moves before your ${esc(nameList(before))}.</span>` : ''}</p></div></li>`;
   }).join('');
+  const fc = speFcState(b);
+  const dirty = speFcDirty(b);
   const ladder = [
-    ...alive.map((m) => ({ name: m.f.name, img: monSprite(m.p), spe: ourSpe(ctx, m), you: true, on: F.you.includes(m.p.id) })),
-    ...theirLeft.filter((o) => o.f).map((o) => ({ name: o.f.name, img: o.info.sprite, spe: theirSpe(ctx, o), on: F.them.includes(o.key), unseen: !seen.has(o.key) })),
-  ].sort((a, c) => (ctx.tr ? a.spe - c.spe : c.spe - a.spe));
+    ...alive.map((m) => ({
+      name: m.f.name, img: monSprite(m.p), you: true, on: F.you.includes(m.p.id),
+      spe: speedOf(m.f, fc.tw), speNow: ourSpe(ctx, m), tip: fc.tw !== ctx.tw ? (fc.tw ? 'With our Tailwind' : 'Without our Tailwind') : '',
+    })),
+    ...theirLeft.filter((o) => o.f).map((o) => ({
+      name: o.f.name, img: o.info.sprite, on: F.them.includes(o.key), unseen: !seen.has(o.key),
+      spe: speedOf(o.f, fc.ttw), speNow: theirSpe(ctx, o), tip: fc.ttw !== ctx.ttw ? (fc.ttw ? 'With their Tailwind' : 'Without their Tailwind') : '',
+    })),
+  ];
 
   return `
     ${b.editing ? `<section class="card fix-banner"><b>A fix to turn ${b.turn} was left open.</b> <button class="primary small" data-action="end-turn">Finish it: back to turn ${b.editing.saved.turn} →</button></section>` : ''}
@@ -2854,8 +3539,11 @@ function stepPlay(ctx, replay = null) {
     </section>
     <div class="bt-cols">
       <section class="card"><h3>Who handles what <span class="muted">${theirLeft.length} of theirs left</span></h3><ul class="bt-answers">${rows || '<li class="muted">Nothing left on their side.</li>'}</ul></section>
-      <section class="card"><h3>Speed now${ctx.tr ? ' <span class="muted">Trick Room: slowest first</span>' : ''}</h3>
-        <ol class="sp-ladder">${ladder.map((r) => `<li class="${r.you ? 'you' : 'them'} ${r.on ? 'lead' : ''} ${r.unseen ? 'unseen' : ''}"><b>${Math.round(r.spe)}</b><img src="${r.img}" alt="">${esc(r.name)}${r.on ? '<small>on field</small>' : ''}</li>`).join('')}</ol>
+      <section class="card sp-now-card">
+        <h3>${dirty ? 'Speed forecast' : 'Speed now'}${fc.tr ? ' <span class="muted">Trick Room: slowest first</span>' : ctx.tr && !fc.tr ? ' <span class="muted">field has Trick Room</span>' : ''}</h3>
+        ${speFcTogglesHtml(b)}
+        ${speLadderHtml(ladder, { tr: fc.tr, dirty })}
+        ${dirty ? '<p class="hint">Big number is the forecast; faded is Speed on the field right now. Toggles don\'t set Tailwind or Trick Room.</p>' : '<p class="hint">Toggle Our TW / Their TW / TR to preview the order without changing the battle.</p>'}
       </section>
     </div>
     ${replay ? `${replayNav(replay)}</div>` : `
@@ -3589,12 +4277,12 @@ function ourId(name) {
 function bringOurs(b, id) {
   if (b.lineup.includes(id) || b.lineup.length >= 4) return;
   b.lineup = [...b.lineup, id];
-  const plans = state.data.team.plans;
+  const plans = allPlans();
   const known = [...new Set([...b.lineup, ...(b.picks ?? [])])];
   const count = (plan) => known.filter((x) => plan.slots.includes(x)).length + (plan.slots[0] === b.lineup[0] || plan.slots[1] === b.lineup[0] ? 0.5 : 0);
   const cur = activePlan();
   const best = plans.map((plan, i) => ({ i, n: count(plan) })).sort((x, y) => y.n - x.n || x.i - y.i)[0];
-  if (best && best.n >= 1 && (!cur || count(cur) < best.n)) state.data.team.activePlan = best.i;
+  if (best && best.n >= 1 && (!cur || count(cur) < best.n)) setActiveFromFlatIndex(best.i);
 }
 
 // Their Pokémon came out: it's on their team. The game says "Ninetales" for Alolan Ninetales too, so a name with
@@ -3653,19 +4341,19 @@ function applyPreview(n) {
     b.cameraTeam = true;
     if (first && !b.picks?.length) {
       const infos = battleCtx().opps.map((o) => o.info).filter((o) => o.attacks);
-      const best = infos.length ? rankPlans(state.data.team.plans.map((p) => planFit(p, infos)))[0] : null;
-      if (best != null) state.data.team.activePlan = best;
+      const best = infos.length ? rankPlans(allPlans().map((p) => planFit(p, infos)))[0] : null;
+      if (best != null) setActiveFromFlatIndex(best);
     }
     return null;
   }
   const ids = n.picks.filter(byId);
   if (ids.length !== 4) return `Couldn't place the four picked (${n.picks.join(', ')})`;
   b.picks = ids;
-  const plans = state.data.team.plans;
+  const plans = allPlans();
   const overlap = (plan) => ids.filter((id) => plan.slots.includes(id)).length;
   const best = plans.map((plan, i) => ({ i, n: overlap(plan) })).sort((x, y) => y.n - x.n || x.i - y.i)[0];
   const cur = activePlan();
-  if (best && (!cur || overlap(cur) < best.n)) state.data.team.activePlan = best.i;
+  if (best && (!cur || overlap(cur) < best.n)) setActiveFromFlatIndex(best.i);
   return null;
 }
 
@@ -3897,10 +4585,10 @@ function cameraBox() {
 function undoBattle() {
   const prev = state.btHistory.pop();
   if (!prev) return toast('Nothing to undo');
-  const { battle, opponent, activePlan } = JSON.parse(prev.full);
-  state.data.battle = battle;
-  state.data.opponent = opponent;
-  state.data.team.activePlan = activePlan;
+  const snap = JSON.parse(prev.full);
+  state.data.battle = snap.battle;
+  state.data.opponent = snap.opponent;
+  state.data.team.activePick = snap.activePick ?? null;
   state.btBase = battleState();
   markEdited();
   requestRender();
@@ -3929,6 +4617,15 @@ function battleClick(t) {
     window.scrollTo(0, 0);
     return true;
   } else if (d.battleStep) {
+    // Start with no chip locked: take the current best-scoring matrix pick.
+    if (d.battleStep === 'play' && !activePlan()) {
+      const infos = (state.data.opponent || []).map((n) => oppInfo(n)).filter((o) => o?.attacks);
+      if (infos.length) {
+        const plans = allPlans();
+        const i = rankPlans(plans.map((p) => planFit(p, infos)))[0];
+        if (i != null) setActivePick(plans[i].pace, plans[i].vs, plans[i].pickIndex);
+      }
+    }
     b.step = d.battleStep;
     if (b.step === 'play') {
       const plan = activePlan();
@@ -3943,9 +4640,6 @@ function battleClick(t) {
       }
     }
     state.btView = null;
-  } else if (d.battlePlan !== undefined) {
-    state.data.team.activePlan = Number(d.battlePlan);
-    state.scope = 'lineup';
   } else if (d.btView) {
     const n = Number(d.btView);
     state.btView = n < b.turn || b.result ? n : null;
@@ -3969,7 +4663,16 @@ function battleClick(t) {
     state.data.battle = newBattle();
     state.data.opponent = [];
     state.weather = 'auto';
+    state.speFc = null;
     fetch('/api/capture/reset', { method: 'POST' }).then(pollCamera).catch(() => {});
+  } else if (d.speFc !== undefined) {
+    if (d.speFc === 'reset') state.speFc = null;
+    else {
+      const cur = speFcState(b);
+      state.speFc = { ...cur, [d.speFc]: !cur[d.speFc] };
+    }
+    requestRender();
+    return true;
   } else if (d.action === 'cam-open') {
     // The camera page opened from here can be found again; one opened by hand can't (browsers keep tabs apart).
     if (!state.camera.live) cameraTab = window.open('/capture.html?start', 'vgc-camera');
@@ -4046,7 +4749,201 @@ function nextQuestion() {
   q.options = shuffle([pick, ...[...similar.slice(0, 2), ...others].slice(0, 3)]);
   q.answer = null;
   q.typed = '';
+  q.moveChoices = null;
+  q.movePicked = [];
+  q.moveAnswer = null;
+  q.top4 = [];
+  q.abilityChoices = null;
+  q.abilityGuess = null;
+  q.abilityAnswer = null;
+  q.mega = null;
+  q.megaTypeChoices = null;
+  q.megaTypeGuess = null;
+  q.megaTypeAnswer = null;
+  q.megaAbChoices = null;
+  q.megaAbGuess = null;
+  q.megaAbAnswer = null;
+  q.finished = false;
   q.recent = [...q.recent, pick.name].slice(-Math.min(8, Math.floor(pool.length / 3)));
+}
+
+// After the name is answered: its top 10 usage moves shuffled; pick the top 4. Skip if it has fewer than 4.
+function setupMoveQuiz(s) {
+  const q = state.quiz;
+  const moves = s.moves ?? [];
+  if (moves.length < 4) {
+    q.moveChoices = null;
+    q.top4 = [];
+    q.movePicked = [];
+    q.moveAnswer = null;
+    return;
+  }
+  const top = moves.slice(0, Math.min(10, moves.length));
+  q.top4 = top.slice(0, 4).map((m) => m.name);
+  q.moveChoices = shuffle(top.map((m) => m.name));
+  q.movePicked = [];
+  q.moveAnswer = null;
+}
+
+function quizStSave(stats) {
+  localStorage.setItem(QUIZ_KEY, JSON.stringify(stats));
+}
+
+function quizSpeciesStat(name) {
+  const stats = quizStats();
+  const st = (stats[toId(name)] ??= { seen: 0, right: 0, streak: 0, moveSeen: 0, moveRight: 0 });
+  return { stats, st };
+}
+
+const typesKey = (types) => (types || []).filter(Boolean).join(' / ') || '—';
+
+function primaryMega(s) {
+  const list = [...(s?.megas || [])].filter((m) => (m.pct ?? 0) >= 5).sort((a, b) => b.pct - a.pct);
+  return list[0] ?? null;
+}
+
+function abilityPoolNames() {
+  const names = new Set();
+  for (const s of state.meta?.species ?? []) {
+    for (const a of s.abilities ?? []) if (a?.name) names.add(a.name);
+    for (const m of s.megas ?? []) if (m?.ability) names.add(m.ability);
+  }
+  return [...names];
+}
+
+function setupAbilityQuiz(s) {
+  const q = state.quiz;
+  const truth = s.abilities?.[0]?.name;
+  if (!truth) {
+    q.abilityChoices = null;
+    return;
+  }
+  const pool = abilityPoolNames().filter((n) => n !== truth);
+  q.abilityChoices = shuffle([truth, ...shuffle(pool).slice(0, 3)]);
+  q.abilityGuess = null;
+  q.abilityAnswer = null;
+}
+
+function setupMegaQuizzes(s) {
+  const q = state.quiz;
+  const mega = primaryMega(s);
+  q.mega = mega;
+  q.megaTypeChoices = null;
+  q.megaTypeGuess = null;
+  q.megaTypeAnswer = null;
+  q.megaAbChoices = null;
+  q.megaAbGuess = null;
+  q.megaAbAnswer = null;
+  if (!mega) return;
+  const truth = typesKey(mega.types);
+  const others = [];
+  for (const sp of state.meta.species) {
+    for (const m of sp.megas ?? []) {
+      const k = typesKey(m.types);
+      if (k && k !== truth) others.push(k);
+    }
+    const base = typesKey(sp.types);
+    if (base && base !== truth) others.push(base);
+  }
+  q.megaTypeChoices = shuffle([truth, ...shuffle([...new Set(others)]).slice(0, 3)]);
+  if (mega.ability) {
+    const pool = abilityPoolNames().filter((n) => n !== mega.ability);
+    q.megaAbChoices = shuffle([mega.ability, ...shuffle(pool).slice(0, 3)]);
+  }
+}
+
+// After moves: ability → mega typing → mega ability → finish.
+function continueMetaQuiz() {
+  const q = state.quiz;
+  if (q.finished) return;
+  if (!q.abilityAnswer) {
+    if (!q.abilityChoices) {
+      setupAbilityQuiz(q.current);
+      if (q.abilityChoices) return;
+      setupMegaQuizzes(q.current);
+      if (q.megaTypeChoices) return;
+      finishQuizRound();
+      return;
+    }
+    return;
+  }
+  if (!q.megaTypeAnswer && !q.mega && q.megaTypeChoices == null) {
+    setupMegaQuizzes(q.current);
+  }
+  if (!q.mega) {
+    finishQuizRound();
+    return;
+  }
+  if (!q.megaTypeAnswer) return;
+  if (q.megaAbChoices && !q.megaAbAnswer) return;
+  finishQuizRound();
+}
+
+function answerAbility(name) {
+  const q = state.quiz;
+  if (!q.abilityChoices || q.abilityAnswer) return;
+  const truth = q.current.abilities?.[0]?.name;
+  const correct = name === truth;
+  q.abilityGuess = name;
+  q.abilityAnswer = { correct, truth };
+  q.total++;
+  if (correct) q.right++;
+  const { stats, st } = quizSpeciesStat(q.current.name);
+  st.abilitySeen = (st.abilitySeen ?? 0) + 1;
+  if (correct) st.abilityRight = (st.abilityRight ?? 0) + 1;
+  quizStSave(stats);
+  setupMegaQuizzes(q.current);
+  continueMetaQuiz();
+}
+
+function answerMegaTypes(label) {
+  const q = state.quiz;
+  if (!q.megaTypeChoices || q.megaTypeAnswer) return;
+  const truth = typesKey(q.mega.types);
+  const correct = label === truth;
+  q.megaTypeGuess = label;
+  q.megaTypeAnswer = { correct, truth };
+  q.total++;
+  if (correct) q.right++;
+  const { stats, st } = quizSpeciesStat(q.current.name);
+  st.megaTypeSeen = (st.megaTypeSeen ?? 0) + 1;
+  if (correct) st.megaTypeRight = (st.megaTypeRight ?? 0) + 1;
+  quizStSave(stats);
+  continueMetaQuiz();
+}
+
+function answerMegaAbility(name) {
+  const q = state.quiz;
+  if (!q.megaAbChoices || q.megaAbAnswer) return;
+  const truth = q.mega?.ability;
+  const correct = name === truth;
+  q.megaAbGuess = name;
+  q.megaAbAnswer = { correct, truth };
+  q.total++;
+  if (correct) q.right++;
+  const { stats, st } = quizSpeciesStat(q.current.name);
+  st.megaAbSeen = (st.megaAbSeen ?? 0) + 1;
+  if (correct) st.megaAbRight = (st.megaAbRight ?? 0) + 1;
+  quizStSave(stats);
+  continueMetaQuiz();
+}
+
+// Name + moves + ability + mega bits all right → streak; learned = 3 such rounds in a row.
+function finishQuizRound() {
+  const q = state.quiz;
+  const nameOk = !!q.answer?.correct;
+  const moveOk = !q.moveChoices || !!q.moveAnswer?.correct;
+  const abOk = !q.abilityChoices || !!q.abilityAnswer?.correct;
+  const mtOk = !q.megaTypeChoices || !!q.megaTypeAnswer?.correct;
+  const maOk = !q.megaAbChoices || !!q.megaAbAnswer?.correct;
+  const both = nameOk && moveOk && abOk && mtOk && maOk;
+  if (both) q.streak++;
+  else q.streak = 0;
+  const { stats, st } = quizSpeciesStat(q.current.name);
+  if (both) st.streak++;
+  else st.streak = 0;
+  quizStSave(stats);
+  q.finished = true;
 }
 
 function answerQuiz(guess) {
@@ -4059,26 +4956,334 @@ function answerQuiz(guess) {
   const correct = exact || close;
   q.answer = { guess, correct, close };
   q.total++;
-  if (correct) {
-    q.right++;
-    q.streak++;
-  } else {
-    q.streak = 0;
-  }
-  const stats = quizStats();
-  const st = (stats[toId(name)] ??= { seen: 0, right: 0, streak: 0 });
+  if (correct) q.right++;
+  const { stats, st } = quizSpeciesStat(name);
   st.seen++;
-  if (correct) {
-    st.right++;
-    st.streak++;
-  } else {
-    st.streak = 0;
-  }
-  localStorage.setItem(QUIZ_KEY, JSON.stringify(stats));
+  if (correct) st.right++;
+  quizStSave(stats);
+  setupMoveQuiz(q.current);
+  if (!q.moveChoices) continueMetaQuiz();
 }
 
-function learnPage() {
-  if (!state.meta) return '<div class="empty">Loading usage stats…</div>';
+function toggleQuizMove(name) {
+  const q = state.quiz;
+  if (!q.moveChoices || q.moveAnswer) return;
+  const i = q.movePicked.indexOf(name);
+  if (i >= 0) q.movePicked.splice(i, 1);
+  else if (q.movePicked.length < 4) q.movePicked.push(name);
+}
+
+function answerMoves() {
+  const q = state.quiz;
+  if (!q.moveChoices || q.moveAnswer || q.movePicked.length !== 4) return;
+  const top = new Set(q.top4);
+  const correct = q.movePicked.length === 4 && q.movePicked.every((n) => top.has(n));
+  q.moveAnswer = { correct, picked: [...q.movePicked] };
+  q.total++;
+  if (correct) q.right++;
+  const { stats, st } = quizSpeciesStat(q.current.name);
+  st.moveSeen = (st.moveSeen ?? 0) + 1;
+  if (correct) st.moveRight = (st.moveRight ?? 0) + 1;
+  quizStSave(stats);
+  continueMetaQuiz();
+}
+
+// ---------- Type chart quiz ----------
+
+const TYPE_QUIZ_KEY = 'learn:types';
+const MOVE_QUIZ_KEY = 'learn:moves';
+const SPEED_QUIZ_KEY = 'learn:speeds';
+const MOVE_FIELDS_KEY = 'learn:moveFields';
+
+const typeQuizStats = () => {
+  try { return JSON.parse(localStorage.getItem(TYPE_QUIZ_KEY)) ?? {}; }
+  catch { return {}; }
+};
+const moveQuizStats = () => {
+  try { return JSON.parse(localStorage.getItem(MOVE_QUIZ_KEY)) ?? {}; }
+  catch { return {}; }
+};
+const loadMoveFields = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MOVE_FIELDS_KEY));
+    if (saved && typeof saved === 'object') Object.assign(state.moveQuiz.fields, saved);
+  } catch { /* ignore */ }
+};
+loadMoveFields();
+
+const chartOffense = (atk) => ({
+  se: [...(CHART[atk]?.se ?? [])],
+  nve: [...(CHART[atk]?.nve ?? []), ...(CHART[atk]?.immune ?? [])],
+});
+
+function typeQuizWeight(t, stats) {
+  const st = stats[t];
+  if (!st) return 4;
+  if (st.streak >= 3) return 0.3;
+  const miss = (st.seen - st.right) / Math.max(1, st.seen);
+  return 1 + 3 * miss + (st.streak ? 0 : 1.2);
+}
+
+function nextTypeQuestion() {
+  const q = state.typeQuiz;
+  const stats = typeQuizStats();
+  const candidates = TYPES.filter((t) => !q.recent.includes(t));
+  const weights = candidates.map((t) => typeQuizWeight(t, stats));
+  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+  const pick = candidates.find((_, i) => (r -= weights[i]) <= 0) ?? candidates[0];
+  q.current = pick;
+  q.marks = Object.fromEntries(TYPES.map((t) => [t, '']));
+  q.answer = null;
+  q.recent = [...q.recent, pick].slice(-6);
+}
+
+function cycleTypeMark(t) {
+  const q = state.typeQuiz;
+  if (!q.current || q.answer || t === q.current) return;
+  const order = ['', 'se', 'nve'];
+  const i = order.indexOf(q.marks[t] || '');
+  q.marks[t] = order[(i + 1) % order.length];
+}
+
+function checkTypeQuiz() {
+  const q = state.typeQuiz;
+  if (!q.current || q.answer) return;
+  const truth = chartOffense(q.current);
+  const seGot = TYPES.filter((t) => q.marks[t] === 'se');
+  const nveGot = TYPES.filter((t) => q.marks[t] === 'nve');
+  const same = (a, b) => a.length === b.length && a.every((t) => b.includes(t));
+  const correct = same(seGot, truth.se) && same(nveGot, truth.nve);
+  q.answer = { correct, se: truth.se, nve: truth.nve, seGot, nveGot };
+  q.total++;
+  if (correct) { q.right++; q.streak++; } else q.streak = 0;
+  const stats = typeQuizStats();
+  const st = (stats[q.current] ??= { seen: 0, right: 0, streak: 0 });
+  st.seen++;
+  if (correct) { st.right++; st.streak++; } else st.streak = 0;
+  localStorage.setItem(TYPE_QUIZ_KEY, JSON.stringify(stats));
+}
+
+// ---------- Move trivia quiz ----------
+
+function movePool() {
+  if (!state.meta) return [];
+  const byName = new Map();
+  for (const s of state.meta.species) {
+    for (const m of s.moves ?? []) {
+      if (!m?.name) continue;
+      const prev = byName.get(m.name);
+      byName.set(m.name, { name: m.name, type: m.type, cat: m.cat, power: m.power ?? null, pct: (prev?.pct ?? 0) + (m.pct ?? 0) });
+    }
+  }
+  return [...byName.values()].sort((a, b) => b.pct - a.pct);
+}
+
+function moveQuizWeight(name, stats) {
+  const st = stats[toId(name)];
+  if (!st) return 3.5;
+  if (st.streak >= 3) return 0.25;
+  return 1 + 2.5 * (st.seen - st.right) / Math.max(1, st.seen) + (st.streak ? 0 : 1.2);
+}
+
+function nextMoveQuestion() {
+  const q = state.moveQuiz;
+  const pool = movePool();
+  if (!pool.length) return;
+  const stats = moveQuizStats();
+  const candidates = pool.filter((m) => !q.recent.includes(m.name));
+  const weights = candidates.map((m) => moveQuizWeight(m.name, stats));
+  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+  const pick = candidates.find((_, i) => (r -= weights[i]) <= 0) ?? candidates[0];
+  const info = lookup('move', pick.name);
+  const readyInfo = ready(info);
+  q.current = { name: pick.name, meta: pick, info: readyInfo };
+  q.guess = {};
+  q.answer = null;
+  q.choices = readyInfo ? buildMoveChoices(pick, readyInfo, pool) : null;
+  q.recent = [...q.recent, pick.name].slice(-10);
+}
+
+function buildMoveChoices(meta, info, pool) {
+  const typeOpts = shuffle([info.type, ...shuffle(TYPES.filter((t) => t !== info.type)).slice(0, 3)]);
+  const catOpts = shuffle(['physical', 'special', 'status']);
+  const powers = [...new Set(pool.map((m) => m.power).filter((p) => p != null))];
+  const truePow = info.power;
+  let powerOpts;
+  if (truePow == null) powerOpts = shuffle([null, ...shuffle(powers).slice(0, 3)]);
+  else {
+    const near = powers.filter((p) => p !== truePow).sort((a, b) => Math.abs(a - truePow) - Math.abs(b - truePow));
+    powerOpts = shuffle([truePow, ...near.slice(0, 3)]);
+  }
+  const accTrue = info.accuracy;
+  const accPool = [null, 70, 80, 85, 90, 95, 100];
+  const accOpts = shuffle([accTrue, ...shuffle(accPool.filter((a) => a !== accTrue)).slice(0, 3)]);
+  const effects = [];
+  for (const m of pool) {
+    const i = ready(lookup('move', m.name));
+    if (i?.effect && i.effect !== info.effect) effects.push(i.effect);
+    if (effects.length >= 12) break;
+  }
+  const effectOpts = shuffle([info.effect, ...shuffle(effects).slice(0, 3)].filter(Boolean));
+  return { typeOpts, catOpts, powerOpts, accOpts, effectOpts };
+}
+
+function checkMoveQuiz() {
+  const q = state.moveQuiz;
+  if (!q.current?.info || q.answer) return;
+  const f = q.fields;
+  const info = q.current.info;
+  const g = q.guess;
+  const parts = [];
+  if (f.type) parts.push(g.type === info.type);
+  if (f.cat) parts.push(g.cat === info.cls);
+  if (f.power) parts.push((g.power ?? null) === (info.power ?? null));
+  if (f.accuracy) parts.push((g.accuracy ?? null) === (info.accuracy ?? null));
+  if (f.effect) parts.push(g.effect === info.effect);
+  if (!parts.length) return;
+  const correct = parts.every(Boolean);
+  q.answer = { correct, parts };
+  q.total++;
+  if (correct) { q.right++; q.streak++; } else q.streak = 0;
+  const stats = moveQuizStats();
+  const st = (stats[toId(q.current.name)] ??= { seen: 0, right: 0, streak: 0 });
+  st.seen++;
+  if (correct) { st.right++; st.streak++; } else st.streak = 0;
+  localStorage.setItem(MOVE_QUIZ_KEY, JSON.stringify(stats));
+}
+
+function learnTabs() {
+  const tab = (id, label) => `<button class="${state.learnTab === id ? 'on' : ''}" data-learn-tab="${id}">${label}</button>`;
+  return `<div class="tabs learn-tabs">${tab('meta', 'Meta')}${tab('types', 'Types')}${tab('moves', 'Moves')}${tab('speeds', 'Speeds')}</div>`;
+}
+
+// ---------- Speed ladder quiz ----------
+
+const speedQuizStats = () => {
+  try { return JSON.parse(localStorage.getItem(SPEED_QUIZ_KEY)) ?? {}; }
+  catch { return {}; }
+};
+
+const speBands = (s) => {
+  const sp = s?.speed;
+  if (!sp) return null;
+  const slow = sp.slow ?? null;
+  const typical = sp.typical ?? sp.slow ?? null;
+  const fast = sp.fast ?? sp.typical ?? null;
+  if (typical == null) return null;
+  return { slow: slow ?? typical, typical, fast: fast ?? typical };
+};
+
+function speedQuizWeight(name, stats) {
+  const st = stats[toId(name)];
+  if (!st) return 3.5;
+  if (st.streak >= 3) return 0.25;
+  return 1 + 2.5 * (st.seen - st.right) / Math.max(1, st.seen) + (st.streak ? 0 : 1.2);
+}
+
+function speedPool() {
+  if (!state.meta) return [];
+  const n = state.speedQuiz.pool || 0;
+  const list = n ? state.meta.species.slice(0, n) : state.meta.species;
+  return list.filter((s) => speBands(s));
+}
+
+// Prefer typical Spe; if that Spe is taken, try fast then slow. Reject species that collide entirely.
+function pickSpeedRound(count = 6) {
+  const pool = speedPool();
+  if (pool.length < count) return null;
+  const stats = speedQuizStats();
+  const recent = new Set(state.speedQuiz.recent);
+  const weighted = shuffle(pool.filter((s) => !recent.has(s.name)));
+  const candidates = (weighted.length >= count ? weighted : shuffle(pool)).map((s) => ({
+    s,
+    w: speedQuizWeight(s.name, stats),
+  }));
+  // Weighted sample without replacement into a try-order.
+  const order = [];
+  const bag = [...candidates];
+  while (bag.length && order.length < Math.min(bag.length, count * 4)) {
+    const total = bag.reduce((a, x) => a + x.w, 0);
+    let r = Math.random() * total;
+    const i = bag.findIndex((x) => (r -= x.w) <= 0);
+    const pick = bag.splice(i < 0 ? 0 : i, 1)[0];
+    order.push(pick.s);
+  }
+  const used = new Set();
+  const mons = [];
+  for (const s of order) {
+    if (mons.length >= count) break;
+    const bands = speBands(s);
+    const prefer = state.speedQuiz.mode === 'any'
+      ? [bands.typical, bands.fast, bands.slow]
+      : [bands.typical, bands.fast, bands.slow];
+    const target = [...new Set(prefer)].find((spe) => spe != null && !used.has(spe));
+    if (target == null) continue;
+    used.add(target);
+    mons.push({
+      name: s.name,
+      types: s.types,
+      sprite: s.sprite,
+      num: s.num,
+      usage: s.usage,
+      bands,
+      target,
+    });
+  }
+  if (mons.length < count) return null;
+  return {
+    mons,
+    speeds: shuffle(mons.map((m) => m.target)),
+  };
+}
+
+function nextSpeedQuestion() {
+  const q = state.speedQuiz;
+  const round = pickSpeedRound(6);
+  if (!round) {
+    q.mons = null;
+    return;
+  }
+  q.mons = round.mons;
+  q.speeds = round.speeds;
+  q.guess = {};
+  q.answer = null;
+  q.recent = [...q.recent, ...round.mons.map((m) => m.name)].slice(-18);
+}
+
+function setSpeedGuess(name, spe) {
+  const q = state.speedQuiz;
+  if (!q.mons || q.answer) return;
+  // Clear whoever already held this Spe.
+  for (const [n, v] of Object.entries(q.guess)) {
+    if (v === spe) delete q.guess[n];
+  }
+  if (q.guess[name] === spe) delete q.guess[name];
+  else q.guess[name] = spe;
+}
+
+const speedAcceptable = (mon, spe) => spe != null && speedError(mon, spe, state.speedQuiz.mode) === 0;
+
+// Scored by total absolute error in Speed points (0 = perfect); right/streak still mean "error 0".
+function checkSpeedQuiz() {
+  const q = state.speedQuiz;
+  if (!q.mons || q.answer) return;
+  if (q.mons.some((m) => q.guess[m.name] == null)) return;
+  const { rows, total, hit, perfect: correct } = scoreSpeedRound(q.mons, q.guess, q.mode);
+  q.answer = { correct, hit, rows, total };
+  q.total++;
+  q.errSum = (q.errSum ?? 0) + total;
+  q.best = q.best == null ? total : Math.min(q.best, total);
+  if (correct) { q.right++; q.streak++; } else q.streak = 0;
+  const stats = speedQuizStats();
+  for (const r of rows) {
+    const st = (stats[toId(r.name)] ??= { seen: 0, right: 0, streak: 0 });
+    st.seen++;
+    if (r.ok) { st.right++; st.streak++; } else st.streak = 0;
+  }
+  localStorage.setItem(SPEED_QUIZ_KEY, JSON.stringify(stats));
+}
+
+function learnMetaPage() {
   const q = state.quiz;
   if (!q.current) nextQuestion();
   const s = q.current;
@@ -4091,21 +5296,24 @@ function learnPage() {
     .sort((a, b) => (b.st.seen - b.st.right) / b.st.seen - (a.st.seen - a.st.right) / a.st.seen || b.st.seen - a.st.seen)
     .slice(0, 12);
   const a = q.answer;
+  const ma = q.moveAnswer;
+  const pickingMoves = a && q.moveChoices && !ma;
+  const pickingAbility = a && (!q.moveChoices || ma) && q.abilityChoices && !q.abilityAnswer;
+  const pickingMegaType = a && q.abilityAnswer && q.megaTypeChoices && !q.megaTypeAnswer;
+  const pickingMegaAb = a && q.megaTypeAnswer && q.megaAbChoices && !q.megaAbAnswer;
+  const done = !!q.finished;
   const seg = (key, val, label) => `<button class="${q[key] === val ? 'on' : ''}" data-quiz-${key}="${val}">${label}</button>`;
-  const reveal = a ? `
-    <div class="quiz-result ${a.correct ? 'ok' : 'bad'}">
-      <div class="quiz-verdict">${a.correct ? (a.close ? `Close enough: it's <b>${esc(s.name)}</b>` : 'Correct!') : `It's <b>${esc(s.name)}</b>${a.guess ? ` (you said ${esc(a.guess)})` : ''}`}</div>
-      <div class="quiz-facts">
-        <span class="opp-types">${s.types.map((t) => typeChip(t)).join('')}</span>
-        <span class="muted">On ${s.usage}% of teams · #${state.meta.species.indexOf(s) + 1} most used</span>
-        ${s.megas.filter((m) => m.pct >= 10).map((m) => `<span class="opp-mega">Mega ${m.pct}% · ${esc(m.ability)}</span>`).join('')}
-        ${WEATHER_ABILITIES[s.abilities[0]?.name] ? `<span class="opp-weather">${WEATHER[WEATHER_ABILITIES[s.abilities[0].name]].icon} Sets ${WEATHER[WEATHER_ABILITIES[s.abilities[0].name]].label.toLowerCase()}</span>` : ''}
-      </div>
-      <ul class="opp-moves quiz-moves">${s.moves.slice(0, 4).map(metaMoveRow).join('')}</ul>
-      <div class="opp-extra">${s.abilities[0] ? `${esc(s.abilities[0].name)} ${Math.round(s.abilities[0].pct)}%` : ''}${s.items[0] ? ` · ${esc(s.items[0].name)} ${Math.round(s.items[0].pct)}%` : ''}</div>
-      <button class="primary" data-quiz-next>Next <kbd>Enter</kbd></button>
-    </div>` : '';
-  const ask = q.mode === 'choice'
+  const choiceOpt = (list, picked, truth, dataAttr, encode = (x) => x) => `
+    <div class="quiz-options">${list.map((o, i) => {
+      let state_ = '';
+      if (picked != null) {
+        const ok = encode(o) === truth;
+        const sel = encode(o) === encode(picked);
+        state_ = ok ? 'right' : sel ? 'wrong' : 'dim';
+      }
+      return `<button class="quiz-opt ${state_}" data-${dataAttr}="${esc(encode(o))}" ${picked != null ? 'disabled' : ''}><kbd>${i + 1}</kbd> ${esc(typeof o === 'string' ? o : encode(o))}</button>`;
+    }).join('')}</div>`;
+  const nameAsk = q.mode === 'choice'
     ? `<div class="quiz-options">${q.options.map((o, i) => {
         const state_ = !a ? '' : o === s ? 'right' : toId(o.name) === toId(a.guess) ? 'wrong' : 'dim';
         return `<button class="quiz-opt ${state_}" data-quiz-answer="${esc(o.name)}" ${a ? 'disabled' : ''}><kbd>${i + 1}</kbd> ${esc(o.name)}</button>`;
@@ -4114,11 +5322,80 @@ function learnPage() {
         <input data-key="quiz-input" value="${esc(a ? a.guess : q.typed ?? '')}" placeholder="Type its name and press Enter" autocomplete="off" spellcheck="false" ${a ? 'disabled' : ''}>
         ${a ? '' : '<button class="small" data-quiz-answer="">Show me</button>'}
       </div>`;
-  return `
-    <div class="page-head learn-head">
-      <h2>Learn the meta</h2>
-      <p class="muted">Name the Pokémon from its picture. Drawn from the most used Pokémon in Champions VGC; ones you miss come back more often.</p>
+  const nameLine = a ? `
+    <div class="quiz-result ${a.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${a.correct ? (a.close ? `Close enough: it's <b>${esc(s.name)}</b>` : 'Correct!') : `It's <b>${esc(s.name)}</b>${a.guess ? ` (you said ${esc(a.guess)})` : ''}`}</div>
+    </div>` : '';
+  const movePick = pickingMoves ? `
+    <div class="quiz-moves-ask">
+      <div class="quiz-moves-prompt">Which 4 moves does it use most? <span class="muted">${q.movePicked.length}/4</span></div>
+      <div class="quiz-move-grid">${q.moveChoices.map((name, i) => {
+        const on = q.movePicked.includes(name);
+        return `<button class="quiz-move-opt ${on ? 'on' : ''}" data-quiz-move="${esc(name)}"><kbd>${i < 9 ? i + 1 : 0}</kbd> <span>${esc(name)}</span><i class="move-i" data-move-info="${esc(name)}" title="Move info">i</i></button>`;
+      }).join('')}</div>
+      <button class="primary" data-quiz-moves-check ${q.movePicked.length === 4 ? '' : 'disabled'}>Check <kbd>Enter</kbd></button>
+    </div>` : '';
+  const hit = ma ? q.top4.filter((n) => ma.picked.includes(n)).length : 0;
+  const showN = ma ? Math.max(4, ...ma.picked.map((n) => {
+    const i = s.moves.findIndex((m) => m.name === n);
+    return i < 0 ? 4 : i + 1;
+  })) : 4;
+  const moveReveal = ma ? `
+    <div class="quiz-result ${ma.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${ma.correct ? 'Top 4 nailed!' : `${hit}/4 — top ${showN} by usage`}</div>
+      <ul class="opp-moves quiz-moves">${s.moves.slice(0, showN).map((mv, i) => {
+        const got = ma.picked.includes(mv.name);
+        const top = i < 4;
+        const mark = top ? (got ? '✓' : 'missed') : (got ? 'yours' : '');
+        return `<li class="${top ? (got ? 'got' : 'miss') : (got ? 'extra' : 'rest')}" style="--c:${TYPE_COLORS[mv.type]}">
+          <button type="button" class="move-ref" data-move-info="${esc(mv.name)}" title="Move info">
+            ${typeIcon(mv.type)}<span>${esc(mv.name)}</span><b>${Math.round(mv.pct)}%</b>${mark ? `<em>${mark}</em>` : '<em></em>'}
+          </button></li>`;
+      }).join('')}</ul>
+    </div>` : '';
+  const abilityAsk = pickingAbility ? `
+    <div class="quiz-moves-ask">
+      <div class="quiz-moves-prompt">Usual ability? <span class="muted">${Math.round(s.abilities[0]?.pct ?? 0)}%+ on ladder</span></div>
+      ${choiceOpt(q.abilityChoices, null, null, 'quiz-ability')}
+    </div>` : '';
+  const abilityReveal = q.abilityAnswer ? `
+    <div class="quiz-result ${q.abilityAnswer.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${q.abilityAnswer.correct ? 'Ability right' : `Ability: <b>${esc(q.abilityAnswer.truth)}</b>`}</div>
+      ${choiceOpt(q.abilityChoices, q.abilityGuess, q.abilityAnswer.truth, 'quiz-ability')}
+    </div>` : '';
+  const megaLabel = q.mega ? (q.mega.name?.replace(/^.*?-/, 'Mega ') || 'Mega') : '';
+  const megaTypeAsk = pickingMegaType ? `
+    <div class="quiz-moves-ask">
+      <div class="quiz-moves-prompt">${esc(megaLabel)} typing? <span class="muted">${Math.round(q.mega.pct)}% Mega</span></div>
+      ${choiceOpt(q.megaTypeChoices, null, null, 'quiz-mega-type')}
+    </div>` : '';
+  const megaTypeReveal = q.megaTypeAnswer ? `
+    <div class="quiz-result ${q.megaTypeAnswer.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${q.megaTypeAnswer.correct ? 'Mega typing right' : `Mega typing: <b>${esc(q.megaTypeAnswer.truth)}</b>`}</div>
+      ${choiceOpt(q.megaTypeChoices, q.megaTypeGuess, q.megaTypeAnswer.truth, 'quiz-mega-type')}
+    </div>` : '';
+  const megaAbAsk = pickingMegaAb ? `
+    <div class="quiz-moves-ask">
+      <div class="quiz-moves-prompt">${esc(megaLabel)} ability?</div>
+      ${choiceOpt(q.megaAbChoices, null, null, 'quiz-mega-ab')}
+    </div>` : '';
+  const megaAbReveal = q.megaAbAnswer ? `
+    <div class="quiz-result ${q.megaAbAnswer.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${q.megaAbAnswer.correct ? 'Mega ability right' : `Mega ability: <b>${esc(q.megaAbAnswer.truth)}</b>`}</div>
+      ${choiceOpt(q.megaAbChoices, q.megaAbGuess, q.megaAbAnswer.truth, 'quiz-mega-ab')}
+    </div>` : '';
+  const facts = done ? `
+    <div class="quiz-facts">
+      <span class="opp-types">${s.types.map((t) => typeChip(t)).join('')}</span>
+      <span class="muted">On ${s.usage}% of teams · #${state.meta.species.indexOf(s) + 1} most used</span>
+      ${s.megas.filter((m) => m.pct >= 5).map((m) => `<span class="opp-mega">${esc(m.name || 'Mega')} ${m.pct}% · ${m.types.map((t) => typeChip(t)).join('')}${m.ability ? ` · ${esc(m.ability)}` : ''}</span>`).join('')}
+      ${WEATHER_ABILITIES[s.abilities[0]?.name] ? `<span class="opp-weather">${WEATHER[WEATHER_ABILITIES[s.abilities[0].name]].icon} Sets ${WEATHER[WEATHER_ABILITIES[s.abilities[0].name]].label.toLowerCase()}</span>` : ''}
     </div>
+    ${!q.moveChoices ? `<ul class="opp-moves quiz-moves">${s.moves.slice(0, 4).map(metaMoveRow).join('')}</ul>` : ''}
+    <div class="opp-extra">${s.abilities[0] ? `${esc(s.abilities[0].name)} ${Math.round(s.abilities[0].pct)}%` : ''}${s.items[0] ? ` · ${esc(s.items[0].name)} ${Math.round(s.items[0].pct)}%` : ''}</div>
+    <button class="primary" data-quiz-next>Next <kbd>Enter</kbd></button>` : '';
+  return `
+    <p class="muted learn-blurb">Name it, top moves, usual ability, then Mega typing / ability when it has one. Misses come back more often.</p>
     <div class="quiz-bar">
       <div class="seg">${seg('pool', 30, 'Top 30')}${seg('pool', 60, 'Top 60')}${seg('pool', 120, 'Top 120')}${seg('pool', 0, `All ${state.meta.species.length}`)}</div>
       <div class="seg">${seg('mode', 'choice', 'Pick from 4')}${seg('mode', 'type', 'Type the name')}</div>
@@ -4133,16 +5410,321 @@ function learnPage() {
         ${monImg(s, 'quiz-img')}
       </div>
       <div class="quiz-side">
-        ${ask}
-        ${reveal}
+        ${a ? '' : nameAsk}
+        ${nameLine}
+        ${movePick}
+        ${moveReveal}
+        ${abilityAsk}
+        ${abilityReveal}
+        ${megaTypeAsk}
+        ${megaTypeReveal}
+        ${megaAbAsk}
+        ${megaAbReveal}
+        ${facts}
       </div>
     </section>
     ${trouble.length ? `
       <section class="card">
         <h3>Keep missing</h3>
         <div class="browse-grid">${trouble.map(({ p, st }) => `<div class="bmon static" title="${esc(p.name)}">${monImg(p)}<span>${esc(p.name)}</span><small>${st.right}/${st.seen}</small></div>`).join('')}</div>
-        <p class="hint"><button class="small" data-action="reset-quiz">Reset progress</button></p>
+        <p class="hint"><button class="small" data-action="reset-quiz">Reset meta progress</button></p>
       </section>` : ''}`;
+}
+
+// Learn → Types: look one up (default) or quiz yourself.
+function learnTypesPage() {
+  const seg = (val, label) => `<button class="${state.typeView === val ? 'on' : ''}" data-tl-view="${val}">${label}</button>`;
+  return `
+    <div class="quiz-bar tl-views"><div class="seg">${seg('lookup', 'Look up')}${seg('quiz', 'Quiz')}</div></div>
+    ${state.typeView === 'quiz' ? learnTypeQuizPage() : learnTypeLookupPage()}`;
+}
+
+function learnTypeLookupPage() {
+  const t = TYPES.includes(state.typeLookup) ? state.typeLookup : TYPES[0];
+  const { offense, defense } = typeMatchups(t);
+  const picker = TYPES.map((x) => `
+    <button type="button" class="tq-chip tl-pick ${x === t ? 'on' : ''}" data-tl-type="${x}" style="--c:${TYPE_COLORS[x]}">${typeIcon(x)}<span>${x}</span></button>`).join('');
+  const chips = (list) => list.length ? list.map((x) => typeChip(x)).join('') : '<span class="muted">none</span>';
+  const group = (cls, mult, label, list) => `
+    <div class="tl-group ${cls}"><div class="tl-mult"><b>${mult}</b><span>${label}</span></div><div class="tl-chips">${chips(list)}</div></div>`;
+  // Collapsible "why": one hook per pair, offense and defense share the same notes.
+  const noteRows = (pairs) => pairs.map(([atk, def, tone]) => `
+    <li class="tl-note ${tone}"><span class="tl-pair">${typeChip(atk)}<i>→</i>${typeChip(def)}</span><span>${esc(typeNote(atk, def))}</span></li>`).join('');
+  const open = (key) => (state.detailsOpen[key] ? ' open' : '');
+  const offPairs = [
+    ...offense.se.map((d) => [t, d, 'se']),
+    ...offense.nve.map((d) => [t, d, 'nve']),
+    ...offense.immune.map((d) => [t, d, 'zero']),
+  ];
+  const defPairs = [
+    ...defense.weak.map((a) => [a, t, 'se']),
+    ...defense.resist.map((a) => [a, t, 'nve']),
+    ...defense.immune.map((a) => [a, t, 'zero']),
+  ];
+  return `
+    <p class="muted learn-blurb">Pick a type to see what it hits and what hits it. Neutral matchups aren't listed. (Dual types multiply the two: 2× and 2× is 4×, 2× and ½× cancels out.)</p>
+    <section class="card">
+      <div class="tl-picker">${picker}</div>
+    </section>
+    <div class="tl-cols">
+      <section class="card tl-card">
+        <h3>${typeIcon(t)} ${t} <span class="muted">attacking</span></h3>
+        ${group('se', '2×', 'super effective into', offense.se)}
+        ${group('nve', '½×', 'not very effective into', offense.nve)}
+        ${group('zero', '0×', 'no effect on', offense.immune)}
+        <details class="tl-why" data-details-key="tl-off-${t}"${open(`tl-off-${t}`)}>
+          <summary>How to remember it</summary>
+          <ul>${noteRows(offPairs)}</ul>
+        </details>
+      </section>
+      <section class="card tl-card">
+        <h3>${typeIcon(t)} ${t} <span class="muted">defending</span></h3>
+        ${group('se', '2×', 'takes super effective from', defense.weak)}
+        ${group('nve', '½×', 'resists', defense.resist)}
+        ${group('zero', '0×', 'immune to', defense.immune)}
+        <details class="tl-why" data-details-key="tl-def-${t}"${open(`tl-def-${t}`)}>
+          <summary>How to remember it</summary>
+          <ul>${noteRows(defPairs)}</ul>
+        </details>
+      </section>
+    </div>`;
+}
+
+function learnTypeQuizPage() {
+  const q = state.typeQuiz;
+  if (!q.current) nextTypeQuestion();
+  const atk = q.current;
+  const stats = typeQuizStats();
+  const learned = TYPES.filter((t) => stats[t]?.streak >= 3).length;
+  const board = TYPES.map((t) => {
+    const st = stats[t];
+    const pct = st?.seen ? Math.round(100 * st.right / st.seen) : null;
+    return `<div class="tq-board-cell" style="--c:${TYPE_COLORS[t]}" title="${st ? `${st.right}/${st.seen}` : 'unseen'}">
+      ${typeIcon(t)}<span>${t}</span><small>${pct == null ? '—' : `${pct}%`}${st?.streak >= 3 ? ' ✓' : ''}</small>
+    </div>`;
+  }).join('');
+  const markCls = (t) => {
+    if (q.answer) {
+      const truth = chartOffense(atk);
+      const want = truth.se.includes(t) ? 'se' : truth.nve.includes(t) ? 'nve' : '';
+      const got = q.marks[t] || '';
+      if (want && got === want) return `mark-${want} right`;
+      if (got && got !== want) return `mark-${got} wrong`;
+      if (want && !got) return `mark-${want} missed`;
+      return 'dim';
+    }
+    return q.marks[t] ? `mark-${q.marks[t]}` : '';
+  };
+  const grid = TYPES.filter((t) => t !== atk).map((t) => `
+    <button type="button" class="tq-chip ${markCls(t)}" data-tq-mark="${t}" ${q.answer ? 'disabled' : ''} style="--c:${TYPE_COLORS[t]}">
+      ${typeIcon(t)}<span>${t}</span>
+    </button>`).join('');
+  const result = q.answer ? `
+    <div class="quiz-result ${q.answer.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${q.answer.correct ? 'Perfect chart!' : 'Not quite — green = right, red = wrong, outline = missed'}</div>
+      <p class="hint"><b>SE:</b> ${q.answer.se.map((t) => esc(t)).join(', ') || 'none'} · <b>Resist / immune:</b> ${q.answer.nve.map((t) => esc(t)).join(', ') || 'none'}</p>
+      <button class="primary" data-tq-next>Next <kbd>Enter</kbd></button>
+    </div>` : `<button class="primary" data-tq-check>Check</button>`;
+  return `
+    <p class="muted learn-blurb">Tap a type to cycle: blank → super-effective → resists / immune. Unseen and low-scoring types come up first.</p>
+    <div class="quiz-bar">
+      <div class="quiz-score">
+        <span><b>${q.right}</b>/${q.total} this session</span>
+        <span>Streak <b>${q.streak}</b></span>
+        <span>Solid <b>${learned}</b>/18 <small class="muted">(3 right in a row)</small></span>
+      </div>
+      <button class="small" data-action="reset-type-quiz">Reset types</button>
+    </div>
+    <section class="card">
+      <div class="tq-prompt">
+        <span class="tq-atk" style="--c:${TYPE_COLORS[atk]}">${typeIcon(atk, 'ticon-lg')}<b>${atk}</b></span>
+        <span>attacks — mark what it hits hard, and what shrugs it off</span>
+      </div>
+      <div class="tq-legend"><span class="tq-leg se">SE</span><span class="tq-leg nve">Resist / immune</span></div>
+      <div class="tq-grid">${grid}</div>
+      ${result}
+    </section>
+    <section class="card">
+      <h3>Scoreboard</h3>
+      <div class="tq-board">${board}</div>
+    </section>`;
+}
+
+function learnMovesPage() {
+  const q = state.moveQuiz;
+  if (!q.current) nextMoveQuestion();
+  if (q.current && !q.current.info) {
+    const info = ready(lookup('move', q.current.name));
+    if (info) {
+      q.current.info = info;
+      q.choices = buildMoveChoices(q.current.meta, info, movePool());
+    }
+  }
+  const f = q.fields;
+  const toggle = (key, label) => `
+    <label class="mq-field" data-mq-field="${key}"><input type="checkbox" ${f[key] ? 'checked' : ''}> ${label}</label>`;
+  if (!q.current) return '<div class="empty">Loading moves…</div>';
+  if (!q.current.info || !q.choices) {
+    return `
+      <p class="muted learn-blurb">Guess facts about a move. Toggle what to test below.</p>
+      <div class="mq-fields">${toggle('type', 'Type')}${toggle('cat', 'Physical / Special / Status')}${toggle('power', 'Power')}${toggle('accuracy', 'Accuracy')}${toggle('effect', 'Effect')}</div>
+      <section class="card"><p class="muted">Loading <b>${esc(q.current.name)}</b>…</p></section>`;
+  }
+  const info = q.current.info;
+  const c = q.choices;
+  const g = q.guess;
+  const disabled = q.answer ? 'disabled' : '';
+  const optBtn = (field, val, label) => {
+    const selected = Object.prototype.hasOwnProperty.call(g, field) && (g[field] ?? null) === (val ?? null);
+    let cls = selected ? 'on' : '';
+    if (q.answer) {
+      const truth = field === 'cat' ? info.cls
+        : field === 'power' ? (info.power ?? null)
+          : field === 'accuracy' ? (info.accuracy ?? null)
+            : field === 'type' ? info.type
+              : info.effect;
+      const ok = (val ?? null) === (truth ?? null);
+      if (ok) cls = 'right';
+      else if (selected) cls = 'wrong';
+      else cls = 'dim';
+    }
+    const v = val == null ? '' : String(val);
+    return `<button type="button" class="mq-opt ${cls}" data-mq-guess="${field}" data-mq-val="${esc(v)}" data-mq-null="${val == null ? '1' : '0'}" ${disabled}>${label}</button>`;
+  };
+  const sections = [];
+  if (f.type) sections.push(`<div class="mq-block"><h4>Type</h4><div class="mq-opts">${c.typeOpts.map((t) => optBtn('type', t, `${typeIcon(t)} ${t}`)).join('')}</div></div>`);
+  if (f.cat) sections.push(`<div class="mq-block"><h4>Category</h4><div class="mq-opts">${c.catOpts.map((cat) => optBtn('cat', cat, `${categoryIcon(cat)} ${cap(cat)}`)).join('')}</div></div>`);
+  if (f.power) sections.push(`<div class="mq-block"><h4>Power</h4><div class="mq-opts">${c.powerOpts.map((p) => optBtn('power', p, p == null ? '—' : String(p))).join('')}</div></div>`);
+  if (f.accuracy) sections.push(`<div class="mq-block"><h4>Accuracy</h4><div class="mq-opts">${c.accOpts.map((a) => optBtn('accuracy', a, a == null ? '—' : `${a}%`)).join('')}</div></div>`);
+  if (f.effect) sections.push(`<div class="mq-block"><h4>Effect</h4><div class="mq-opts mq-effects">${c.effectOpts.map((ef) => optBtn('effect', ef, esc(ef))).join('')}</div></div>`);
+  const needed = ['type', 'cat', 'power', 'accuracy', 'effect'].filter((k) => f[k]);
+  const readyGuess = needed.every((k) => Object.prototype.hasOwnProperty.call(g, k));
+  const stats = moveQuizStats();
+  const learned = Object.values(stats).filter((st) => st.streak >= 3).length;
+  const result = q.answer ? `
+    <div class="quiz-result ${q.answer.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${q.answer.correct ? 'Nailed it!' : 'Miss — correct answers highlighted'}</div>
+      <p class="hint">${typeChip(info.type)} ${categoryIcon(info.cls)}${cap(info.cls)} · ${info.power ?? '—'} power · ${info.accuracy != null ? `${info.accuracy}%` : '—'} acc</p>
+      <p class="move-pop-effect">${esc(info.effect || '')}</p>
+      <button class="primary" data-mq-next>Next <kbd>Enter</kbd></button>
+    </div>` : `<button class="primary" data-mq-check ${readyGuess && needed.length ? '' : 'disabled'}>Check</button>`;
+  return `
+    <p class="muted learn-blurb">Guess the facts you care about. Low scores and new moves show up more.</p>
+    <div class="mq-fields">${toggle('type', 'Type')}${toggle('cat', 'Phys / Spec / Status')}${toggle('power', 'Power')}${toggle('accuracy', 'Accuracy')}${toggle('effect', 'Effect')}</div>
+    <div class="quiz-bar">
+      <div class="quiz-score">
+        <span><b>${q.right}</b>/${q.total}</span>
+        <span>Streak <b>${q.streak}</b></span>
+        <span>Solid <b>${learned}</b> <small class="muted">moves</small></span>
+      </div>
+      <button class="small" data-action="reset-move-quiz">Reset moves</button>
+    </div>
+    <section class="card">
+      <h3 class="mq-name">${esc(q.current.name)}</h3>
+      ${needed.length ? sections.join('') : '<p class="muted">Turn on at least one field to test.</p>'}
+      ${result}
+    </section>`;
+}
+
+function learnSpeedsPage() {
+  const q = state.speedQuiz;
+  if (!q.mons) nextSpeedQuestion();
+  if (!q.mons) return '<div class="empty">Not enough Speed data in meta yet.</div>';
+  const stats = speedQuizStats();
+  const pool = speedPool();
+  const learned = pool.filter((s) => stats[toId(s.name)]?.streak >= 3).length;
+  const taken = new Set(Object.values(q.guess));
+  const seg = (key, val, label) => `<button class="${q[key] === val ? 'on' : ''}" data-sq-${key}="${val}">${label}</button>`;
+  const allGuessed = q.mons.every((m) => q.guess[m.name] != null);
+  const rows = q.mons.map((m) => {
+    const got = q.guess[m.name];
+    let rowCls = '';
+    if (q.answer) {
+      const r = q.answer.rows.find((x) => x.name === m.name);
+      rowCls = r?.ok ? 'ok' : 'bad';
+    }
+    const chips = q.speeds.map((spe) => {
+      const selected = got === spe;
+      let cls = selected ? 'on' : '';
+      if (q.answer) {
+        const okHere = speedAcceptable(m, spe);
+        if (okHere && selected) cls = 'right';
+        else if (selected) cls = 'wrong';
+        else if (okHere) cls = 'missed';
+        else cls = 'dim';
+      } else if (!selected && taken.has(spe)) {
+        cls = 'taken';
+      }
+      const band = spe === m.bands.typical ? 'typical'
+        : spe === m.bands.fast ? 'fast'
+          : spe === m.bands.slow ? 'slow' : '';
+      const tip = q.answer
+        ? `${m.name}: slow ${m.bands.slow} · typical ${m.bands.typical} · fast ${m.bands.fast}`
+        : `Spe ${spe}`;
+      return `<button type="button" class="sq-spe ${cls}" data-sq-mon="${esc(m.name)}" data-sq-spe="${spe}" ${q.answer ? 'disabled' : ''} title="${esc(tip)}">${spe}${q.answer && band && (selected || speedAcceptable(m, spe)) ? `<small>${band}</small>` : ''}</button>`;
+    }).join('');
+    const ans = q.answer?.rows.find((x) => x.name === m.name);
+    const errLabel = !ans ? ''
+      : ans.err === 0 ? '<b class="sq-err ok">exact</b>'
+        : `<b class="sq-err">off by ${ans.err}</b>${ans.diff == null ? '' : ` <span class="muted">(guessed ${ans.diff > 0 ? 'too fast' : 'too slow'}${q.mode === 'any' ? ' for every common Spe' : ''})</span>`}`;
+    const reveal = q.answer
+      ? `<span class="sq-range muted">${errLabel} · slow ${m.bands.slow} · <b>typical ${m.bands.typical}</b> · fast ${m.bands.fast}</span>`
+      : '';
+    return `
+      <div class="sq-row ${rowCls}">
+        <div class="sq-mon">${monImg(m)}<div><b>${esc(m.name)}</b><span class="opp-types">${m.types.map((t) => typeChip(t)).join('')}</span></div></div>
+        <div class="sq-speeds">${chips}</div>
+        ${reveal}
+      </div>`;
+  }).join('');
+  const result = q.answer ? `
+    <div class="quiz-result ${q.answer.correct ? 'ok' : 'bad'}">
+      <div class="quiz-verdict">${q.answer.correct ? 'Speed ladder nailed! Total error 0' : `Total error ${q.answer.total} Spe`}</div>
+      ${q.answer.correct ? '' : `<p class="hint">${q.answer.hit}/6 exact · average ${(q.answer.total / q.mons.length).toFixed(1)} Spe off per Pokémon. Green = right, outline = the Spe it should have had.${q.best === q.answer.total && q.total > 1 ? ' Best round this session.' : ''}</p>`}
+      <button class="primary" data-sq-next>Next <kbd>Enter</kbd></button>
+    </div>` : `<button class="primary" data-sq-check ${allGuessed ? '' : 'disabled'}>Check</button>`;
+  const trouble = pool
+    .map((p) => ({ p, st: stats[toId(p.name)] }))
+    .filter((x) => x.st && x.st.seen > x.st.right)
+    .sort((a, b) => (b.st.seen - b.st.right) / b.st.seen - (a.st.seen - a.st.right) / a.st.seen || b.st.seen - a.st.seen)
+    .slice(0, 12);
+  return `
+    <p class="muted learn-blurb">Match each Pokémon to a level-50 Spe from usage (slow / typical / fast builds). Each Spe is used once. Scored by total error: every Spe point you're off adds up, so swapping neighbours costs little and a fast one at the bottom costs a lot. Misses come back more often.</p>
+    <div class="quiz-bar">
+      <div class="seg">${seg('pool', 30, 'Top 30')}${seg('pool', 60, 'Top 60')}${seg('pool', 120, 'Top 120')}${seg('pool', 0, `All ${state.meta.species.length}`)}</div>
+      <div class="seg">${seg('mode', 'typical', 'Shown Spe')}${seg('mode', 'any', 'Any common Spe')}</div>
+      <div class="quiz-score">
+        <span>Avg error <b>${q.total ? Math.round(q.errSum / q.total) : '—'}</b> <small class="muted">Spe / round</small></span>
+        <span>Best <b>${q.best ?? '—'}</b></span>
+        <span>Perfect <b>${q.right}</b>/${q.total}</span>
+        <span>Streak <b>${q.streak}</b></span>
+        <span>Solid <b>${learned}</b>/${pool.length} <small class="muted">(3 exact in a row)</small></span>
+      </div>
+      <button class="small" data-action="reset-speed-quiz">Reset speeds</button>
+    </div>
+    <section class="card sq-card">
+      ${rows}
+      ${result}
+    </section>
+    ${trouble.length ? `
+      <section class="card">
+        <h3>Keep missing</h3>
+        <div class="browse-grid">${trouble.map(({ p, st }) => `<div class="bmon static" title="${esc(p.name)}">${monImg(p)}<span>${esc(p.name)}</span><small>${st.right}/${st.seen}</small></div>`).join('')}</div>
+      </section>` : ''}`;
+}
+
+function learnPage() {
+  if (!state.meta) return '<div class="empty">Loading usage stats…</div>';
+  const body = state.learnTab === 'types' ? learnTypesPage()
+    : state.learnTab === 'moves' ? learnMovesPage()
+      : state.learnTab === 'speeds' ? learnSpeedsPage()
+        : learnMetaPage();
+  return `
+    <div class="page-head learn-head">
+      <h2>Learn</h2>
+      ${learnTabs()}
+    </div>
+    ${body}`;
 }
 
 function teamPage() {
@@ -4260,7 +5842,8 @@ function teamSheet() {
     const moves = b.moves.map((m) => {
       const info = m ? ready(lookup('move', m)) : null;
       const t = info ? effectiveMoveType(p, info, m) : null;
-      return `<li style="--c:${t ? TYPE_COLORS[t] : '#4a5263'}">${t ? typeIcon(t) : '<span class="ticon"></span>'}<span>${esc(m || '—')}</span></li>`;
+      if (!m) return `<li style="--c:#4a5263"><span class="ticon"></span><span class="muted">—</span></li>`;
+      return `<li style="--c:${t ? TYPE_COLORS[t] : '#4a5263'}"><button type="button" class="move-ref" data-move-info="${esc(m)}" title="Move info">${t ? typeIcon(t) : '<span class="ticon"></span>'}<span>${esc(m)}</span></button></li>`;
     }).join('');
     return `
       <article class="sheet-card ${lineup && slot < 0 ? 'out' : ''}" data-select="${p.id}" title="Open ${esc(p.species)}" style="--c1:${TYPE_COLORS[form.types[0]]};--c2:${TYPE_COLORS[form.types[1] ?? form.types[0]]}">
@@ -4321,64 +5904,388 @@ function fitLeadText(fit) {
   return `Vs likely leads ${fit.leads.map((l) => l.o.name).join(' + ')}: ${[...parts, ...notes].join('. ')}.`;
 }
 
+function planTagsHtml(plan) {
+  const pace = PLAN_PACE[plan.pace];
+  const chips = [];
+  if (pace) chips.push(`<span class="plan-tag pace-${plan.pace}" title="${esc(pace.tip)}">${esc(pace.label)}</span>`);
+  const vsList = Array.isArray(plan.vs) ? plan.vs : plan.vs ? [plan.vs] : [];
+  for (const t of vsList) {
+    const tag = MATRIX_VS[t];
+    chips.push(`<span class="plan-tag vs" title="${esc(tag?.tip || vsLabel(t))}">${esc(vsLabel(t))}</span>`);
+  }
+  return chips.length ? `<div class="plan-tags">${chips.join('')}</div>` : '';
+}
+
+const TONE_ORDER = { win: 0, even: 1, loss: 2 };
+const rankLabel = (n) => (n === 0 ? '1st' : n === 1 ? '2nd' : n === 2 ? '3rd' : `${n + 1}th`);
+
+function chipToneInfo(pick, vs, fit = null) {
+  const r = resolvedPick(pick, { vs });
+  if (!r) return null;
+  return fit ? oppFitTone(fit) : cellFitTone(r, vs);
+}
+
+// Best tone first (green → amber → red), then higher score. Keeps matrix index `i` for select/pop.
+function orderCellPicks(pace, vs, { fitOf = null } = {}) {
+  const cell = matrixCell(pace, vs);
+  const picks = cell?.picks ?? [];
+  return picks
+    .map((pick, i) => {
+      const fit = fitOf?.(pace, vs, i) ?? null;
+      const tone = chipToneInfo(pick, vs, fit);
+      return { pace, vs, i, pick, fit, tone };
+    })
+    .sort((a, b) => (TONE_ORDER[a.tone?.tone] ?? 9) - (TONE_ORDER[b.tone?.tone] ?? 9)
+      || (b.tone?.score ?? b.fit?.score ?? 0) - (a.tone?.score ?? a.fit?.score ?? 0)
+      || a.i - b.i);
+}
+
+// Persist pick order so 1st in the file matches best tone (fixes amber-above-green).
+function reorderMatrixByTone() {
+  let changed = false;
+  for (const cell of state.data.team.matrix) {
+    if ((cell.picks?.length ?? 0) < 2) continue;
+    const ordered = orderCellPicks(cell.pace, cell.vs).map((x) => x.pick);
+    const same = ordered.every((p, i) => p.lineupId === cell.picks[i].lineupId && p.stratId === cell.picks[i].stratId);
+    if (same) continue;
+    const ap = state.data.team.activePick;
+    if (ap && ap.pace === cell.pace && ap.vs === cell.vs) {
+      const was = cell.picks[ap.i];
+      const ni = ordered.findIndex((p) => p.lineupId === was?.lineupId && p.stratId === was?.stratId);
+      if (ni >= 0) ap.i = ni;
+    }
+    cell.picks = ordered;
+    changed = true;
+  }
+  return changed;
+}
+
+// Rebuild every matrix cell from plan scores (lineup × matchup pool). Keeps prior strat pairings when still eligible.
+function preferStratByCell() {
+  const map = new Map();
+  for (const cell of state.data.team.matrix || []) {
+    const prefer = new Map();
+    for (const p of cell.picks || []) {
+      if (p.lineupId && p.stratId && !prefer.has(p.lineupId)) prefer.set(p.lineupId, p.stratId);
+    }
+    map.set(`${cell.pace}|${cell.vs}`, prefer);
+  }
+  return map;
+}
+
+function refreshMatrixBest() {
+  if (!state.meta?.species?.length) return false;
+  const lineups = state.data.team.lineups || [];
+  const strats = state.data.team.strats || [];
+  if (!lineups.length || !strats.length) return false;
+  const next = buildMatrix({
+    lineups,
+    strats,
+    formsOf: (lu) => {
+      const mons = (lu.slots || []).map(byId).filter(Boolean);
+      if (mons.length < 2) return null;
+      return lineupForms(mons);
+    },
+    opponentsFor: (vs, pace) => matrixThreats(vs, pace),
+    maxPicks: MATRIX_MAX_PICKS,
+    ctx: { doubles: false },
+    prefer: preferStratByCell(),
+  });
+  if (matrixEqual(state.data.team.matrix, next)) return false;
+  const ap = state.data.team.activePick;
+  let keep = null;
+  if (ap) {
+    const was = matrixCell(ap.pace, ap.vs)?.picks?.[ap.i];
+    if (was) keep = { pace: ap.pace, vs: ap.vs, lineupId: was.lineupId, stratId: was.stratId };
+  }
+  state.data.team.matrix = next;
+  if (keep) {
+    const cell = matrixCell(keep.pace, keep.vs);
+    const i = cell?.picks?.findIndex((p) => p.lineupId === keep.lineupId && p.stratId === keep.stratId) ?? -1;
+    state.data.team.activePick = i >= 0 ? { pace: keep.pace, vs: keep.vs, i } : null;
+  } else if (ap) {
+    state.data.team.activePick = null;
+  }
+  cellToneCache = { key: null, tones: new Map() };
+  return true;
+}
+
+const CHIP_ICO = {
+  tw: { label: 'TW', tip: 'We rely on Tailwind' },
+  tr: { label: 'TR', tip: 'We rely on Trick Room' },
+  fo: { label: 'FO', tip: 'Answers their Fake Out' },
+};
+function chipIconsHtml(keys, side) {
+  if (!keys.length) return '';
+  return `<span class="mx-pace-icons ${side}">${keys.map((k) => {
+    const ico = CHIP_ICO[k] || { label: k.toUpperCase(), tip: k };
+    return `<span class="mx-ico ${k}" title="${esc(ico.tip)}">${esc(ico.label)}</span>`;
+  }).join('')}</span>`;
+}
+
+function pickChipHtml(pace, vs, i, pick, {
+  selectable = false, fit = null, best = false, tone = null, displayRank = null, named = false,
+} = {}) {
+  const r = resolvedPick(pick, { pace, vs, i });
+  if (!r) return '';
+  const active = isActivePick(pace, vs, i);
+  const rank = displayRank != null ? rankLabel(displayRank) : rankLabel(i);
+  const cellTone = tone || (!fit ? cellFitTone(r, vs) : oppFitTone(fit));
+  const toneCls = cellTone?.tone ? `mx-${cellTone.tone}` : '';
+  // Battle pick step still shows plan score; matrix overview leaves beats N/8 for the popover.
+  const score = fit
+    ? `<small class="mx-score" title="Plan score vs their six">${fit.score.toFixed(1)}</small>`
+    : '';
+  const strat = stratById(pick.stratId);
+  const ours = chipIconsHtml(stratOurIcons(strat), 'ours');
+  const theirs = chipIconsHtml(stratTheirIcons(strat), 'theirs');
+  const tip = [
+    r.stratName ? `${r.lineupName} · ${r.stratName}` : (r.lineupName || ''),
+    cellTone?.tip || (selectable ? 'Bring this four' : 'Details'),
+  ].filter(Boolean).join(' — ');
+  const mons = `<span class="mx-chip-mons">${[0, 1, 2, 3].map((j) => {
+    const p = byId(r.slots[j]);
+    if (!p) return '<span class="mx-chip-mon empty" title="Empty">?</span>';
+    const form = formFor(p);
+    const src = form.spriteId ? sprite(form.spriteId) : '';
+    const label = p.nickname || p.species;
+    return src
+      ? `<img class="mx-chip-mon" src="${src}" alt="${esc(label)}" title="${esc(label)}${j < 2 ? ' (lead)' : ''}">`
+      : `<span class="mx-chip-mon empty" title="${esc(label)}">?</span>`;
+  }).join('')}</span>`;
+  const label = named && (r.lineupName || r.stratName)
+    ? `<span class="mx-chip-label">${esc(r.lineupName || '')}${r.stratName ? ` · ${esc(r.stratName)}` : ''}</span>`
+    : '';
+  // Front = ours (TW/TR); sprites; back = theirs (FO…).
+  const body = `<span class="mx-rank">${esc(rank)}</span>${ours}${mons}${theirs}${score}${label}`;
+  const cls = `mx-chip ${named ? 'named' : ''} ${toneCls} ${active ? 'on' : ''} ${best ? 'best' : ''}`;
+  if (selectable) {
+    return `
+      <div class="${cls}" title="${esc(tip)}">
+        <button type="button" class="mx-chip-main" data-pick-select data-pick-pace="${esc(pace)}" data-pick-vs="${esc(vs)}" data-pick-i="${i}" title="${esc(tip)}">
+          ${body}
+        </button>
+        <button type="button" class="mx-chip-info" data-pick-pop="${esc(pace)}|${esc(vs)}|${i}" title="Details">ⓘ</button>
+      </div>`;
+  }
+  return `
+    <div class="${cls}" title="${esc(tip)}">
+      <button type="button" class="mx-chip-main" data-pick-pop="${esc(pace)}|${esc(vs)}|${i}" title="${esc(tip)}">${body}</button>
+    </div>`;
+}
+
+function renderChipList(entries, { selectable = false, isBest = null, named = false } = {}) {
+  const sorted = [...entries].sort((a, b) => (TONE_ORDER[a.tone?.tone] ?? 9) - (TONE_ORDER[b.tone?.tone] ?? 9)
+    || (b.tone?.score ?? b.fit?.score ?? 0) - (a.tone?.score ?? a.fit?.score ?? 0)
+    || a.i - b.i);
+  return sorted.map((e, displayRank) => pickChipHtml(e.pace, e.vs, e.i, e.pick, {
+    selectable,
+    fit: e.fit,
+    tone: e.tone,
+    displayRank,
+    named,
+    best: isBest?.(e.pace, e.vs, e.i),
+  })).join('');
+}
+
+// Matrix pick = lineup + strat. Strat lives here (not in a separate list): how this four plays in this cell.
+function pickDetailCard(resolved) {
+  if (!resolved) return '<p class="muted">Missing lineup or strat.</p>';
+  const members = teamIds().map(byId);
+  const out = members.filter((p) => !resolved.slots.includes(p.id));
+  const editing = state.editPlans;
+  const si = state.data.team.strats.findIndex((s) => s.id === resolved.stratId);
+  const stratEdit = editing && si >= 0 ? `
+    <div class="pick-strat editing">
+      <div class="pick-strat-head"><b>Strat</b> <span class="muted">how this four plays here</span></div>
+      <input class="plan-title-input" data-root-path="team.strats.${si}.name" value="${esc(resolved.stratName)}" placeholder="Strat name">
+      <label class="plan-pace-edit">Pace
+        <select data-root-path="team.strats.${si}.pace">
+          <option value="">—</option>
+          ${Object.entries(PLAN_PACE).map(([k, v]) => `<option value="${k}" ${resolved.pace === k || state.data.team.strats[si].pace === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+        </select>
+      </label>
+      <textarea rows="2" data-root-path="team.strats.${si}.about" placeholder="When / how this strat plays">${esc(state.data.team.strats[si].about || '')}</textarea>
+      <textarea rows="2" data-root-path="team.strats.${si}.turn1" placeholder="Turn 1 plan">${esc(state.data.team.strats[si].turn1 || '')}</textarea>
+      <label class="plan-tag-edit"><input type="checkbox" data-strat-tag="fo" data-strat-i="${si}" ${(state.data.team.strats[si].tags || []).includes('fo') ? 'checked' : ''}> Answers Fake Out <span class="muted">(FO badge on the chip)</span></label>
+      <button type="button" class="danger small" data-del-strat="${si}">Delete strat</button>
+    </div>` : `
+    <div class="pick-strat">
+      <div class="pick-strat-head">
+        <b>Strat</b>
+        ${resolved.stratName ? `<span class="pick-strat-name">${esc(resolved.stratName)}</span>` : '<span class="muted">No strat</span>'}
+        ${planTagsHtml({ pace: resolved.pace || stratById(resolved.stratId)?.pace, vs: resolved.vs })}
+        ${stratTheirIcons(stratById(resolved.stratId)).includes('fo') ? '<span class="plan-tag pace-fo" title="Answers their Fake Out">FO</span>' : ''}
+      </div>
+      ${resolved.stratAbout ? `<p class="plan-about">${esc(resolved.stratAbout)}</p>` : ''}
+      ${resolved.turn1 ? `<p class="muted"><b>T1</b> ${esc(resolved.turn1)}</p>` : '<p class="muted">No turn-1 note.</p>'}
+    </div>`;
+  return `
+    <div class="pick-detail">
+      <h3>${esc(resolved.lineupName || 'Untitled lineup')}</h3>
+      <div class="plan-lineup">
+        <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(resolved.slots[0], 1, false)}${planMon(resolved.slots[1], 2, false)}</div></div>
+        <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(resolved.slots[2], 3, false)}${planMon(resolved.slots[3], 4, false)}</div></div>
+      </div>
+      ${resolved.lineupAbout ? `<p class="plan-about">${esc(resolved.lineupAbout)}</p>` : ''}
+      ${stratEdit}
+      ${(() => {
+        const tone = cellFitTone(resolved, resolved.vs || 'general');
+        if (!tone) return '';
+        return `<p class="mx-beat-line" title="${esc(tone.tip)}"><b>Beats ${tone.answered}/${tone.n}</b> vs ${esc(vsLabel(resolved.vs || 'general'))}${tone.open ? ` · open ${tone.open}` : ''}</p>`;
+      })()}
+      ${holesBlock(resolved)}
+      ${out.length ? `<p class="plan-out muted">Sits out: ${out.map((p) => esc(p.nickname || p.species)).join(', ')}</p>` : ''}
+    </div>`;
+}
+
+function pickPopHtml() {
+  const pop = state.pickPop;
+  if (!pop) return '';
+  const cell = matrixCell(pop.pace, pop.vs);
+  const pick = cell?.picks?.[pop.i];
+  const resolved = pick ? resolvedPick(pick, { pace: pop.pace, vs: pop.vs, i: pop.i }) : null;
+  return `
+    <div class="pick-pop" style="left:${pop.x}px;top:${pop.y}px" role="dialog">
+      <button type="button" class="x" data-pick-pop-close title="Close">×</button>
+      ${pickDetailCard(resolved)}
+    </div>`;
+}
+
 function gamePlans() {
-  const plans = state.data.team.plans;
+  const lineups = state.data.team.lineups;
+  const strats = state.data.team.strats;
   const editing = state.editPlans;
   const members = teamIds().map(byId);
+  const cols = matrixTypeCols();
   const options = (sel) => `<option value="">—</option>${members.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.nickname || p.species)}</option>`).join('')}`;
+  const lineupOpts = (sel) => `<option value="">—</option>${lineups.map((l) => `<option value="${esc(l.id)}" ${l.id === sel ? 'selected' : ''}>${esc(l.name || l.id)}</option>`).join('')}`;
+  const stratOpts = (sel) => `<option value="">—</option>${strats.map((s) => `<option value="${esc(s.id)}" ${s.id === sel ? 'selected' : ''}>${esc(s.name || s.id)}</option>`).join('')}`;
 
-  const card = (plan, i) => {
-    const out = members.filter((p) => !plan.slots.includes(p.id));
-    const dupes = plan.slots.filter((id, k) => id && plan.slots.indexOf(id) !== k);
+  const typeLabel = (vs) => {
+    const tag = MATRIX_VS[vs];
+    const short = vs === 'general' ? 'Gen'
+      : vs === 'water' ? 'Water'
+        : vs === 'fighting' ? 'Fight'
+          : vs === 'fire-steel' ? 'F/S'
+            : vsLabel(vs);
+    return `<span class="mx-vs-lab" title="${esc(tag?.tip || vsLabel(vs))}">${esc(short)}</span>`;
+  };
+
+  const cellHtml = (pace, vs) => {
+    const cell = matrixCell(pace, vs);
+    const picks = cell?.picks ?? [];
     if (editing) {
-      return `
-        <article class="plan-card editing">
-          <input class="plan-title-input" data-root-path="team.plans.${i}.title" value="${esc(plan.title)}" placeholder="Scenario name">
-          <input data-root-path="team.plans.${i}.when" value="${esc(plan.when)}" placeholder="When to use it (e.g. vs Fighting-heavy teams)">
-          <textarea rows="3" data-root-path="team.plans.${i}.about" placeholder="What makes this lineup good: types, speed control, what to watch">${esc(plan.about)}</textarea>
-          <div class="plan-edit-slots">
-            ${plan.slots.map((id, k) => `<label>${k < 2 ? 'Lead' : 'Back'} ${k + 1}<select data-root-path="team.plans.${i}.slots.${k}">${options(id)}</select></label>`).join('')}
-          </div>
-          <textarea rows="2" data-root-path="team.plans.${i}.turn1" placeholder="Turn 1 plan">${esc(plan.turn1)}</textarea>
-          <button class="danger small" data-del-plan="${i}">Delete scenario</button>
-        </article>`;
+      const rows = Array.from({ length: MATRIX_MAX_PICKS }, (_, i) => {
+        const p = picks[i] || { lineupId: '', stratId: '' };
+        return `<div class="mx-edit-row">
+          <span class="mx-rank">${i + 1}</span>
+          <select data-mx-pace="${esc(pace)}" data-mx-vs="${esc(vs)}" data-mx-i="${i}" data-mx-field="lineupId" title="Lineup">${lineupOpts(p.lineupId)}</select>
+          <select data-mx-pace="${esc(pace)}" data-mx-vs="${esc(vs)}" data-mx-i="${i}" data-mx-field="stratId" title="Strat">${stratOpts(p.stratId)}</select>
+        </div>`;
+      }).join('');
+      return `<td class="mx-cell editing">${rows}</td>`;
     }
-    const active = state.data.team.activePlan === i;
-    return `
-      <article class="plan-card ${active ? 'active' : ''}">
-        <header>
-          <div class="plan-title-row">
-            <h4>${esc(plan.title || 'Untitled')}</h4>
-            ${active ? '<span class="plan-badge on">Picked for this battle</span>' : ''}
-          </div>
-          ${plan.when ? `<p class="muted">${esc(plan.when)}</p>` : ''}
-          ${plan.about ? `<p class="plan-about">${esc(plan.about)}</p>` : ''}
-        </header>
-        <div class="plan-lineup">
-          <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(plan.slots[0], 1)}${planMon(plan.slots[1], 2)}</div></div>
-          <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(plan.slots[2], 3)}${planMon(plan.slots[3], 4)}</div></div>
-        </div>
-        ${dupes.length ? '<p class="warn">The same Pokémon is in two slots.</p>' : ''}
-        ${holesBlock(plan)}
-        ${out.length ? `<p class="plan-out muted">Sits out: ${out.map((p) => esc(p.nickname || p.species)).join(', ')}</p>` : ''}
-      </article>`;
+    const entries = orderCellPicks(pace, vs);
+    if (!entries.length) {
+      return `<td class="mx-cell empty mx-hole" title="No pick for this matchup × pace — a hole to fill"><span class="muted">—</span></td>`;
+    }
+    return `<td class="mx-cell">${renderChipList(entries)}</td>`;
+  };
+
+  // Matchup tags as rows, paces as columns — Neutral | Anti-TW | Anti-TR (Our TW/TR live in Neutral with icons).
+  const grid = `
+    <div class="mx-scroll">
+      <table class="mx-grid">
+        <thead><tr><th title="Matchup"></th>${MATRIX_PACE_ORDER.map((pace) => `<th title="${esc(PLAN_PACE[pace]?.tip || '')}">${esc(PLAN_PACE[pace]?.label || pace)}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${cols.map((vs) => `
+            <tr>
+              <th>${typeLabel(vs)}${editing && vs !== 'general' ? ` <button type="button" class="x tiny" data-mx-rm-col="${esc(vs)}" title="Hide row">×</button>` : ''}</th>
+              ${MATRIX_PACE_ORDER.map((pace) => cellHtml(pace, vs)).join('')}
+            </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  const addCol = editing ? `
+    <div class="mx-add-col">
+      <span class="muted">Add matchup row</span>
+      ${MATRIX_VS_ORDER.filter((t) => !cols.includes(t)).map((t) => `<button type="button" class="small" data-mx-add-col="${t}" title="${esc(MATRIX_VS[t]?.tip || '')}">${esc(vsLabel(t))}</button>`).join('') || '<span class="muted">All matchups shown</span>'}
+    </div>` : '';
+
+  // Strats used with this lineup across the matrix (one lineup can pair with several).
+  const stratsFor = (lineupId) => {
+    const seen = new Set();
+    const out = [];
+    for (const cell of state.data.team.matrix) {
+      for (const p of cell.picks) {
+        if (p.lineupId !== lineupId || seen.has(p.stratId)) continue;
+        seen.add(p.stratId);
+        const st = stratById(p.stratId);
+        if (st) out.push(st);
+      }
+    }
+    return out;
+  };
+
+  const lineupCard = (lu, i) => {
+    const withStrats = stratsFor(lu.id);
+    const stratChips = withStrats.length
+      ? `<div class="lineup-strats">${withStrats.map((st) => `<span class="plan-tag" title="${esc(st.about || '')}">${esc(st.name || st.id)}</span>`).join('')}</div>`
+      : '<p class="muted lineup-strats-empty">No matrix strat yet</p>';
+    return editing ? `
+    <article class="plan-card editing">
+      <input class="plan-title-input" data-root-path="team.lineups.${i}.name" value="${esc(lu.name)}" placeholder="Lineup name">
+      <textarea rows="2" data-root-path="team.lineups.${i}.about" placeholder="What this four is good at">${esc(lu.about)}</textarea>
+      <div class="plan-edit-slots">
+        ${lu.slots.map((id, k) => `<label>${k < 2 ? 'Lead' : 'Back'} ${k + 1}<select data-root-path="team.lineups.${i}.slots.${k}">${options(id)}</select></label>`).join('')}
+      </div>
+      ${stratChips}
+      <button class="danger small" data-del-lineup="${i}">Delete lineup</button>
+    </article>` : `
+    <article class="plan-card">
+      <header><h4>${esc(lu.name || 'Untitled')}</h4>${lu.about ? `<p class="plan-about">${esc(lu.about)}</p>` : ''}</header>
+      <div class="plan-lineup">
+        <div class="plan-group"><small>Lead</small><div class="plan-pair">${planMon(lu.slots[0], 1)}${planMon(lu.slots[1], 2)}</div></div>
+        <div class="plan-group"><small>Back</small><div class="plan-pair">${planMon(lu.slots[2], 3)}${planMon(lu.slots[3], 4)}</div></div>
+      </div>
+      ${stratChips}
+    </article>`;
   };
 
   return `
     <div class="page-head sub">
-      <h3>Game plans <span class="muted">which four to bring, in order</span></h3>
+      <h3>Matchup matrix <span class="muted">matchup × Neutral / Anti-TW / Anti-TR · TW/TR icons on chips</span></h3>
       <div class="tabs small">
-        ${editing ? '<button data-action="add-plan">+ Add scenario</button>' : ''}
+        ${editing ? '<button data-action="add-lineup">+ Lineup</button><button data-action="add-strat">+ Strat</button>' : ''}
+        <button type="button" data-action="refresh-matrix" title="Re-rank every cell from plan scores vs that matchup’s meta pool">Score-fill</button>
         <button class="${editing ? 'on' : ''}" data-action="toggle-plan-edit">${editing ? 'Done' : 'Edit'}</button>
       </div>
     </div>
-    <div class="plan-grid">${plans.map(card).join('') || '<div class="card muted">No game plans yet. Click Edit to add one.</div>'}</div>
-    ${editing ? '' : `<p class="hint">Pick one for a match on the <a data-page="battle">Battle page</a>, where they are ranked against the opponent and the turn 1 plan shows up.
-      Weak to: attacking types that hit at least two of the four super-effectively and more of them than resist it.
-      No answer to: among the ${META_THREATS} most used Pokémon, ones nothing in the four beats one-on-one with their usual set (hover for who they beat).</p>`}`;
+    ${grid}
+    ${addCol}
+    <div class="page-head sub"><h3>Lineups <span class="muted">the fours · strats show on matrix chips and in the pick popover</span></h3></div>
+    <div class="plan-grid">${lineups.map(lineupCard).join('') || '<div class="card muted">No lineups yet.</div>'}</div>
+    ${editing ? '<p class="hint">Each matrix cell is a lineup <b>with</b> a strat. Add a strat here, pick it in a cell, then open the chip’s popover to edit how it plays (pace for TW/TR badges, “Answers Fake Out” for the FO badge). Unused strats stay available in the cell dropdowns.</p>' : `<p class="hint">Rows are matchup reads (<b>General</b>, <b>Water-heavy</b>, <b>Fighting-heavy</b>, <b>Fire / Steel</b>); columns are <b>Neutral</b>, <b>Anti-TW</b>, <b>Anti-TR</b>. Chip badges: front = ours (TW/TR), back = theirs (FO). Color = fit tone; tap for names, strat, and who’s open. Empty red = real hole.</p>`}`;
 }
 
-const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads, and every pair of yours against every pair of theirs for one turn ("2 vs 2": your best two attacks together, where spread moves hit both, against theirs). Ties go to the higher plan in the list.</p>`;
+const fitLegend = () => `<p class="hint">Best fit: each lineup is checked one-on-one against each of their Pokémon, using their usual Smogon set and your builds (damage, Speed, priority, Focus Sash, Intimidate, weather): who knocks out whom first. The icons show how it handles each one (hover for why): <span class="pt-key pt-strong">beats it, taking half or less</span> <span class="pt-key pt-answered">beats it</span> <span class="pt-key pt-tailwind">only with Tailwind</span> <span class="pt-key pt-open">nothing beats it</span>. Lead pairs also score against their two most likely leads, and every pair of yours against every pair of theirs for one turn ("2 vs 2": your best two attacks together, where spread moves hit both, against theirs). Speed shows how many of theirs each of yours outspeeds on average — normal → under Tailwind → under Trick Room — and lineups with no Tailwind are docked when half the four are outsped by most of theirs. Ties go to the higher plan in the list.</p>`;
+
+function speedChip(fit) {
+  const s = fit.speed;
+  if (!s) return '';
+  const line = (rows) => rows.map((r) => `${r.name} ${r.outspeeds}/${s.n} (Spe ${Math.round(r.spe)})`).join('\n');
+  const tip = [
+    `Average of how many of their ${s.n} each of yours outspeeds.`,
+    `Normal:\n${line(s.base)}`,
+    `Tailwind:\n${line(s.tw)}`,
+    `Trick Room (slowest first):\n${line(s.tr)}`,
+    s.stranded.length ? `Without help: ${s.stranded.join(', ')} outspeed fewer than half of theirs.` : '',
+  ].filter(Boolean).join('\n\n');
+  const cls = !s.hasTw && s.stranded.length ? 'fit-neg' : s.avg.tw - s.avg.base >= 1 ? 'fit-pos' : 'fit-mid';
+  return `<span class="${cls}" title="${esc(tip)}">Spe ${s.avg.base}→${s.avg.tw} TW${s.avg.tr != null ? ` · ${s.avg.tr} TR` : ''}</span>`;
+}
 
 function fitBlock(fit, best) {
   const names = (status) => fit.rows.filter((r) => r.status === status).map((r) => esc(r.o.name));
@@ -4393,6 +6300,7 @@ function fitBlock(fit, best) {
       ${tw.length ? `<span class="fit-mid" title="Only beaten once Tailwind is up">Needs Tailwind: ${tw.join(', ')}</span>` : ''}
       ${open.length ? `<span class="fit-neg" title="Nothing in this lineup beats them one-on-one">Open: ${open.join(', ')}</span>` : ''}
       ${trOpen ? `<span class="${trOpen.length ? 'fit-neg' : 'fit-pos'}" title="${esc(nameList(fit.trickRoom.map((o) => `${o.name} (${Math.round(o.moves.find((mv) => mv.name === 'Trick Room')?.pct ?? 100)}% run it)`)))} may set Trick Room, so each of theirs counts ${Math.round(fit.trickRoomWeight * 100)}% as it goes under Trick Room">Trick Room: ${trOpen.length ? `open ${trOpen.join(', ')}` : 'beats all'}</span>` : ''}
+      ${speedChip(fit)}
       ${syn ? `<span class="${syn > 0 ? 'fit-pos' : 'fit-neg'}" title="${esc(fit.synergy.filter((x) => x.points).map((x) => `${signed(x.points)} ${x.text}`).join('\n'))}">Together ${signed(syn)}</span>` : ''}
       ${duo ? `<span class="${duo > 0 ? 'fit-pos' : 'fit-neg'}" title="Each pair of yours against each pair of theirs for one turn: your best two attacks together (spread moves hit both) against theirs. Positive: your pairs hit harder than theirs.">2 vs 2 ${signed(duo)}</span>` : ''}
       ${best ? '<span class="fit-best">Best fit</span>' : ''}
@@ -4400,10 +6308,14 @@ function fitBlock(fit, best) {
     <div class="plan-threats">${fit.rows.map((r) => `<span class="pt pt-${r.status}" title="${esc(fitRowText(r))}"><img src="${r.o.sprite}" alt="${esc(r.o.name)}"></span>`).join('')}</div>`;
 }
 
-const fitWhy = (fit) => `
+const fitWhy = (fit) => {
+  const mega = fit?.megaId ? byId(fit.megaId) : null;
+  return `
+  ${mega ? `<p class="pick-rec-mega"><span class="mega-spark">✦</span> Score assumes <b>Mega ${esc(mega.nickname || mega.species)}</b></p>` : ''}
   <ul class="plan-why">${fit.rows.map((r) => `<li class="pt-${r.status}">${esc(fitRowText(r))}</li>`).join('')}</ul>
   ${fit.leads.length ? `<p class="plan-leads">${esc(fitLeadText(fit))}</p>` : ''}
   ${synergyLine(fit.synergy) && `<div class="plan-holes">${synergyLine(fit.synergy)}</div>`}`;
+};
 
 function inventoryCard() {
   const inv = state.data.inventory;
@@ -4453,21 +6365,36 @@ function render() {
   const sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
   const typed = active?.dataset?.type === 'number' ? active.value : null;
   const addValue = document.querySelector('[data-key="add-species"]')?.value ?? '';
+  const addStatus = document.querySelector('[data-key="add-status"]')?.value ?? 'candidate';
   const prevMain = document.querySelector('main');
   const scrollMain = prevMain?.classList.contains(`page-${state.page}`) ? prevMain.scrollTop : 0;
+  const prevSide = document.querySelector('.sidebar');
+  const scrollSide = prevSide?.scrollTop ?? 0;
   const innerScroll = [...document.querySelectorAll('[data-scroll-key]')].map((el) => [el.dataset.scrollKey, el.scrollTop]);
+  // Keep <details> open across poll/camera re-renders (Other matrix chips, matchup detail, …).
+  for (const el of document.querySelectorAll('[data-details-key]')) {
+    state.detailsOpen[el.dataset.detailsKey] = el.open;
+  }
 
   syncHash();
+  document.body.dataset.page = state.page;
   document.getElementById('app').innerHTML = `
     ${header()}
     <div class="layout ${state.page === 'battle' ? 'no-side' : ''}">
-      ${state.page === 'battle' ? '' : `<aside class="sidebar">${sidebar()}</aside>`}
+      ${state.page === 'battle' ? '' : `<aside class="sidebar" data-scroll-key="sidebar">${sidebar()}</aside>`}
       <main class="page-${state.page}">${state.page === 'team' ? teamPage() : state.page === 'battle' ? battlePage() : state.page === 'learn' ? learnPage() : detail()}</main>
     </div>
+    ${movePopHtml()}
+    ${pickPopHtml()}
     <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
   const addInput = document.querySelector('[data-key="add-species"]');
   if (addInput) addInput.value = addValue;
+  const addSelect = document.querySelector('[data-key="add-status"]');
+  if (addSelect) addSelect.value = addStatus;
+  // Restore scroll before refocusing — otherwise a focused Add form field jumps the sidebar to the top.
+  const side = document.querySelector('.sidebar');
+  if (side) side.scrollTop = scrollSide;
   document.querySelector('main').scrollTop = scrollMain;
   for (const [k, top] of innerScroll) {
     const el = document.querySelector(`[data-scroll-key="${k}"]`);
@@ -4584,6 +6511,29 @@ document.addEventListener('input', (e) => {
     state.oppIndex = 0;
     return requestRender();
   }
+  if (el.dataset.mxField !== undefined) {
+    const pace = el.dataset.mxPace;
+    const vs = el.dataset.mxVs;
+    const i = Number(el.dataset.mxI);
+    const field = el.dataset.mxField;
+    const cell = ensureMatrixCell(pace, vs);
+    while (cell.picks.length <= i) cell.picks.push({ lineupId: '', stratId: '' });
+    cell.picks[i] = { ...cell.picks[i], [field]: el.value };
+    markEdited();
+    return requestRender();
+  }
+  if (el.dataset.stratTag !== undefined) {
+    const si = Number(el.dataset.stratI);
+    const tag = el.dataset.stratTag;
+    const st = state.data.team.strats[si];
+    if (!st) return;
+    const tags = new Set(st.tags || []);
+    if (el.checked) tags.add(tag);
+    else tags.delete(tag);
+    st.tags = [...tags];
+    markEdited();
+    return requestRender();
+  }
   if (!applyField(el)) return;
   if (el.dataset.type === 'number' || el.type === 'checkbox' || el.tagName === 'SELECT') requestRender();
   else renderSync();
@@ -4603,16 +6553,60 @@ document.addEventListener('submit', (e) => {
   addPokemon(species, status);
 });
 
+function pruneMatrix() {
+  for (const cell of state.data.team.matrix) {
+    cell.picks = (cell.picks || []).filter((p) => p.lineupId && p.stratId).slice(0, MATRIX_MAX_PICKS);
+  }
+  state.data.team.matrix = state.data.team.matrix.filter((c) => c.picks.length);
+  const ap = state.data.team.activePick;
+  if (ap) {
+    const c = matrixCell(ap.pace, ap.vs);
+    if (!c || ap.i < 0 || ap.i >= c.picks.length) state.data.team.activePick = null;
+  }
+}
+
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-plan], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-battle-step], [data-battle-plan], [data-bt-info], [data-bt-ab], [data-bt-replay], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other]');
-  if (!t) return;
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-lineup], [data-del-strat], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-quiz-move], [data-quiz-moves-check], [data-quiz-ability], [data-quiz-mega-type], [data-quiz-mega-ab], [data-move-info], [data-move-pop-close], [data-pick-pop], [data-pick-pop-close], [data-pick-select], [data-pick-go], [data-mx-add-col], [data-mx-rm-col], [data-battle-step], [data-bt-info], [data-bt-ab], [data-bt-replay], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other], [data-spe-fc], [data-learn-tab], [data-tq-mark], [data-tq-check], [data-tq-next], [data-mq-guess], [data-mq-check], [data-mq-next], [data-mq-field], [data-tl-view], [data-tl-type], [data-sq-mon], [data-sq-check], [data-sq-next], [data-sq-pool], [data-sq-mode]');
+  if (!t) {
+    let closed = false;
+    if (state.movePop && !e.target.closest('.move-pop')) { state.movePop = null; closed = true; }
+    if (state.pickPop && !e.target.closest('.pick-pop')) { state.pickPop = null; closed = true; }
+    if (closed) requestRender();
+    return;
+  }
+  if (!t.dataset.moveInfo && !('movePopClose' in t.dataset) && state.movePop && !t.closest('.move-pop')) state.movePop = null;
+  if (!('pickPop' in t.dataset) && !('pickPopClose' in t.dataset) && state.pickPop && !t.closest('.pick-pop')) state.pickPop = null;
   // A replayed turn is read-only: only looking around and moving between turns.
-  if (t.closest('.replay-view') && !['btInfo', 'btAb', 'btReplay', 'btView', 'battleStep'].some((k) => k in t.dataset)) return;
+  if (t.closest('.replay-view') && !['btInfo', 'btAb', 'btReplay', 'btView', 'battleStep', 'speFc'].some((k) => k in t.dataset)) return;
   const p = selected();
   if (t.dataset.select || t.dataset.page || t.dataset.mode || t.dataset.action === 'toggle-mode') closePicker();
 
   if (battleClick(t) !== false) {
     // handled by the battle page
+  } else if (t.dataset.pickGo !== undefined) {
+    setActivePick(t.dataset.pickPace, t.dataset.pickVs, t.dataset.pickI);
+    state.scope = 'lineup';
+    // Same as Start the battle: lock the four and open the field.
+    battleClick({ dataset: { battleStep: 'play' } });
+    markEdited();
+  } else if (t.dataset.pickSelect !== undefined) {
+    setActivePick(t.dataset.pickPace, t.dataset.pickVs, t.dataset.pickI);
+    state.scope = 'lineup';
+    markEdited();
+  } else if (t.dataset.pickPop !== undefined) {
+    const [pace, vs, i] = t.dataset.pickPop.split('|');
+    openPickPop(pace, vs, Number(i), t);
+  } else if ('pickPopClose' in t.dataset) {
+    state.pickPop = null;
+  } else if (t.dataset.mxAddCol) {
+    const col = t.dataset.mxAddCol;
+    if (!state.matrixExtraCols.includes(col)) state.matrixExtraCols.push(col);
+  } else if (t.dataset.mxRmCol) {
+    const col = t.dataset.mxRmCol;
+    state.matrixExtraCols = state.matrixExtraCols.filter((x) => x !== col);
+    state.data.team.matrix = state.data.team.matrix.filter((c) => c.vs !== col);
+    if (state.data.team.activePick?.vs === col) state.data.team.activePick = null;
+    markEdited();
   } else if (t.dataset.pickMove !== undefined) {
     const i = Number(t.dataset.pickMove);
     if (state.picker === i) closePicker();
@@ -4629,18 +6623,45 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.pickerSort) {
     state.pickerSort = t.dataset.pickerSort;
   } else if (t.dataset.action === 'toggle-plan-edit') {
+    if (state.editPlans) {
+      pruneMatrix();
+      // Leaving edit: re-score every cell from today’s lineups (best lineup+strat first).
+      refreshMatrixBest();
+    }
     state.editPlans = !state.editPlans;
-  } else if (t.dataset.action === 'add-plan') {
-    state.data.team.plans.push({ title: '', when: '', slots: teamIds().slice(0, 4).concat(['', '', '', '']).slice(0, 4), turn1: '' });
+    if (!state.editPlans) markEdited();
+  } else if (t.dataset.action === 'refresh-matrix') {
+    if (refreshMatrixBest()) markEdited();
+  } else if (t.dataset.action === 'add-lineup') {
+    state.data.team.lineups.push({
+      id: `lineup-${Date.now().toString(36)}`,
+      name: '', about: '',
+      slots: teamIds().slice(0, 4).concat(['', '', '', '']).slice(0, 4),
+    });
     markEdited();
-  } else if (t.dataset.delPlan !== undefined) {
-    const plan = state.data.team.plans[Number(t.dataset.delPlan)];
-    if (!confirm(`Delete the "${plan.title || 'Untitled'}" scenario?`)) return;
-    const i = Number(t.dataset.delPlan);
-    const team = state.data.team;
-    team.plans.splice(i, 1);
-    if (team.activePlan === i) team.activePlan = null;
-    else if (team.activePlan > i) team.activePlan--;
+  } else if (t.dataset.action === 'add-strat') {
+    state.data.team.strats.push({
+      id: `strat-${Date.now().toString(36)}`,
+      name: '', about: '', pace: 'neutral', turn1: '',
+    });
+    markEdited();
+  } else if (t.dataset.delLineup !== undefined) {
+    const i = Number(t.dataset.delLineup);
+    const lu = state.data.team.lineups[i];
+    if (!confirm(`Delete lineup "${lu.name || lu.id}"? Matrix picks that used it are removed.`)) return;
+    state.data.team.lineups.splice(i, 1);
+    refreshMatrixBest() || pruneMatrix();
+    markEdited();
+  } else if (t.dataset.delStrat !== undefined) {
+    const i = Number(t.dataset.delStrat);
+    const st = state.data.team.strats[i];
+    if (!confirm(`Delete strat "${st.name || st.id}"? Matrix picks that used it are removed.`)) return;
+    const id = st.id;
+    state.data.team.strats.splice(i, 1);
+    for (const cell of state.data.team.matrix) {
+      cell.picks = cell.picks.filter((p) => p.stratId !== id);
+    }
+    pruneMatrix();
     markEdited();
   } else if (t.dataset.action === 'clear-opponent') {
     state.oppReplace = null;
@@ -4656,11 +6677,84 @@ document.addEventListener('click', (e) => {
     state.quiz.mode = t.dataset.quizMode;
   } else if (t.dataset.quizAnswer !== undefined) {
     answerQuiz(t.dataset.quizAnswer);
+  } else if (t.dataset.moveInfo !== undefined) {
+    e.preventDefault();
+    toggleMovePop(t.dataset.moveInfo, t);
+  } else if ('movePopClose' in t.dataset) {
+    state.movePop = null;
+  } else if (t.dataset.quizMove !== undefined) {
+    toggleQuizMove(t.dataset.quizMove);
+  } else if (t.dataset.quizMovesCheck !== undefined) {
+    answerMoves();
+  } else if (t.dataset.quizAbility !== undefined) {
+    answerAbility(t.dataset.quizAbility);
+  } else if (t.dataset.quizMegaType !== undefined) {
+    answerMegaTypes(t.dataset.quizMegaType);
+  } else if (t.dataset.quizMegaAb !== undefined) {
+    answerMegaAbility(t.dataset.quizMegaAb);
   } else if (t.dataset.quizNext !== undefined) {
     nextQuestion();
   } else if (t.dataset.action === 'reset-quiz') {
-    if (!confirm('Reset your Learn progress?')) return;
+    if (!confirm('Reset your Learn meta progress?')) return;
     localStorage.removeItem(QUIZ_KEY);
+  } else if (t.dataset.action === 'reset-type-quiz') {
+    if (!confirm('Reset type-chart progress?')) return;
+    localStorage.removeItem(TYPE_QUIZ_KEY);
+    Object.assign(state.typeQuiz, { current: null, marks: {}, answer: null, recent: [], right: 0, total: 0, streak: 0 });
+  } else if (t.dataset.action === 'reset-move-quiz') {
+    if (!confirm('Reset move-trivia progress?')) return;
+    localStorage.removeItem(MOVE_QUIZ_KEY);
+    Object.assign(state.moveQuiz, { current: null, guess: {}, answer: null, choices: null, recent: [], right: 0, total: 0, streak: 0 });
+  } else if (t.dataset.action === 'reset-speed-quiz') {
+    if (!confirm('Reset Speeds progress?')) return;
+    localStorage.removeItem(SPEED_QUIZ_KEY);
+    Object.assign(state.speedQuiz, {
+      mons: null, speeds: [], guess: {}, answer: null, recent: [], right: 0, total: 0, streak: 0, errSum: 0, best: null,
+    });
+  } else if (t.dataset.learnTab) {
+    state.learnTab = t.dataset.learnTab;
+  } else if (t.dataset.sqPool !== undefined) {
+    state.speedQuiz.pool = Number(t.dataset.sqPool);
+    state.speedQuiz.mons = null;
+    state.speedQuiz.recent = [];
+  } else if (t.dataset.sqMode) {
+    state.speedQuiz.mode = t.dataset.sqMode;
+    state.speedQuiz.mons = null;
+  } else if (t.dataset.sqMon != null && t.dataset.sqSpe != null) {
+    setSpeedGuess(t.dataset.sqMon, Number(t.dataset.sqSpe));
+  } else if (t.dataset.sqCheck !== undefined) {
+    checkSpeedQuiz();
+  } else if (t.dataset.sqNext !== undefined) {
+    nextSpeedQuestion();
+  } else if (t.dataset.tlView) {
+    state.typeView = t.dataset.tlView;
+  } else if (t.dataset.tlType) {
+    state.typeLookup = t.dataset.tlType;
+  } else if (t.dataset.tqMark) {
+    cycleTypeMark(t.dataset.tqMark);
+  } else if (t.dataset.tqCheck !== undefined) {
+    checkTypeQuiz();
+  } else if (t.dataset.tqNext !== undefined) {
+    nextTypeQuestion();
+  } else if (t.dataset.mqField) {
+    const key = t.dataset.mqField;
+    const box = t.matches('input[type="checkbox"]') ? t : t.querySelector('input[type="checkbox"]');
+    // Label click toggles the box before this handler; sync from the box.
+    const on = box ? box.checked : !state.moveQuiz.fields[key];
+    state.moveQuiz.fields[key] = on;
+    localStorage.setItem(MOVE_FIELDS_KEY, JSON.stringify(state.moveQuiz.fields));
+    state.moveQuiz.guess = {};
+    state.moveQuiz.answer = null;
+  } else if (t.dataset.mqGuess) {
+    const field = t.dataset.mqGuess;
+    const isNull = t.dataset.mqNull === '1';
+    let val = isNull ? null : t.dataset.mqVal;
+    if (!isNull && (field === 'power' || field === 'accuracy')) val = Number(val);
+    state.moveQuiz.guess[field] = val;
+  } else if (t.dataset.mqCheck !== undefined) {
+    checkMoveQuiz();
+  } else if (t.dataset.mqNext !== undefined) {
+    nextMoveQuestion();
   } else if (t.dataset.oppAdd) {
     addOpponent(t.dataset.oppAdd);
   } else if (t.dataset.oppReplace !== undefined) {
@@ -4709,6 +6803,8 @@ document.addEventListener('click', (e) => {
     state.page = 'pokemon';
   } else if (t.dataset.page) {
     state.page = t.dataset.page;
+    state.movePop = null;
+    state.pickPop = null;
   } else if (t.dataset.action === 'toggle-mode') {
     state.mode = state.mode === 'target' ? 'current' : 'target';
   } else if (t.dataset.action === 'backtest-swaps') {
@@ -4782,18 +6878,57 @@ function oppKey(e) {
 }
 
 function quizKey(e) {
-  const q = state.quiz;
   const typing = e.target.matches?.('input, textarea, select');
+  if (state.learnTab === 'types') {
+    if (typing || state.typeView !== 'quiz') return;
+    const tq = state.typeQuiz;
+    if (e.key === 'Enter' && tq.answer) { e.preventDefault(); nextTypeQuestion(); }
+    else if (e.key === 'Enter' && tq.current && !tq.answer) { e.preventDefault(); checkTypeQuiz(); }
+    else return;
+    requestRender();
+    return;
+  }
+  if (state.learnTab === 'moves') {
+    if (typing) return;
+    const mq = state.moveQuiz;
+    if (e.key === 'Enter' && mq.answer) { e.preventDefault(); nextMoveQuestion(); }
+    else if (e.key === 'Enter' && mq.current?.info && !mq.answer) { e.preventDefault(); checkMoveQuiz(); }
+    else return;
+    requestRender();
+    return;
+  }
+  if (state.learnTab === 'speeds') {
+    if (typing) return;
+    const sq = state.speedQuiz;
+    if (e.key === 'Enter' && sq.answer) { e.preventDefault(); nextSpeedQuestion(); }
+    else if (e.key === 'Enter' && sq.mons && !sq.answer) { e.preventDefault(); checkSpeedQuiz(); }
+    else return;
+    requestRender();
+    return;
+  }
+  const q = state.quiz;
   if (e.target.dataset?.key === 'quiz-input' && e.key === 'Enter' && !q.answer) {
     e.preventDefault();
     answerQuiz(e.target.value.trim());
   } else if (typing) {
     return;
-  } else if (e.key === 'Enter' && q.answer) {
+  } else if (e.key === 'Enter' && q.answer && q.moveChoices && !q.moveAnswer) {
+    e.preventDefault();
+    answerMoves();
+  } else if (e.key === 'Enter' && q.finished) {
     e.preventDefault();
     nextQuestion();
   } else if (q.mode === 'choice' && !q.answer && /^[1-4]$/.test(e.key) && q.options[Number(e.key) - 1]) {
     answerQuiz(q.options[Number(e.key) - 1].name);
+  } else if (q.answer && q.moveChoices && !q.moveAnswer && /^[0-9]$/.test(e.key)) {
+    const i = e.key === '0' ? 9 : Number(e.key) - 1;
+    if (q.moveChoices[i]) toggleQuizMove(q.moveChoices[i]);
+  } else if (q.abilityChoices && !q.abilityAnswer && /^[1-4]$/.test(e.key) && q.abilityChoices[Number(e.key) - 1]) {
+    answerAbility(q.abilityChoices[Number(e.key) - 1]);
+  } else if (q.megaTypeChoices && !q.megaTypeAnswer && /^[1-4]$/.test(e.key) && q.megaTypeChoices[Number(e.key) - 1]) {
+    answerMegaTypes(q.megaTypeChoices[Number(e.key) - 1]);
+  } else if (q.megaAbChoices && !q.megaAbAnswer && /^[1-4]$/.test(e.key) && q.megaAbChoices[Number(e.key) - 1]) {
+    answerMegaAbility(q.megaAbChoices[Number(e.key) - 1]);
   } else {
     return;
   }
@@ -4810,6 +6945,12 @@ document.addEventListener('keydown', (e) => {
   if (state.page === 'battle' && e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.target.matches?.('input, textarea, select')) {
     e.preventDefault();
     return undoBattle();
+  }
+  if (e.key === 'Escape' && state.movePop) {
+    e.preventDefault();
+    state.movePop = null;
+    requestRender();
+    return;
   }
   if (state.page === 'learn') return quizKey(e);
   if (e.key === 'Escape' && state.picker !== null) {

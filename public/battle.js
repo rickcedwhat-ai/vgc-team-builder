@@ -378,11 +378,14 @@ const koChance = (avgs, left) => {
 // first: it lands before that foe moves).
 // A foe with `pull` (the chance it uses Follow Me / Rage Powder this turn) takes the single-target hits aimed at its
 // partner that often: each choice scores as the mix of both outcomes. Actors with `unpulled` aren't redirected.
+// `guard` on a foe is the chance Wide Guard is up for their side this turn (max across foes): spread moves
+// (target null) deal no damage to them when it is, so single-target options win when they often click it.
 export function pairPlan(actors, foes, ctx = {}) {
   const faster = (a, b) => (ctx.trickRoom ? a < b : a > b);
   const first = (pri, speed, f) => !f.moved && (pri > 0 || (pri === 0 && faster(speed, f.speed)));
   const puller = foes.filter((f) => f.pull > 0 && f.left > 0).sort((a, b) => b.pull - a.pull)[0] ?? null;
-  const run = (choice, pulledTo = null) => {
+  const guard = Math.max(0, ...foes.map((f) => (f.left > 0 ? f.guard ?? 0 : 0)));
+  const run = (choice, pulledTo = null, guarded = false) => {
     const order = [...choice].sort((x, y) => y.opt.pri - x.opt.pri || (faster(x.actor.speed, y.actor.speed) ? -1 : faster(y.actor.speed, x.actor.speed) ? 1 : 0));
     const left = Object.fromEntries(foes.map((f) => [f.id, f.left]));
     const sash = Object.fromEntries(foes.map((f) => [f.id, f.endure && f.left >= 100]));
@@ -391,13 +394,14 @@ export function pairPlan(actors, foes, ctx = {}) {
     let redirects = 0;
     for (const [step, { actor, opt }] of order.entries()) {
       const aim = opt.target && pulledTo && !actor.unpulled && left[pulledTo] > 0 ? pulledTo : opt.target;
+      const spread = !opt.target;
       let ids = (aim ? [aim] : foes.map((f) => f.id)).filter((id) => left[id] > 0);
       if (opt.target && !ids.length) {
         ids = foes.filter((f) => left[f.id] > 0).map((f) => f.id);
         redirects += ids.length;
       }
       hits.set(actor.id, ids.map((id) => {
-        const pct = opt.dmg[id] ?? 0;
+        const pct = guarded && spread ? 0 : (opt.dmg[id] ?? 0);
         if (!(pct > 0)) return { foe: id, pct: 0, ko: false, chance: 0, step };
         const sashed = sash[id] && pct >= left[id];
         sash[id] = false;
@@ -425,8 +429,21 @@ export function pairPlan(actors, foes, ctx = {}) {
   const combos = lists.length === 1 ? lists[0].map((x) => [x]) : lists.length === 2 ? lists[0].flatMap((x) => lists[1].map((y) => [x, y])) : [];
   let best = null;
   for (const choice of combos) {
-    const r = run(choice);
-    if (puller) r.score = r.score * (1 - puller.pull) + run(choice, puller.id).score * puller.pull;
+    let worlds = [{ w: 1, pulledTo: null, guarded: false }];
+    if (puller) {
+      worlds = worlds.flatMap((s) => [
+        { ...s, w: s.w * (1 - puller.pull) },
+        { ...s, w: s.w * puller.pull, pulledTo: puller.id },
+      ]);
+    }
+    if (guard > 0) {
+      worlds = worlds.flatMap((s) => [
+        { ...s, w: s.w * (1 - guard), guarded: false },
+        { ...s, w: s.w * guard, guarded: true },
+      ]);
+    }
+    const mixed = worlds.reduce((sum, s) => sum + run(choice, s.pulledTo, s.guarded).score * s.w, 0);
+    const r = { ...run(choice), score: mixed };
     if (!best || r.score > best.score + 1e-9) best = { ...r, choice };
   }
   if (!best) return null;
@@ -676,15 +693,37 @@ export function evaluatePlan(lineup, opps, ctx = {}) {
   }
 
   const synergy = synergies(lineup, opps);
+  const speed = speedAxis(lineup, opps);
   const doubles = ctx.doubles === false ? 0 : doublesEdge(lineup, opps, ctx);
   const score = rows.reduce((s, r) => s + r.points, 0) + leads.reduce((s, l) => s + l.points, 0)
     + notes.reduce((s, n) => s + (n.points ?? 0), 0) + synergy.reduce((s, x) => s + x.points, 0) + DOUBLES_WEIGHT * doubles;
   return {
-    score, rows, leads, notes, synergy, doubles, trickRoom: setters, trickRoomWeight: trWeight,
+    score, rows, leads, notes, synergy, speed, doubles, trickRoom: setters, trickRoomWeight: trWeight,
     open: rows.filter((r) => r.status === 'open').length,
     answered: rows.filter((r) => r.status === 'strong' || r.status === 'answered').length,
     strong: rows.filter((r) => r.status === 'strong').length,
   };
+}
+
+// How the four race their six: each of ours, how many of theirs it outspeeds at normal Speed, under Tailwind, and under
+// Trick Room (slowest first). stranded: ours that outspeed fewer than half of theirs without help — the partners Tailwind
+// is for. Used on pick cards and as the "pace" synergy when a lineup has no Tailwind.
+export function speedAxis(lineup, opps) {
+  if (!lineup.length || !opps.length) return null;
+  if (!lineup.every((p) => p.stats?.spe != null) || !opps.every((o) => o.stats?.spe != null)) return null;
+  const beat = (us, them, tr) => (tr ? us < them : us > them);
+  const row = (tw, tr) => lineup.map((p) => {
+    const spe = speedOf(p, tw);
+    const n = opps.filter((o) => beat(spe, speedOf(o), tr)).length;
+    return { name: p.name, spe, outspeeds: n };
+  });
+  const base = row(false, false);
+  const tw = row(true, false);
+  const tr = row(false, true);
+  const avg = (xs) => Math.round((xs.reduce((s, x) => s + x.outspeeds, 0) / xs.length) * 10) / 10;
+  const stranded = base.filter((r) => r.outspeeds < opps.length / 2).map((r) => r.name);
+  const hasTw = lineup.some((p) => has(p, new Set(['Tailwind'])));
+  return { base, tw, tr, avg: { base: avg(base), tw: avg(tw), tr: avg(tr) }, stranded, hasTw, n: opps.length };
 }
 
 // ---------- synergy: what the four do for (or to) each other in doubles ----------
@@ -697,7 +736,7 @@ const WEATHER_FANS = {
 };
 // Checked against the logged battles (rankAgreement of the brought four, Nov 12, 40 battles): Tailwind scaled by how often
 // the setter really sets it improved the fit; the others lowered it at full weight and were about neutral at half.
-const SYNERGY_WEIGHT = { weather: 0.5, spread: 0.5, holes: 0.5, leadspread: 0.5, intimidate: 0.5 };
+const SYNERGY_WEIGHT = { weather: 0.5, spread: 0.5, holes: 0.5, leadspread: 0.5, intimidate: 0.5, pace: 1 };
 const SAND_PROOF = new Set(['Overcoat', 'Magic Guard', 'Sand Veil', 'Sand Rush', 'Sand Force']);
 const REDIRECT = new Set(['Follow Me', 'Rage Powder']);
 const SPEED_SETUP = new Set(['Tailwind', 'Trick Room']);
@@ -779,6 +818,18 @@ export function synergies(lineup, opps = []) {
     const points = Math.round(Math.min(1.5, n * 0.15) * odds * (1 - trW) * 100) / 100;
     const half = tr.length ? ` (${trW >= 0.5 ? 'half' : `${Math.round((1 - trW) * 100)}%`}: under ${list(tr.map(name))}'s Trick Room it only makes yours slower)` : '';
     if (n) out.push({ kind: 'tailwind', points, text: `${tailwinder.name}'s Tailwind${habit} lets ${list(flips.map((x) => `${x.p.name} (${x.n})`))} outspeed ${n === 1 ? 'one' : n} more of theirs${half}` });
+  } else if (lineup.every((p) => p.stats?.spe != null) && opps.every((o) => o.stats?.spe != null)) {
+    // No Tailwind: partners that outspeed fewer than half of theirs are racing cold. Calibrated so a bulky four
+    // without Whimsicott into a fast six (Salamence / Sneasler / Charizard…) stops beating a Whim-back sheet on score alone.
+    const stranded = lineup.filter((p) => opps.filter((o) => speedOf(o) > speedOf(p)).length >= opps.length / 2);
+    if (stranded.length) {
+      const points = Math.round(Math.min(1.5, stranded.length * 0.4) * -100) / 100;
+      out.push({
+        kind: 'pace',
+        points,
+        text: `${list(stranded.map(name))} outspeed${stranded.length > 1 ? '' : 's'} fewer than half of theirs with no Tailwind on this four`,
+      });
+    }
   }
   // Each hole costs more the more of theirs carry the type and the more of ours it hits (4× counts extra).
   const holes = typeHoles(lineup)

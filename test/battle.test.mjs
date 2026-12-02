@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attackType, speedBound, changesSpeed, bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, trickRoomWeight, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, moveHabits, usesMove, pairPlan, sendInPicks, pairTurn, doublesEdge, DOUBLES_WEIGHT } from '../public/battle.js';
+import { attackType, speedBound, changesSpeed, bestMove, damage, damageClue, duel, duelWeather, effectiveness, evaluatePlan, hitMult, orderClue, priorityOf, rankPlans, calcStats, speedOf, withStatus, typeHoles, endeavor, endOfTurnLoss, heroForm, trickRoomSetters, trickRoomWeight, hurtsUser, canAffect, withBoosts, evaluateLineup, fitWinChance, rankAgreement, synergies, speedAxis, moveHabits, usesMove, pairPlan, sendInPicks, pairTurn, doublesEdge, DOUBLES_WEIGHT } from '../public/battle.js';
 import { ours, theirs, roster, plan, PLANS } from './fixtures.mjs';
 
 test('type chart: dual types multiply, abilities override', () => {
@@ -396,6 +396,17 @@ test('pairPlan: Follow Me pulls single-target hits onto the redirector, so a spr
   assert.equal(pick(0.9, { unpulled: true }).target, 'B');
 });
 
+test('pairPlan: Wide Guard blanks spread moves so a single-target hit is preferred', () => {
+  const options = [
+    { move: 'Rock Slide', target: null, pri: 0, dmg: { A: 80, B: 80 } },
+    { move: 'Iron Head', target: 'A', pri: 0, dmg: { A: 50, B: 0 } },
+  ];
+  const foes = (guard) => [{ id: 'A', left: 100, speed: 50, guard }, { id: 'B', left: 100, speed: 50 }];
+  const pick = (guard) => pairPlan([{ id: 'x', speed: 100, options }], foes(guard)).picks[0].opt;
+  assert.equal(pick(0).move, 'Rock Slide');
+  assert.equal(pick(0.8).move, 'Iron Head');
+});
+
 test('Trick Room counts as often as they run it: Chandelure (under half) still counts, two setters add up, at most half', () => {
   const chand = theirs('Chandelure');
   const pct = chand.moves.find((m) => m.name === 'Trick Room').pct;
@@ -479,9 +490,18 @@ test('synergy: partner-hitting spread moves, team weather, Fake Out support, sha
   const twTR = pick(synergies([fast('Setter', 120, [{ name: 'Tailwind', type: 'Flying', cls: 'status' }]), fast('Slow', 80)], [fast('A', 100), fast('B', 170), trSetter]), 'tailwind');
   assert.ok(twTR.points === 0.08 && /Trick Room/.test(twTR.text), 'half against a team with a Trick Room setter');
 
+  const foes = [fast('A', 100), fast('B', 170), fast('C', 150), fast('D', 90)];
+  const slowFour = [fast('A', 80), fast('B', 90), fast('C', 100), fast('D', 110)];
+  const pace = pick(synergies(slowFour, foes), 'pace');
+  assert.ok(pace && pace.points < 0 && /no Tailwind/.test(pace.text), 'no Tailwind: slow partners are stranded');
+  assert.equal(pick(synergies([fast('Setter', 120, [{ name: 'Tailwind', type: 'Flying', cls: 'status' }]), ...slowFour.slice(1)], foes), 'pace'), undefined, 'Tailwind on the four: pace penalty off');
+  const axis = speedAxis(slowFour, foes);
+  assert.ok(axis.stranded.length >= 2 && axis.avg.tw > axis.avg.base, 'speed axis: Tailwind lifts the average outspeed count');
+
   const fits = evaluatePlan(['garchomp', 'whimsicott', 'arcanine', 'sylveon'].map((id) => ours(id)), [theirs('Garchomp'), theirs('Incineroar')]);
   assert.ok(fits.synergy.length && fits.score === fits.rows.reduce((a, r) => a + r.points, 0) + fits.leads.reduce((a, l) => a + l.points, 0)
     + fits.notes.reduce((a, n) => a + (n.points ?? 0), 0) + fits.synergy.reduce((a, x) => a + x.points, 0) + DOUBLES_WEIGHT * fits.doubles, 'synergy points are in the plan score');
+  assert.ok(fits.speed?.avg, 'plan fit includes the speed axis');
 });
 
 test('two against two: a spread move counts on both foes, one that hits the partner costs', () => {

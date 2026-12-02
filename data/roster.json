@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-13T01:43:11.880742Z",
-  "updatedBy": "agent",
+  "updatedAt": "2026-12-01T22:18:29.837Z",
+  "updatedBy": "ui",
   "settings": {
-    "vp": 20643,
+    "vp": 25839,
     "costs": {
       "recruit": 2500,
       "move": 250,
@@ -28,7 +28,16 @@
       "Sitrus Berry",
       "Fairy Feather",
       "Chople Berry",
-      "Life Orb"
+      "Life Orb",
+      "Choice Band",
+      "Iron Ball",
+      "Expert Belt",
+      "Metronome",
+      "Mystic Water",
+      "Shed Shell",
+      "Mental Herb",
+      "Shell Bell",
+      "Scope Lens"
     ],
     "megaStones": [
       "Aggronite",
@@ -44,106 +53,528 @@
       "Garchompite Z"
     ],
     "trainingTickets": 0,
-    "teammateTickets": 1,
-    "notes": "Items = the 10 free starting items (assumed owned since all six held items come from that set). Mega Stones = the 8 from the Mega Evolution tutorial (user finished all tutorials 2026-11-09 and said the list sounds accurate). 1 Teammate Ticket left after using one on Gliscor (2026-11-09) and one on Garchomp (2026-11-10). Training Ticket count unknown. Shop has no Toxic Orb (checked 2026-11-09). Bought 2026-11-11: Chople Berry, Kangaskhanite, Tyranitarite (shop also has Garchompite Z). Bought 2026-11-12: Life Orb (on Tyranitar)."
+    "teammateTickets": 0,
+    "notes": "Items = starter set + purchases. Bought 2026-11-11: Chople, Kangaskhanite, Tyranitarite. Bought 2026-11-12: Life Orb. Bought ~2026-11-29: Expert Belt, Metronome, Shed Shell, Mystic Water, Mental Herb, Shell Bell, Scope Lens. Want eventually: Toxic Orb (Poison Heal Gliscor), Salamencite for boxed Salamence. No Teammate Tickets left. Mega stones: tutorial 8 + Kangaskhanite, Tyranitarite, Garchompite Z. Mental Herb → support Salamence."
   },
   "team": {
     "members": [
       "whimsicott",
-      "tyranitar",
-      "arcanine",
       "sylveon",
-      "gliscor",
+      "arcanine",
+      "gyarados",
+      "gholdengo",
       "garchomp"
     ],
-    "notes": "Core: Whimsicott, Tyranitar, Arcanine, Sylveon, Gliscor, Garchomp (recruited Nov 10 with a Teammate Ticket, trained into Mega Garchomp, retrained Nov 12 into special Mega Garchomp Z: Garchompite Z, Modest, Dragon Pulse / Earth Power / Power Gem / Protect; pure Dragon with Levitate once it Mega Evolves, so Mega Evolve it on its first turn out). Benched: Aggron, Drampa, Kangaskhan; Metagross is a candidate. Scovillain trial ends Nov 15.\n\nOpen: 1 Teammate Ticket left. Mega Tyranitar (2,000 VP) matters less now: only one Mega per battle, and Garchomp is the one. Nov 10: plans reworked around Mega Garchomp (it replaced Tyranitar in Default and Gliscor in Fighting/Ground, Steel/Electric/Fire and Sun/Fake Out); battles before that used the older lineups.\n\nTyranitar retrained Nov 12: Heavy Slam instead of Dragon Dance (Steel for the Fairies that hit it 2×: 120 power into light ones like Sylveon, Floette, Hatterene) and 101 Speed (HP 32 / Atk 14 / Spe 20): outspeeds Sylveon, Indeedee-F, Sinistcha and Politoed, and 202 under Tailwind beats Gengar, Raichu and Talonflame.\n\nGliscor retrained Nov 12: Earthquake / Protect / Knock Off / Ice Fang (Tailwind and High Horsepower out). Earthquake hits both foes and is free next to Mega Garchomp Z (Levitate); next to Arcanine or Tyranitar use Knock Off or Ice Fang.\n\nWatch out: Tyranitar is 4× weak to Fighting and heavy enough for max-power Low Kick. Its sand breaks Whimsicott’s Focus Sash after turn 1 and chips Whimsicott, Sylveon, Arcanine and Mega Garchomp Z. Held items are hidden at ranked team preview.\n\nBattle log:\n- Nov 9, Win (opponent timed out): vs Steelix + Charizard lead. Used the Steel/Electric/Fire plan. Steelix KO’d early, only Arcanine fainted. Tyranitar Rock Slide was the finisher on Charizard.\n- Nov 9, Win (barely, Tyranitar at 5 HP): two Water types led. Used the Water/Ice plan. Palafin (switches out and returns in Hero form) swept most of the team.\n- Nov 9, Win (dominant, Arcanine survived): Raichu + Scizor led. Used the Fighting/Ground plan, switched Sylveon to Arcanine on turn 1 (Intimidate on Scizor, then Flare Blitz).\n- Nov 9, Win (Sylveon + Arcanine left): Froslass + Corviknight led, then Garchomp and Arcanine. Default plan. Corviknight Body Press KO’d Tyranitar (4× Fighting); Arcanine Flare Blitz handled Corviknight. Fire resists Fairy, so Extreme Speed / Shadow Ball vs opposing Arcanine.\n- Nov 10, Win (they forfeited): Incineroar + Torkoal (sun) led, Tinkaton in back. Used the Steel/Electric/Fire plan. Turn 1 Fake Out + sun Eruption KO’d Whimsicott through Focus Sash; Parting Shot + Torkoal later KO’d Gliscor. Tyranitar coming in replaced sun with sand; Arcanine + Tyranitar finished. Rock Slide is resisted by Tinkaton (Steel): use Flare Blitz or High Horsepower on it.\n- Nov 10, Win 3-0: vs Absol, Froslass, Corviknight, Garchomp, Arcanine, Whimsicott (same core as the Nov 9 Froslass + Corviknight team). Used the Fighting/Ground plan. 6 wins in a row in casual doubles.\n- Nov 10, Loss (so close): vs Charizard, Steelix, Whimsicott, Gengar, Drampa, Azumarill (same player as Nov 9 Steelix + Charizard). Used the Fighting/Ground plan; they led Steelix + Charizard and brought Gengar + Azumarill. Turn 1 Tailwind + Sylveon Yawn on Steelix (it fell asleep a turn later, even though Sylveon fainted turn 2). Gliscor Knock Off nearly KO’d Gengar as it switched in for Charizard. Azumarill KO’d. Lost the end: Arcanine vs Gengar at 1 HP. After Tailwind ran out, Mega Gengar (~182 Speed) outsped Arcanine (117) and finished it with Shadow Ball. Arcanine can’t hit Ghosts with Extreme Speed and Play Rough is resisted by Poison. Next time vs this team: bring Tyranitar (Knock Off 2× on Gengar, resists Shadow Ball; Rock Slide 4× on Mega Charizard Y), finish Gengar while Tailwind is still up, and keep a second Tailwind for the endgame.\n- Nov 10, Win 3-0 (only Sylveon fainted): vs Altaria, Raichu, Sneasler, Hawlucha, Toxtricity, Heracross. Used the Fighting/Ground plan. They led Raichu + Altaria: Whimsicott Protect (expecting Fake Out), but Raichu used Thunder on Sylveon and Altaria set rain. Sylveon Hyper Voice left Altaria at 1 HP; next turn both KO’d. Toxtricity + Sneasler came in: Whimsicott out for Gliscor (immune to Electric, resists Fighting, High Horsepower 4× on Toxtricity), Sylveon Yawn on Toxtricity (no switches left, so the sleep is guaranteed), focus Sneasler. Yawn is great when they’re down to their last two.\n- Nov 10, Win 2-0 (Gliscor + Tyranitar left): vs Volcarona, Sirfetch’d, Steelix, Drampa, Tauros, Scovillain. Used the Steel/Electric/Fire plan. They led Steelix + Drampa (both slower than ours, so no Tailwind turn 1). Steelix Earthquake KO’d Whimsicott and its own Drampa. Gliscor came in (immune to Earthquake) and High Horsepower KO’d Steelix; Volcarona went down the same turn. Mega Scovillain alone at the end: Arcanine (burn-immune vs its Spicy Spray) traded with it. Gliscor was the MVP against Ground and Electric attackers.",
-    "plans": [
+    "notes": "Core: Whim · Sylv · Arc · Mega Gyarados · Gholdengo · Mega Garchomp Z.\nSalamence benched. Talonflame = candidate (replaces Whim later: QG / Flare Blitz / Dual Wingbeat / Tailwind).\nNo weather/terrain. No Our TR — Anti-TR = pressure the setter.\nDefault: T1 Whim TW + Gyara/Chomp attack; T2 HH. Arc = special Heat Wave. Gholdengo = Make It Rain / Shadow Ball / Nasty Plot. Chomp Z = Flamethrower / Draco / Protect / Power Gem.\nWatch: Intimidate into Contrary — phaze if you can.",
+    "lineups": [
       {
-        "title": "Default",
-        "when": "Balanced or unfamiliar teams",
+        "id": "whim-gyara",
+        "name": "Whim + Gyara",
+        "about": "Default: Whim Tailwind + Mega Gyarados. Back Gholdengo + Sylv (or Arc). T2 Whim HH into Gyara.",
+        "slots": [
+          "whimsicott",
+          "gyarados",
+          "gholdengo",
+          "sylveon"
+        ]
+      },
+      {
+        "id": "whim-chomp",
+        "name": "Whim + Chomp Z",
+        "about": "TW into Mega Garchomp Z special (Draco / Flamethrower / Power Gem). Gyara or Gholdengo third.",
         "slots": [
           "whimsicott",
           "garchomp",
-          "sylveon",
-          "arcanine"
-        ],
-        "turn1": "Whimsicott Tailwind. Mega Evolve Garchomp (Mega Garchomp Z: pure Dragon, Levitate, 203 Speed): Dragon Pulse the biggest threat, Earth Power into Steel, Fire, Electric and Rock types, Power Gem into Flying, Fire and Ice types. All three are single-target, so nothing on your side gets hit. Sylveon handles the Dragons and Fairies that threaten Garchomp.",
-        "about": "Tailwind offense. Prankster Tailwind goes first on turn 1, then all four outspeed nearly everything (even Sylveon at 82). Fairy hits Dragons, Fire and Ground hit the Steel types that wall Fairy, Intimidate softens physical hits. Watch: Ice hits both leads, Steel or Poison hit both Fairies; Arcanine covers both."
+          "gyarados",
+          "gholdengo"
+        ]
       },
       {
-        "title": "Fighting or Ground heavy",
-        "when": "e.g. Conkeldurr, Lucario, Garchomp, Excadrill",
-        "slots": [
-          "whimsicott",
-          "garchomp",
-          "gliscor",
-          "arcanine"
-        ],
-        "turn1": "Whimsicott Tailwind. Mega Evolve Garchomp and Earth Power or Dragon Pulse (single-target: nobody on your side is hit). Arcanine's Intimidate weakens their physical hits. Nothing here beats Swampert one-on-one: double into it.",
-        "about": "Default with Gliscor in back. Two Ground attackers (Earth Power, and Gliscor's Earthquake, which hits both foes: Garchomp Z is immune and Whimsicott resists, but Arcanine takes 2×) plus Intimidate blunt Fighting and Steel; Ice Fang covers the Flying types and Dragons Earthquake misses. Watch: three of four are weak to Ice (Gliscor 4×); only Arcanine resists it."
-      },
-      {
-        "title": "Steel, Electric or Fire heavy",
-        "when": "Teams that wall your Fairy attacks, Rock types too.",
-        "slots": [
-          "whimsicott",
-          "garchomp",
-          "tyranitar",
-          "arcanine"
-        ],
-        "turn1": "Whimsicott Tailwind. Mega Evolve Garchomp and Earth Power the Steel, Electric, Fire or Rock type (2×). Tyranitar's Rock Slide for spread damage, Heavy Slam into Fairies; Flare Blitz the Steel types.",
-        "about": "Sand plus Tailwind. Sand gives Tyranitar 1.5× Special Defense; Earth Power and Fire hit what Fairy can't. Watch: sand breaks Whimsicott's Sash and chips Mega Garchomp Z (pure Dragon) and Arcanine."
-      },
-      {
-        "title": "Water or Ice heavy",
-        "when": "Keep Gliscor (Ice 4×) and Garchomp (Ice 2×) home",
+        "id": "whim-sylv",
+        "name": "Whim + Sylv",
+        "about": "Tailwind + Hyper Voice. Back Mega Gyara + Gholdengo.",
         "slots": [
           "whimsicott",
           "sylveon",
-          "tyranitar",
-          "arcanine"
-        ],
-        "turn1": "Whimsicott Tailwind (Grass resists Water). Sylveon Hyper Voice. Bring Tyranitar and Arcanine in once Tailwind is up.",
-        "about": "No Ice weakness anywhere. Double-Fairy lead sets Tailwind, then Pixilate Hyper Voice into both; Tyranitar and Intimidate Arcanine take the hits. Watch: Steel hits three of four; Arcanine is the only answer."
+          "gyarados",
+          "gholdengo"
+        ]
       },
       {
-        "title": "Fake Out from Steel, Fire or Poison; slow sun",
-        "when": "Incineroar, Sneasler, Tinkaton, Perrserker or Raichu leading with Fake Out; Torkoal sun. Gliscor beats all but Tinkaton one-on-one, Whimsicott loses to all five.",
+        "id": "whim-arc",
+        "name": "Whim + Arc",
+        "about": "TW + Intimidate / special Fire. Back Gyara + Sylv or Gholdengo.",
         "slots": [
-          "garchomp",
+          "whimsicott",
           "arcanine",
-          "tyranitar",
-          "gliscor"
-        ],
-        "turn1": "Mega Evolve Garchomp and Protect: it's their likely Fake Out target, and Protect also blocks Eruption (the Mega Evolution still happens; Mega Garchomp Z resists Fire anyway). Fake Out on Arcanine costs little, since its Intimidate already went off. Next turn Garchomp Power Gem or Earth Power (both 2× on Torkoal). Bring Gliscor in for whichever goes down first: Hyper Cutter ignores Incineroar's Intimidate. Switch Tyranitar in to replace sun with sand. Watch for Ice moves: Gliscor takes 4×, Garchomp 2×.",
-        "about": "Bulky, no Whimsicott, so no Tailwind. Intimidate and Ground attacks up front (Earth Power, Earthquake), Gliscor (147 Speed) in back, sand replaces their sun. Gliscor's Earthquake hits Arcanine and Tyranitar 2×: next to them use Knock Off or Ice Fang; next to Garchomp Z (Levitate) it's free. Watch: Water, three of four are weak; only Mega Garchomp Z resists it."
+          "gyarados",
+          "sylveon"
+        ]
       },
       {
-        "title": "Fake Out from Normal, Dark, Fighting or Water; fast sun",
-        "when": "Kangaskhan, Lopunny, Scrafty, Persian-Alola, Pawmot, Rillaboom or Blastoise leading with Fake Out; Mega Charizard Y or Ninetales sun. Whimsicott handles these better than Gliscor, and fast sun needs Tailwind.",
+        "id": "chomp-steel",
+        "name": "Chomp + Steel",
+        "about": "Mega Chomp Z + Gholdengo; Arc Heat Wave; Sylv HV. No Whim when TW isn’t needed.",
         "slots": [
           "garchomp",
+          "gholdengo",
           "arcanine",
-          "tyranitar",
-          "whimsicott"
-        ],
-        "turn1": "Mega Evolve Garchomp and Protect: it's their likely Fake Out target. Fake Out on Arcanine costs little, since its Intimidate already went off. Next turn Garchomp Power Gem (4× on Mega Charizard Y; Dragon Pulse into Mega X). Bring Whimsicott in once their Fake Outs are spent and Tailwind right away (Prankster) to outspeed Charizard, Ninetales, Lopunny and Kangaskhan. Moonblast hits Scrafty 4×, Pawmot and Lopunny 2×. Switch Tyranitar in to replace sun with sand.",
-        "about": "Same core with Whimsicott in back: it comes in once Fake Out is spent and sets Tailwind. Sand takes the weather back. Watch: Water and Ground hit Tyranitar and Arcanine."
+          "sylveon"
+        ]
       },
       {
-        "title": "Bulky spread (also vs Trick Room)",
-        "when": "Most teams without heavy Fake Out pressure or fast sun; the first pick when they bring a Trick Room setter (Farigiraf, Indeedee, Sinistcha, Hatterene, Armarouge, Oranguru, Runerigus).",
+        "id": "fire-steel",
+        "name": "Fire-Steel",
+        "about": "Arc Heat Wave Steels/Grass; Gholdengo into Fighting; Gyara Ice Fang; Sylv HV.",
         "slots": [
-          "tyranitar",
-          "garchomp",
-          "sylveon",
-          "arcanine"
-        ],
-        "turn1": "Mega Evolve Garchomp and Dragon Pulse or Earth Power the biggest threat (it moves first at 203); Tyranitar Rock Slide into both. If they lead a Trick Room setter, hit it with both first (Trick Room always goes last): Knock Off into Psychic types, Heavy Slam into Fairies like Hatterene, Rock Slide if Indeedee might Follow Me (spread moves can't be redirected). If Trick Room goes up anyway, Protect and bring in Sylveon (your slowest, it moves first under it) and Arcanine (Intimidate) until it runs out.",
-        "about": "No Tailwind needed. Two spread attackers: Tyranitar's Rock Slide up front, Sylveon's Pixilate Hyper Voice in back. Mega Garchomp Z (203 Speed, Levitate) hits hardest; Arcanine brings Intimidate and Extreme Speed. Sand gives Tyranitar 1.5× Sp. Def but chips the other three. Against Trick Room: Tyranitar (101) outspeeds Indeedee, Sinistcha and Farigiraf before it goes up, and Sylveon (82) moves first under it against most attackers. Watch: Water and Ground hit Tyranitar and Arcanine; Steel and Fairy hit two each."
+          "arcanine",
+          "gholdengo",
+          "gyarados",
+          "sylveon"
+        ]
       }
     ],
-    "activePlan": 5
+    "strats": [
+      {
+        "id": "tw-hh",
+        "name": "TW then HH",
+        "pace": "tw",
+        "about": "T1 Whim Tailwind + partner attack. T2 Whim (or Sylv) Helping Hand + attack.",
+        "turn1": "Whim Tailwind (Giga Drain if free). Mega Gyara Waterfall / Lash Out / Ice Fang, or Chomp Z Draco / Flamethrower.",
+        "tags": [
+          "fo"
+        ]
+      },
+      {
+        "id": "tw-go",
+        "name": "Tailwind go",
+        "pace": "tw",
+        "about": "Whim Tailwind; Gyara / Chomp / Sylv / Arc / Gholdengo run under it.",
+        "turn1": "Whim Tailwind. Mega Gyara or Chomp Z attack. Gholdengo Make It Rain (Nasty Plot on a free turn). Arc Heat Wave.",
+        "tags": [
+          "fo"
+        ]
+      },
+      {
+        "id": "encore-tw",
+        "name": "Encore their TW",
+        "pace": "anti-tw",
+        "about": "Prankster Encore if Whim has it on the flex set; else Protect / Drain and answer. Then your Tailwind.",
+        "turn1": "Whim Encore their TW setter if learned; else Protect or Giga Drain. Partner attacks. Tailwind next.",
+        "tags": [
+          "fo"
+        ]
+      },
+      {
+        "id": "anti-tr-break",
+        "name": "Break their TR",
+        "pace": "anti-tr",
+        "about": "No Our TR. Pressure their setter; no Tailwind while their Trick Room is live.",
+        "turn1": "Gyara / Chomp / Gholdengo / Arc into the setter. Whim Giga Drain or HH — Tailwind only after TR ends.",
+        "tags": []
+      },
+      {
+        "id": "neutral-hit",
+        "name": "Just hit",
+        "pace": "neutral",
+        "about": "Intimidate, HV, Gyara, Chomp, Gholdengo — no speed control.",
+        "turn1": "Arc or Gyara Intimidate. Sylv Hyper Voice. Chomp Draco / Flamethrower. Gholdengo Make It Rain.",
+        "tags": []
+      },
+      {
+        "id": "water-safe",
+        "name": "Fairy-safe",
+        "pace": "tw",
+        "about": "Fairy resists; Gholdengo answers Fighting; Whim Tailwind.",
+        "turn1": "Whim Tailwind. Sylv HV / Yawn. Arc Protect or Heat Wave. Gholdengo Make It Rain (Nasty Plot on a free turn).",
+        "tags": []
+      },
+      {
+        "id": "flare-steel",
+        "name": "Heat + Steel",
+        "pace": "neutral",
+        "about": "Arc Heat Wave; Gholdengo Make It Rain; Gyara Ice Fang / Lash Out; Chomp Flamethrower.",
+        "turn1": "Arc Heat Wave or Flamethrower. Gholdengo Make It Rain (Nasty Plot on a free turn). Mega Gyara Ice Fang / Waterfall or Chomp Z Flamethrower. Sylv HV.",
+        "tags": []
+      },
+      {
+        "id": "chomp-special",
+        "name": "Chomp Z special",
+        "pace": "tw",
+        "about": "Whim TW into Mega Garchomp Z Draco / Flamethrower / Power Gem.",
+        "turn1": "Whim Tailwind. Mega Chomp Z Draco Meteor / Flamethrower / Power Gem. Protect as needed.",
+        "tags": [
+          "fo"
+        ]
+      }
+    ],
+    "matrix": [
+      {
+        "pace": "neutral",
+        "vs": "general",
+        "picks": [
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "neutral-hit"
+          }
+        ]
+      },
+      {
+        "pace": "neutral",
+        "vs": "water",
+        "picks": [
+          {
+            "lineupId": "fire-steel",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "neutral-hit"
+          }
+        ]
+      },
+      {
+        "pace": "neutral",
+        "vs": "fighting",
+        "picks": [
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "neutral-hit"
+          }
+        ]
+      },
+      {
+        "pace": "neutral",
+        "vs": "fire-steel",
+        "picks": [
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "neutral-hit"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "neutral-hit"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tw",
+        "vs": "general",
+        "picks": [
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "encore-tw"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tw",
+        "vs": "water",
+        "picks": [
+          {
+            "lineupId": "fire-steel",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "encore-tw"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tw",
+        "vs": "fighting",
+        "picks": [
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "encore-tw"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tw",
+        "vs": "fire-steel",
+        "picks": [
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "encore-tw"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "encore-tw"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tr",
+        "vs": "general",
+        "picks": [
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "anti-tr-break"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tr",
+        "vs": "water",
+        "picks": [
+          {
+            "lineupId": "fire-steel",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "anti-tr-break"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tr",
+        "vs": "fighting",
+        "picks": [
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "anti-tr-break"
+          }
+        ]
+      },
+      {
+        "pace": "anti-tr",
+        "vs": "fire-steel",
+        "picks": [
+          {
+            "lineupId": "whim-chomp",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "chomp-steel",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-arc",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-gyara",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "whim-sylv",
+            "stratId": "anti-tr-break"
+          },
+          {
+            "lineupId": "fire-steel",
+            "stratId": "anti-tr-break"
+          }
+        ]
+      }
+    ],
+    "activePick": {
+      "pace": "neutral",
+      "vs": "general",
+      "i": 1
+    }
   },
   "pokemon": [
     {
@@ -187,7 +618,7 @@
       },
       "current": {
         "ability": "Sand Stream",
-        "item": "Life Orb",
+        "item": "Tyranitarite",
         "nature": "Adamant",
         "moves": [
           "Rock Slide",
@@ -196,8 +627,8 @@
           "Heavy Slam"
         ],
         "statPoints": {
-          "hp": 32,
-          "atk": 14,
+          "hp": 20,
+          "atk": 26,
           "def": 0,
           "spa": 0,
           "spd": 0,
@@ -216,8 +647,7 @@
         ],
         "statPoints": true
       },
-      "notes": "Female. Jolly, not Lonely as the handoff said (screenshot: +Spe / -SpA), so no nature change needed. This is the tutorial Tyranitar set. Plan: Rock Slide over Stone Edge (spread + flinch), Protect over Fire Punch.",
-      "target": null
+      "notes": "Female. Jolly, not Lonely as the handoff said (screenshot: +Spe / -SpA), so no nature change needed. This is the tutorial Tyranitar set. Plan: Rock Slide over Stone Edge (spread + flinch), Protect over Fire Punch.\n\n2026-11-23: Life Orb → Tyranitarite for Mega TTar experiment (Kangaskhan took Life Orb). Moves/stats unchanged."
     },
     {
       "id": "whimsicott",
@@ -244,14 +674,15 @@
       ],
       "mega": null,
       "current": {
-        "ability": "Prankster",
         "item": "Focus Sash",
+        "ability": "Prankster",
         "nature": "Timid",
+        "teraType": null,
         "moves": [
-          "Moonblast",
           "Tailwind",
-          "Protect",
-          "Encore"
+          "Endeavor",
+          "Helping Hand",
+          "Giga Drain"
         ],
         "statPoints": {
           "hp": 2,
@@ -274,8 +705,8 @@
         ],
         "statPoints": true
       },
-      "target": null,
-      "notes": "Female. Plan: Tailwind + Protect + Encore over Giga Drain / Leech Seed / Memento, and move Sp. Atk points into HP for a support build."
+      "notes": "PLAN: Timid Prankster Focus Sash — Tailwind / Endeavor / Helping Hand / Giga Drain. SP: HP 2 / SpA 32 / Spe 32. Drain for chip + self-heal (no Seed Dark/Psychic Terrain fails). Encore / Moonblast / Stun Spore / Leech Seed = flex.\n\nOn the six until Talonflame is recruited. PLAN built: Timid Prankster Focus Sash — Tailwind / Endeavor / Helping Hand / Giga Drain.",
+      "target": null
     },
     {
       "id": "arcanine",
@@ -301,20 +732,21 @@
       ],
       "mega": null,
       "current": {
+        "item": "Leftovers",
         "ability": "Intimidate",
-        "item": "Sitrus Berry",
-        "nature": "Adamant",
+        "nature": "Modest",
+        "teraType": null,
         "moves": [
-          "Flare Blitz",
-          "Play Rough",
-          "Extreme Speed",
+          "Heat Wave",
+          "Scorching Sands",
+          "Flamethrower",
           "Protect"
         ],
         "statPoints": {
           "hp": 32,
-          "atk": 32,
+          "atk": 0,
           "def": 0,
-          "spa": 0,
+          "spa": 32,
           "spd": 0,
           "spe": 2
         }
@@ -331,8 +763,8 @@
         ],
         "statPoints": true
       },
-      "target": null,
-      "notes": "Male. Intimidate physical support / offense. Bulldoze hits your own partner too (careful next to Tyranitar/Aggron)."
+      "notes": "PLAN: Modest Intimidate Leftovers — Heat Wave / Scorching Sands / Flamethrower / Protect. SP: HP 32 / SpA 32 / Spe 2. Special branch: spread Fire, Ground coverage (+burn), single Fire. Will-O-Wisp / Overheat / Morning Sun = flex. Physical (Flare Blitz / Flame Charge) parked.",
+      "target": null
     },
     {
       "id": "sylveon",
@@ -362,7 +794,7 @@
         "nature": "Modest",
         "moves": [
           "Hyper Voice",
-          "Moonblast",
+          "Helping Hand",
           "Yawn",
           "Protect"
         ],
@@ -387,7 +819,8 @@
         ],
         "statPoints": true
       },
-      "notes": "Male. Fairy spread damage via Pixilate Hyper Voice. Quick Attack is physical (Modest + 0 Atk), so it does little."
+      "notes": "PLAN: Modest Pixilate Fairy Feather — Hyper Voice / Helping Hand / Yawn / Protect. SP: HP 32 / SpA 32 / Spe 2. Swap Moonblast → Helping Hand.",
+      "target": null
     },
     {
       "id": "aggron",
@@ -459,8 +892,7 @@
         ],
         "statPoints": true
       },
-      "target": null,
-      "notes": "Male. Stealth Rock is weak in doubles; first move slot to replace. Mega Aggron (pure Steel, Filter) loses the 4x Fighting/Ground weaknesses.\n\nBenched 2026-11-09: overlaps with Tyranitar (both Rock, slow, 4x weak to Fighting). User kept Tyranitar + Arcanine. Mega Aggron (Aggronite owned) remains a fallback."
+      "notes": "Bench. Later experiment: Red Card + Metal Burst wall (not needed for the current six). Quick Claw / Stealth Rock fine until then."
     },
     {
       "id": "drampa",
@@ -637,7 +1069,7 @@
       "mega": null,
       "current": {
         "ability": "Hyper Cutter",
-        "item": "Leftovers",
+        "item": "Sitrus Berry",
         "nature": "Adamant",
         "moves": [
           "Earthquake",
@@ -667,7 +1099,81 @@
         "statPoints": true
       },
       "target": null,
-      "notes": "Recruited 2026-11-09 with a Teammate Ticket (no VP spent). Ground/Flying: immune to Ground and Electric, resists Fighting, Rock, Poison and Bug, which covers Tyranitar and Arcanine weaknesses. Weak to Ice (4x) and Water.\n\nPlan keeps its Adamant nature and 32 Atk / 32 Spe (already good) and swaps all four moves: Earthquake hits your own partner (High Horsepower is single-target), Substitute and Power Whip are weak in doubles, X-Scissor is outclassed by Knock Off. Tailwind is a backup for Whimsicott.\n\nNo Toxic Orb in the shop (checked 2026-11-09), so Poison Heal never activates. Plan: Hyper Cutter (blocks Intimidate and other Attack drops). Sylveon took Fairy Feather (bought 2026-11-09), so Gliscor takes its Leftovers.\n\nRetrained 2026-11-12: Earthquake over High Horsepower (spread; Garchomp Z is immune with Levitate, Whimsicott resists, Arcanine and Tyranitar take 2x) and Ice Fang over Tailwind (used twice in 22 battles; Ice Fang hits the Flying types and Dragons Earthquake misses)."
+      "notes": "Main six Ground. Adamant Hyper Cutter Sitrus — Earthquake / Protect / Knock Off / Ice Fang (Atk 32 / Spe 32 / Def 2). Tailwind removed 2026-11-29 (Whim owns TW). Levitate Mega Chomp Z is EQ-safe. FO flex = Kangaskhan in the box.\n\nBenched 2026-11-29 for Maushold Follow Me."
+    },
+    {
+      "id": "excadrill",
+      "species": "Excadrill",
+      "dexId": 530,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Ground",
+        "Steel"
+      ],
+      "baseStats": {
+        "hp": 110,
+        "atk": 135,
+        "def": 60,
+        "spa": 50,
+        "spd": 65,
+        "spe": 88
+      },
+      "abilities": [
+        "Sand Rush",
+        "Sand Force",
+        "Mold Breaker"
+      ],
+      "mega": {
+        "name": "Mega Excadrill",
+        "spriteId": null,
+        "types": [
+          "Ground",
+          "Steel"
+        ],
+        "ability": "Piercing Drill",
+        "baseStats": {
+          "hp": 110,
+          "atk": 165,
+          "def": 100,
+          "spa": 50,
+          "spd": 65,
+          "spe": 118
+        },
+        "stone": "Excadrite"
+      },
+      "current": {
+        "ability": "Sand Rush",
+        "item": "Life Orb",
+        "nature": "Adamant",
+        "moves": [
+          "Earthquake",
+          "Iron Head",
+          "Rock Slide",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "statPoints": true
+      },
+      "notes": "Recruited 2026-11-23 with the last Teammate Ticket; trained the same day into the sand set. Sand Rush Adamant, Earthquake / Iron Head / Rock Slide / Protect (HP 2 / Atk 32 / Spe 32 → 140 Speed, 280 in sand). Leftovers (Focus Sash is on Whimsicott; item clause). Ground/Steel: immune to sand chip and Poison; weak to Water, Fighting, Fire and Ground. Replaced the old Ground slot in the six."
     },
     {
       "id": "garchomp",
@@ -713,18 +1219,18 @@
         "item": "Garchompite Z",
         "nature": "Modest",
         "moves": [
-          "Dragon Pulse",
-          "Earth Power",
-          "Power Gem",
-          "Protect"
+          "Flamethrower",
+          "Draco Meteor",
+          "Protect",
+          "Power Gem"
         ],
         "statPoints": {
-          "hp": 2,
+          "hp": 32,
           "atk": 0,
           "def": 0,
           "spa": 32,
-          "spd": 0,
-          "spe": 32
+          "spd": 2,
+          "spe": 0
         }
       },
       "confirmed": {
@@ -739,8 +1245,7 @@
         ],
         "statPoints": true
       },
-      "target": null,
-      "notes": "Recruited 2026-11-10 with a Teammate Ticket (no VP spent). Came Lonely (+Atk −Def), 32 HP / 32 Atk / 2 Spe (Speed 124, slow for a Garchomp), Earthquake / Sandstorm / Rock Slide / Shadow Claw, Rough Skin. Trained 2026-11-10 (1,150 VP) to the plan below and given the Garchompite; replaced Aggron on the in-game team.\n\nBuild: Mega Garchomp with the Garchompite you already own. Sand Force powers up Ground/Rock/Steel moves in Tyranitar's sand (29 of the top 40 beaten one-on-one vs 16 as recruited). Adamant, Speed 32 instead of HP, Protect and Dragon Claw over Sandstorm and Shadow Claw. Earthquake also hits your partner (Tyranitar takes 2x): next to Tyranitar use Rock Slide. Covers Basculegion and Hisuian Arcanine, the two top-40 threats nothing else on the team beats.",
+      "notes": "Mega Garchomp Z on the six 2026-12-01 (with Whim for now; Talon later). Modest Rough Skin Garchompite Z — Flamethrower / Draco Meteor / Protect / Power Gem. SP: HP 32 / SpA 32 / SpD 2 / Spe 0. Levitate as Mega. Earth Power = Ground flex.",
       "megas": [
         {
           "stone": "Garchompite Z",
@@ -759,7 +1264,8 @@
             "spe": 151
           }
         }
-      ]
+      ],
+      "target": null
     },
     {
       "id": "kangaskhan",
@@ -804,23 +1310,23 @@
         "item": "",
         "nature": "Adamant",
         "moves": [
+          "Fake Out",
           "Double-Edge",
-          "Earthquake",
-          "Fire Punch",
-          "Reversal"
+          "Protect",
+          "Ice Punch"
         ],
         "statPoints": {
           "hp": 2,
           "atk": 32,
-          "def": 32,
+          "def": 0,
           "spa": 0,
           "spd": 0,
-          "spe": 0
+          "spe": 32
         }
       },
       "confirmed": {
         "ability": true,
-        "item": false,
+        "item": true,
         "nature": true,
         "moves": [
           true,
@@ -830,28 +1336,8 @@
         ],
         "statPoints": true
       },
-      "target": {
-        "ability": "Scrappy",
-        "item": "Kangaskhanite",
-        "nature": "Adamant",
-        "moves": [
-          "Fake Out",
-          "Double-Edge",
-          "Hammer Arm",
-          "Fire Punch"
-        ],
-        "statPoints": {
-          "hp": 2,
-          "atk": 32,
-          "def": 32,
-          "spa": 0,
-          "spd": 0,
-          "spe": 0
-        },
-        "buyMegaStone": false,
-        "useTrainingTicket": false
-      },
-      "notes": "Recruited 2026-11-11 from a recruit lineup (one pick per lineup), as a box investment for Mega Kangaskhan. Set read off the game screen: Adamant, 2 HP / 32 Atk / 32 Def (182/161/132/54/100/110), Scrappy. Held item not seen.\n\nPlan: Fake Out and Hammer Arm over Reversal and Earthquake (Earthquake also hits your partner); Fire Punch stays (about as good as Sucker Punch here). Kangaskhanite bought 2026-11-11. With it, it scored best of that lineup with this team (in place of Whimsicott) and answers Swampert. Only one Mega per battle, so bringing it means Garchomp goes without its Mega."
+      "notes": "Adamant Scrappy, Fake Out / Double-Edge / Protect / Ice Punch (HP 2 / Atk 32 / Spe 32). Box for now — sixth slot goes to Gliscor on the Mega Chomp Z six (Levitate + EQ synergy). Put Life Orb back on if a Fake Out four is needed later; not Mega while Chomp Z holds the stone.",
+      "target": null
     },
     {
       "id": "metagross",
@@ -945,15 +1431,1172 @@
         "useTrainingTicket": false
       },
       "notes": "Recruit lineup seen 2026-11-12 (set as shown: Adamant, 32 Atk / 2 Def / 32 SpD, no item read). Target is the usual Mega set (Jolly, 178 Speed as Mega). Only one Mega per battle: a lineup takes Mega Garchomp Z or Mega Metagross. Weak to Ground, so Tyranitar's Earthquake hits it."
+    },
+    {
+      "id": "salamence",
+      "species": "Salamence",
+      "dexId": 373,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Dragon",
+        "Flying"
+      ],
+      "baseStats": {
+        "hp": 95,
+        "atk": 135,
+        "def": 80,
+        "spa": 110,
+        "spd": 80,
+        "spe": 100
+      },
+      "abilities": [
+        "Intimidate",
+        "Moxie"
+      ],
+      "mega": {
+        "name": "Mega Salamence",
+        "spriteId": null,
+        "types": [
+          "Dragon",
+          "Flying"
+        ],
+        "ability": "Aerilate",
+        "baseStats": {
+          "hp": 95,
+          "atk": 145,
+          "def": 130,
+          "spa": 120,
+          "spd": 90,
+          "spe": 120
+        },
+        "stone": "Salamencite"
+      },
+      "current": {
+        "item": "Red Card",
+        "ability": "Intimidate",
+        "nature": "Careful",
+        "teraType": null,
+        "moves": [
+          "Tailwind",
+          "Helping Hand",
+          "Roar",
+          "Dual Wingbeat"
+        ],
+        "statPoints": {
+          "hp": 32,
+          "atk": 0,
+          "def": 2,
+          "spa": 0,
+          "spd": 32,
+          "spe": 0
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "statPoints": true
+      },
+      "target": null,
+      "notes": "PLAN: Careful Intimidate Red Card — Tailwind / Helping Hand / Roar / Dual Wingbeat. SP: HP 32 / SpD 32 / Def 2. NO Mega. Red Card: first contact hit forces the attacker out. Roar (−6): never-miss phaze, goes through Protect (sound; Soundproof / Magic Bounce block). Dragon Tail = damage phaze flex. Screens on Gholdengo.\n\nBenched 2026-12-01 — TW / support seat to Talonflame; Mega seat still Gyarados / Garchomp Z."
+    },
+    {
+      "id": "inteleon",
+      "species": "Inteleon",
+      "dexId": 818,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Water"
+      ],
+      "baseStats": {
+        "hp": 70,
+        "atk": 85,
+        "def": 65,
+        "spa": 125,
+        "spd": 65,
+        "spe": 120
+      },
+      "abilities": [
+        "Torrent",
+        "Sniper"
+      ],
+      "current": {
+        "ability": "Sniper",
+        "item": "",
+        "nature": "Timid",
+        "moves": [
+          "Snipe Shot",
+          "Ice Beam",
+          "Air Slash",
+          "Vacuum Wave"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "statPoints": true
+      },
+      "notes": "Added 2026-11-23 from box. Timid Sniper, Snipe Shot / Ice Beam / Air Slash / Vacuum Wave (HP 2 / SpA 32 / Spe 32). Water attacker for Ground/Fire; does not resist Ice from opposing Water types. Not on the main six — flex into Water-offense or anti-Ground games."
+    },
+    {
+      "id": "maushold",
+      "species": "Maushold",
+      "dexId": 925,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Normal"
+      ],
+      "baseStats": {
+        "hp": 74,
+        "atk": 75,
+        "def": 70,
+        "spa": 65,
+        "spd": 75,
+        "spe": 111
+      },
+      "abilities": [
+        "Friend Guard",
+        "Cheek Pouch",
+        "Technician"
+      ],
+      "current": {
+        "ability": "Friend Guard",
+        "item": "",
+        "nature": "Serious",
+        "moves": [
+          "",
+          "",
+          "",
+          ""
+        ],
+        "statPoints": {
+          "hp": 0,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": true,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": {
+        "ability": "Friend Guard",
+        "item": "Chople Berry",
+        "nature": "Timid",
+        "moves": [
+          "Follow Me",
+          "Protect",
+          "Taunt",
+          "Encore"
+        ],
+        "statPoints": {
+          "hp": 4,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 30,
+          "spe": 32
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
+      "notes": "Box flex. Friend Guard Follow Me or Technician Population Bomb + Wide Lens. Benched 2026-11-29 for support Salamence on the six."
+    },
+    {
+      "id": "lycanroc",
+      "species": "Lycanroc",
+      "dexId": 745,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Rock"
+      ],
+      "baseStats": {
+        "hp": 75,
+        "atk": 115,
+        "def": 65,
+        "spa": 55,
+        "spd": 65,
+        "spe": 112
+      },
+      "abilities": [
+        "Keen Eye",
+        "Sand Rush",
+        "Steadfast"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Sand Rush",
+        "item": "Focus Sash",
+        "nature": "Adamant",
+        "moves": [
+          "Rock Slide",
+          "Protect",
+          "Close Combat",
+          "Psychic Fangs"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "gogoat",
+      "species": "Gogoat",
+      "dexId": 673,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Grass"
+      ],
+      "baseStats": {
+        "hp": 123,
+        "atk": 100,
+        "def": 62,
+        "spa": 97,
+        "spd": 81,
+        "spe": 68
+      },
+      "abilities": [
+        "Sap Sipper",
+        "Grass Pelt"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Grass Pelt",
+        "item": "Grassy Seed",
+        "nature": "Adamant",
+        "moves": [
+          "Milk Drink",
+          "Horn Leech",
+          "High Horsepower",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "dragalge",
+      "species": "Dragalge",
+      "dexId": 691,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Poison",
+        "Dragon"
+      ],
+      "baseStats": {
+        "hp": 65,
+        "atk": 75,
+        "def": 90,
+        "spa": 97,
+        "spd": 123,
+        "spe": 44
+      },
+      "abilities": [
+        "Poison Point",
+        "Poison Touch",
+        "Adaptability"
+      ],
+      "mega": {
+        "name": "Mega Dragalge",
+        "spriteId": 10299,
+        "types": [
+          "Poison",
+          "Dragon"
+        ],
+        "ability": "Regenerator",
+        "baseStats": {
+          "hp": 65,
+          "atk": 85,
+          "def": 105,
+          "spa": 132,
+          "spd": 163,
+          "spe": 44
+        }
+      },
+      "current": {
+        "ability": "Adaptability",
+        "item": "",
+        "nature": "Modest",
+        "moves": [
+          "Sludge Bomb",
+          "Protect",
+          "Draco Meteor",
+          "Flip Turn"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "palafin",
+      "species": "Palafin",
+      "dexId": 964,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Water"
+      ],
+      "baseStats": {
+        "hp": 100,
+        "atk": 70,
+        "def": 72,
+        "spa": 53,
+        "spd": 62,
+        "spe": 100
+      },
+      "abilities": [
+        "Zero to Hero"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Zero to Hero",
+        "item": "",
+        "nature": "Adamant",
+        "moves": [
+          "Wave Crash",
+          "Jet Punch",
+          "Flip Turn",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "statPoints": true
+      },
+      "target": null,
+      "notes": "Benched 2026-11-29 for Basculegion. Adamant Wave Crash / Jet Punch / Flip Turn / Protect still trained if you want it later."
+    },
+    {
+      "id": "abomasnow",
+      "species": "Abomasnow",
+      "dexId": 460,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Grass",
+        "Ice"
+      ],
+      "baseStats": {
+        "hp": 90,
+        "atk": 92,
+        "def": 75,
+        "spa": 92,
+        "spd": 85,
+        "spe": 60
+      },
+      "abilities": [
+        "Snow Warning",
+        "Soundproof"
+      ],
+      "mega": {
+        "name": "Mega Abomasnow",
+        "spriteId": 10060,
+        "types": [
+          "Grass",
+          "Ice"
+        ],
+        "ability": "Snow Warning",
+        "baseStats": {
+          "hp": 90,
+          "atk": 132,
+          "def": 105,
+          "spa": 132,
+          "spd": 105,
+          "spe": 30
+        }
+      },
+      "current": {
+        "ability": "Snow Warning",
+        "item": "",
+        "nature": "Adamant",
+        "moves": [
+          "Blizzard",
+          "Protect",
+          "Earth Power",
+          "Energy Ball"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "tauros",
+      "species": "Tauros",
+      "dexId": 128,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Normal"
+      ],
+      "baseStats": {
+        "hp": 75,
+        "atk": 100,
+        "def": 95,
+        "spa": 40,
+        "spd": 70,
+        "spe": 110
+      },
+      "abilities": [
+        "Intimidate",
+        "Anger Point",
+        "Sheer Force"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Sheer Force",
+        "item": "Life Orb",
+        "nature": "Adamant",
+        "moves": [
+          "Protect",
+          "Rock Slide",
+          "Body Slam",
+          "Raging Bull"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "simisear",
+      "species": "Simisear",
+      "dexId": 514,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Fire"
+      ],
+      "baseStats": {
+        "hp": 75,
+        "atk": 98,
+        "def": 63,
+        "spa": 98,
+        "spd": 63,
+        "spe": 101
+      },
+      "abilities": [
+        "Gluttony",
+        "Blaze"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Blaze",
+        "item": "Focus Sash",
+        "nature": "Adamant",
+        "moves": [
+          "Fake Out",
+          "Heat Wave",
+          "Protect",
+          "Yawn"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "weavile",
+      "species": "Weavile",
+      "dexId": 461,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Dark",
+        "Ice"
+      ],
+      "baseStats": {
+        "hp": 70,
+        "atk": 120,
+        "def": 65,
+        "spa": 45,
+        "spd": 85,
+        "spe": 125
+      },
+      "abilities": [
+        "Pressure",
+        "Pickpocket"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Pickpocket",
+        "item": "Focus Sash",
+        "nature": "Adamant",
+        "moves": [
+          "Fake Out",
+          "Knock Off",
+          "Ice Spinner",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "slowking-galar",
+      "species": "Slowking-Galar",
+      "dexId": 10172,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Poison",
+        "Psychic"
+      ],
+      "baseStats": {
+        "hp": 95,
+        "atk": 65,
+        "def": 80,
+        "spa": 110,
+        "spd": 110,
+        "spe": 30
+      },
+      "abilities": [
+        "Curious Medicine",
+        "Own Tempo",
+        "Regenerator"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Regenerator",
+        "item": "Sitrus Berry",
+        "nature": "Modest",
+        "moves": [
+          "Trick Room",
+          "Sludge Bomb",
+          "Chilly Reception",
+          "Psychic"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": false,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": ""
+    },
+    {
+      "id": "gholdengo",
+      "species": "Gholdengo",
+      "dexId": 1000,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Steel",
+        "Ghost"
+      ],
+      "baseStats": {
+        "hp": 87,
+        "atk": 60,
+        "def": 95,
+        "spa": 133,
+        "spd": 91,
+        "spe": 84
+      },
+      "abilities": [
+        "Good As Gold"
+      ],
+      "mega": null,
+      "current": {
+        "item": "Life Orb",
+        "ability": "Good as Gold",
+        "nature": "Timid",
+        "teraType": null,
+        "moves": [
+          "Make It Rain",
+          "Shadow Ball",
+          "Protect",
+          "Nasty Plot"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 0,
+          "def": 0,
+          "spa": 32,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          false
+        ],
+        "statPoints": true
+      },
+      "target": null,
+      "notes": "PLAN: Timid Good as Gold Life Orb — Make It Rain / Shadow Ball / Protect / Nasty Plot. SP: HP 2 / SpA 32 / Spe 32. Replaces Basc: Steel/Ghost resists Grass + Electric, immune Fighting. Nasty Plot (2026-12-01) replaces Reflect until the enemy's physical moves are known; set it up on a free turn behind Protect / Tailwind. Reflect / Light Screen / Recover = later flex; Thunderbolt / Power Gem = coverage flex. Good as Gold blocks status (incl. ally Helping Hand)."
+    },
+    {
+      "id": "gyarados",
+      "species": "Gyarados",
+      "dexId": 130,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Water",
+        "Flying"
+      ],
+      "baseStats": {
+        "hp": 95,
+        "atk": 125,
+        "def": 79,
+        "spa": 60,
+        "spd": 100,
+        "spe": 81
+      },
+      "abilities": [
+        "Intimidate",
+        "Moxie"
+      ],
+      "mega": {
+        "name": "Mega Gyarados",
+        "spriteId": 10041,
+        "types": [
+          "Water",
+          "Dark"
+        ],
+        "ability": "Mold Breaker",
+        "baseStats": {
+          "hp": 95,
+          "atk": 155,
+          "def": 109,
+          "spa": 70,
+          "spd": 130,
+          "spe": 81
+        }
+      },
+      "current": {
+        "item": "Gyaradosite",
+        "ability": "Intimidate",
+        "nature": "Adamant",
+        "teraType": null,
+        "moves": [
+          "Waterfall",
+          "Lash Out",
+          "Ice Fang",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "statPoints": true
+      },
+      "target": null,
+      "notes": "PLAN: Adamant Intimidate Gyaradosite — Waterfall / Lash Out / Ice Fang / Protect. SP: HP 2 / Atk 32 / Spe 32. Mega Water/Dark Mold Breaker. Lash Out doubles (150) if Gyara’s own stats dropped that turn (foe Intimidate / Icy Wind / etc — partner Intimidate does not count). Ice Fang for Grass/Dragon/Flying. Rock Slide = spread flex. 4× Fighting."
+    },
+    {
+      "id": "basculegion",
+      "species": "Basculegion",
+      "dexId": 902,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Water",
+        "Ghost"
+      ],
+      "baseStats": {
+        "hp": 120,
+        "atk": 112,
+        "def": 65,
+        "spa": 80,
+        "spd": 75,
+        "spe": 78
+      },
+      "abilities": [
+        "Swift Swim",
+        "Adaptability",
+        "Mold Breaker"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Adaptability",
+        "item": "Shell Bell",
+        "nature": "Adamant",
+        "moves": [
+          "Last Respects",
+          "Wave Crash",
+          "Aqua Jet",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": true,
+        "item": true,
+        "nature": true,
+        "moves": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "statPoints": true
+      },
+      "target": null,
+      "notes": "PLAN: Adamant Adaptability Life Orb — Last Respects / Wave Crash / Aqua Jet / Protect. SP: HP 2 / Atk 32 / Spe 32. Flip Turn over Protect = pivot flex. Scarf = later branch.\n\nBenched 2026-11-30 for Gholdengo — Water overlap with Mega Gyara / Grass hole."
+    },
+    {
+      "id": "pawmot",
+      "species": "Pawmot",
+      "dexId": 923,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Electric",
+        "Fighting"
+      ],
+      "baseStats": {
+        "hp": 70,
+        "atk": 115,
+        "def": 70,
+        "spa": 70,
+        "spd": 60,
+        "spe": 105
+      },
+      "abilities": [
+        "Volt Absorb",
+        "Natural Cure",
+        "Iron Fist"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Iron Fist",
+        "item": "",
+        "nature": "Jolly",
+        "moves": [
+          "Fake Out",
+          "Close Combat",
+          "Double Shock",
+          "Revival Blessing"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": true,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Recruited 2026-11-30. Box FO / Revival Blessing. PLAN guess (unconfirmed): Jolly Iron Fist — Fake Out / Close Combat / Double Shock / Revival Blessing. SP: HP 2 / Atk 32 / Spe 32. Protect over Blessing for safer FO pivot; Volt Absorb = Electric immunity flex; Coaching = support flex. Not on the six yet — FO plug when a slot opens (vs Kangaskhan)."
+    },
+    {
+      "id": "talonflame",
+      "species": "Talonflame",
+      "dexId": 663,
+      "nickname": "",
+      "status": "candidate",
+      "types": [
+        "Fire",
+        "Flying"
+      ],
+      "baseStats": {
+        "hp": 78,
+        "atk": 81,
+        "def": 71,
+        "spa": 74,
+        "spd": 69,
+        "spe": 126
+      },
+      "abilities": [
+        "Flame Body",
+        "Gale Wings"
+      ],
+      "mega": null,
+      "current": {
+        "ability": "Gale Wings",
+        "item": "",
+        "nature": "Jolly",
+        "moves": [
+          "",
+          "",
+          "",
+          ""
+        ],
+        "statPoints": {
+          "hp": 0,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": true,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": {
+        "item": "Focus Sash",
+        "ability": "Gale Wings",
+        "nature": "Jolly",
+        "teraType": null,
+        "moves": [
+          "Quick Guard",
+          "Flare Blitz",
+          "Dual Wingbeat",
+          "Tailwind"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "buyMegaStone": false,
+        "useTrainingTicket": false
+      },
+      "notes": "Not recruited yet. PLAN when obtained: Jolly Gale Wings Focus Sash — Quick Guard / Flare Blitz / Dual Wingbeat / Tailwind. SP: HP 2 / Atk 32 / Spe 32. Intended to replace Whim on the six later (Gale Wings prio TW + QG)."
+    },
+    {
+      "id": "gallade",
+      "species": "Gallade",
+      "dexId": 475,
+      "nickname": "",
+      "status": "owned",
+      "types": [
+        "Psychic",
+        "Fighting"
+      ],
+      "baseStats": {
+        "hp": 68,
+        "atk": 125,
+        "def": 65,
+        "spa": 65,
+        "spd": 115,
+        "spe": 80
+      },
+      "abilities": [
+        "Steadfast",
+        "Justified",
+        "Sharpness"
+      ],
+      "mega": {
+        "name": "Mega Gallade",
+        "spriteId": 10068,
+        "types": [
+          "Psychic",
+          "Fighting"
+        ],
+        "ability": "Inner Focus",
+        "baseStats": {
+          "hp": 68,
+          "atk": 165,
+          "def": 95,
+          "spa": 65,
+          "spd": 115,
+          "spe": 110
+        }
+      },
+      "current": {
+        "ability": "Sharpness",
+        "item": "",
+        "nature": "Jolly",
+        "moves": [
+          "Sacred Sword",
+          "Psycho Cut",
+          "Wide Guard",
+          "Protect"
+        ],
+        "statPoints": {
+          "hp": 2,
+          "atk": 32,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        }
+      },
+      "confirmed": {
+        "ability": false,
+        "item": true,
+        "nature": false,
+        "moves": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "statPoints": false
+      },
+      "target": null,
+      "notes": "Recruited 2026-12-01 for box. PLAN guess (unconfirmed): Jolly Sharpness — Sacred Sword / Psycho Cut / Wide Guard / Protect. SP: HP 2 / Atk 32 / Spe 32. Wide Guard blanks Rock Slide / EQ / Heat Wave. Leaf Blade / Night Slash / Trick Room = flex. Mega Inner Focus ~20%."
     }
   ],
-  "opponent": [],
+  "opponent": [
+    "Whimsicott",
+    "Sylveon",
+    "Kingambit",
+    "Charizard",
+    "Basculegion",
+    "Garchomp"
+  ],
   "battle": {
-    "step": "preview",
+    "step": "pick",
     "leads": [],
     "seen": [],
     "field": {
-      "you": [],
+      "you": [
+        "whimsicott",
+        "garchomp"
+      ],
       "them": []
     },
     "fainted": [],
@@ -968,15 +2611,36 @@
     "weather": null,
     "terrain": null,
     "mega": [],
-    "snapshots": [],
+    "snapshots": [
+      {
+        "turn": 1,
+        "field": {
+          "you": [
+            "whimsicott",
+            "garchomp"
+          ],
+          "them": []
+        },
+        "hp": {},
+        "status": {},
+        "fainted": [],
+        "weather": null,
+        "terrain": null,
+        "tailwind": 0,
+        "theirTailwind": 0,
+        "trickRoom": 0,
+        "boosts": {},
+        "mega": [],
+        "abilities": {}
+      }
+    ],
     "result": null,
     "note": "",
     "lineup": [],
     "picks": [],
     "nicknames": {},
     "abilities": {},
-    "boosts": {},
-    "camWait": true
+    "boosts": {}
   },
   "battles": [
     {
@@ -12663,6 +14327,607 @@
         "them:Rillaboom": "Grassy Surge"
       },
       "note": ""
+    },
+    {
+      "date": "2026-11-23",
+      "result": "win",
+      "score": null,
+      "plan": "Default",
+      "lineup": [
+        "tyranitar",
+        "excadrill",
+        "whimsicott",
+        "sylveon"
+      ],
+      "opponent": [
+        "Gardevoir",
+        "Dragonite",
+        "Ninetales-Alola",
+        "Indeedee-F",
+        "Lucario",
+        "Floette"
+      ],
+      "leads": [
+        "Indeedee-F",
+        "Lucario"
+      ],
+      "brought": [
+        "Indeedee-F",
+        "Lucario",
+        "Floette"
+      ],
+      "fainted": [
+        "them:Lucario",
+        "them:Floette",
+        "them:Indeedee-F"
+      ],
+      "mega": [
+        "them:Lucario"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "by": "them:Indeedee-F",
+          "move": "Protect"
+        },
+        {
+          "turn": 1,
+          "by": "you:tyranitar",
+          "move": "Knock Off",
+          "target": "them:Indeedee-F"
+        },
+        {
+          "turn": 1,
+          "by": "you:excadrill",
+          "move": "Rock Slide"
+        },
+        {
+          "turn": 2,
+          "by": "you:tyranitar",
+          "move": "Protect"
+        },
+        {
+          "turn": 2,
+          "by": "you:excadrill",
+          "move": "Earthquake",
+          "dmg": {
+            "them:Lucario": {
+              "drop": 100,
+              "left": 0
+            }
+          }
+        },
+        {
+          "turn": 2,
+          "by": "them:Indeedee-F",
+          "move": "Safeguard"
+        },
+        {
+          "turn": 3,
+          "by": "you:excadrill",
+          "move": "Iron Head",
+          "target": "them:Floette",
+          "dmg": {
+            "them:Floette": {
+              "drop": 100,
+              "left": 0
+            }
+          }
+        },
+        {
+          "turn": 3,
+          "by": "you:tyranitar",
+          "move": "Knock Off",
+          "target": "them:Indeedee-F",
+          "dmg": {
+            "them:Indeedee-F": {
+              "drop": 100,
+              "left": 0
+            }
+          }
+        }
+      ],
+      "snapshots": [
+        {
+          "turn": 1,
+          "field": {
+            "you": [
+              "tyranitar",
+              "excadrill"
+            ],
+            "them": [
+              "Indeedee-F",
+              "Lucario"
+            ]
+          },
+          "hp": {},
+          "status": {},
+          "fainted": [],
+          "weather": {
+            "kind": "sand",
+            "turns": 5
+          },
+          "terrain": {
+            "kind": "psychic",
+            "turns": 5
+          },
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [
+            "them:Lucario"
+          ],
+          "abilities": {
+            "them:Lucario": "Aura Guard"
+          }
+        },
+        {
+          "turn": 2,
+          "field": {
+            "you": [
+              "tyranitar",
+              "excadrill"
+            ],
+            "them": [
+              "Indeedee-F",
+              "Lucario"
+            ]
+          },
+          "hp": {
+            "you:tyranitar": 25
+          },
+          "status": {},
+          "fainted": [],
+          "weather": {
+            "kind": "sand",
+            "turns": 4
+          },
+          "terrain": {
+            "kind": "psychic",
+            "turns": 4
+          },
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [
+            "them:Lucario"
+          ],
+          "abilities": {
+            "them:Lucario": "Aura Guard"
+          }
+        },
+        {
+          "turn": 3,
+          "field": {
+            "you": [
+              "tyranitar",
+              "excadrill"
+            ],
+            "them": [
+              "Indeedee-F",
+              "Floette"
+            ]
+          },
+          "hp": {
+            "you:tyranitar": 25
+          },
+          "status": {},
+          "fainted": [
+            "them:Lucario"
+          ],
+          "weather": {
+            "kind": "sand",
+            "turns": 3
+          },
+          "terrain": {
+            "kind": "psychic",
+            "turns": 3
+          },
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [
+            "them:Lucario"
+          ],
+          "abilities": {
+            "them:Lucario": "Aura Guard"
+          }
+        },
+        {
+          "turn": 4,
+          "field": {
+            "you": [
+              "tyranitar",
+              "excadrill"
+            ],
+            "them": []
+          },
+          "hp": {
+            "you:tyranitar": 25
+          },
+          "status": {},
+          "fainted": [
+            "them:Lucario",
+            "them:Floette",
+            "them:Indeedee-F"
+          ],
+          "weather": {
+            "kind": "sand",
+            "turns": 2
+          },
+          "terrain": {
+            "kind": "psychic",
+            "turns": 2
+          },
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [
+            "them:Lucario"
+          ],
+          "abilities": {
+            "them:Lucario": "Aura Guard"
+          }
+        }
+      ],
+      "abilities": {
+        "them:Lucario": "Aura Guard"
+      },
+      "note": "Opponent forfeited after Lucario / Floette / Indeedee went down. Mystery fairy was Floette."
+    },
+    {
+      "date": "2026-11-23",
+      "result": "loss",
+      "score": null,
+      "plan": "Fighting heavy",
+      "lineup": [
+        "kangaskhan",
+        "arcanine",
+        "excadrill",
+        "whimsicott"
+      ],
+      "opponent": [
+        "Charizard",
+        "Venusaur",
+        "Incineroar",
+        "Toxapex",
+        "Garchomp",
+        "Annihilape"
+      ],
+      "leads": [
+        "Toxapex",
+        "Charizard"
+      ],
+      "brought": [
+        "Toxapex",
+        "Charizard",
+        "Incineroar"
+      ],
+      "fainted": [
+        "you:excadrill",
+        "you:whimsicott"
+      ],
+      "mega": [],
+      "turns": [
+        {
+          "turn": 3,
+          "by": "you:excadrill",
+          "move": "Rock Slide",
+          "planned": false,
+          "note": "blocked by Wide Guard"
+        }
+      ],
+      "snapshots": [
+        {
+          "turn": 1,
+          "field": {
+            "you": [
+              "kangaskhan",
+              "arcanine"
+            ],
+            "them": [
+              "Toxapex",
+              "Charizard"
+            ]
+          },
+          "hp": {},
+          "status": {},
+          "fainted": [],
+          "weather": {
+            "kind": "sun",
+            "turns": 5
+          },
+          "terrain": null,
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [],
+          "abilities": {}
+        },
+        {
+          "turn": 2,
+          "field": {
+            "you": [
+              "whimsicott",
+              "arcanine"
+            ],
+            "them": [
+              "Toxapex",
+              "Incineroar"
+            ]
+          },
+          "hp": {},
+          "status": {},
+          "fainted": [],
+          "weather": {
+            "kind": "sun",
+            "turns": 5
+          },
+          "terrain": null,
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [],
+          "abilities": {}
+        }
+      ],
+      "note": "Lost. Fighting heavy into Toxapex Wide Guard + Charizard sun; Excadrill blanked, Whim poisoned out. Scores preferred Tailwind/Default/Water (~20) over Fighting (~11)."
+    },
+    {
+      "date": "2026-11-23",
+      "result": "win",
+      "score": null,
+      "plan": "Default",
+      "lineup": [
+        "tyranitar",
+        "excadrill",
+        "whimsicott",
+        "sylveon"
+      ],
+      "opponent": [
+        "Greninja",
+        "Armarouge",
+        "Dragonite",
+        "Klefki",
+        "Scizor",
+        "Araquanid"
+      ],
+      "leads": [
+        "Araquanid",
+        "Greninja"
+      ],
+      "brought": [
+        "Araquanid",
+        "Greninja",
+        "Armarouge",
+        "Scizor"
+      ],
+      "fainted": [
+        "them:Araquanid",
+        "them:Greninja",
+        "them:Armarouge",
+        "you:excadrill",
+        "you:tyranitar",
+        "you:sylveon"
+      ],
+      "mega": [
+        "you:tyranitar",
+        "them:Scizor"
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "by": "you:tyranitar",
+          "move": "Rock Slide",
+          "planned": false
+        },
+        {
+          "turn": 1,
+          "by": "you:excadrill",
+          "move": "Rock Slide",
+          "planned": false
+        },
+        {
+          "turn": 1,
+          "by": "them:Greninja",
+          "move": "Water Shuriken",
+          "target": "you:excadrill",
+          "dmg": {
+            "you:excadrill": {
+              "drop": 45,
+              "left": 55
+            }
+          }
+        }
+      ],
+      "note": "Won 1v1 Whim vs Mega Scizor after Yawn; Default. Double RS KO Ara+Gren; Armarouge+Scizor; TTar/Drill died to CC; Fairy into Scizor."
+    },
+    {
+      "date": "2026-11-23",
+      "result": "loss",
+      "score": null,
+      "plan": "Fake Out lead",
+      "lineup": [
+        "kangaskhan",
+        "arcanine",
+        "tyranitar",
+        "excadrill"
+      ],
+      "opponent": [
+        "Kangaskhan",
+        "Venusaur",
+        "Aerodactyl",
+        "Blastoise",
+        "Charizard",
+        "Clefable"
+      ],
+      "leads": [],
+      "brought": [
+        "Blastoise"
+      ],
+      "fainted": [],
+      "mega": [],
+      "turns": [],
+      "note": "Loss — Mega Blastoise came in third (Water Spout / Shell Smash) and double KO’d. Fake Out lead had no Water resist (no Whim/Sylv); Excadrill especially bad into Spout. User: not a fan of Kanga/Fake Out lead style."
+    },
+    {
+      "date": "2026-11-23",
+      "result": "win",
+      "score": null,
+      "plan": "Fire / Scizor",
+      "lineup": [
+        "tyranitar",
+        "sylveon",
+        "arcanine",
+        "garchomp"
+      ],
+      "opponent": [
+        "Primarina",
+        "Scizor",
+        "Skeledirge",
+        "Gliscor",
+        "Corviknight",
+        "Pawmot"
+      ],
+      "leads": [],
+      "brought": [
+        "Pawmot"
+      ],
+      "fainted": [],
+      "mega": [],
+      "turns": [],
+      "snapshots": [
+        {
+          "turn": 1,
+          "field": {
+            "you": [
+              "tyranitar",
+              "sylveon"
+            ],
+            "them": []
+          },
+          "hp": {},
+          "status": {},
+          "fainted": [],
+          "weather": {
+            "kind": "sand",
+            "turns": 5
+          },
+          "terrain": null,
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [],
+          "abilities": {}
+        }
+      ],
+      "note": "Win (handedly). First time seeing Pawmot Revival Blessing — scary on paper, did not steal the game."
+    },
+    {
+      "date": "2026-11-24",
+      "result": null,
+      "score": null,
+      "plan": "Fire / Scizor",
+      "lineup": [
+        "tyranitar",
+        "sylveon",
+        "arcanine",
+        "garchomp"
+      ],
+      "opponent": [
+        "Spiritomb",
+        "Steelix",
+        "Rampardos",
+        "Skeledirge",
+        "Baxcalibur",
+        "Eelektross"
+      ],
+      "leads": [],
+      "brought": [],
+      "fainted": [],
+      "turns": [],
+      "snapshots": [
+        {
+          "turn": 1,
+          "field": {
+            "you": [
+              "tyranitar",
+              "sylveon"
+            ],
+            "them": []
+          },
+          "hp": {},
+          "status": {},
+          "fainted": [],
+          "weather": {
+            "kind": "sand",
+            "turns": 5
+          },
+          "terrain": null,
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [],
+          "abilities": {}
+        }
+      ],
+      "note": "we doubled up spiritomb and ko'd it before it could trick room. the rest of the way was easy. only using TT"
+    },
+    {
+      "date": "2026-12-01",
+      "result": "win",
+      "score": "4-0",
+      "plan": "Whim + Chomp Z · Just hit",
+      "lineup": [
+        "whimsicott",
+        "garchomp",
+        "gyarados",
+        "gholdengo"
+      ],
+      "opponent": [
+        "Indeedee-F",
+        "Talonflame",
+        "Sylveon",
+        "Ceruledge",
+        "Primarina",
+        "Gardevoir"
+      ],
+      "leads": [],
+      "brought": [],
+      "fainted": [],
+      "turns": [],
+      "snapshots": [
+        {
+          "turn": 1,
+          "field": {
+            "you": [
+              "whimsicott",
+              "garchomp"
+            ],
+            "them": []
+          },
+          "hp": {},
+          "status": {},
+          "fainted": [],
+          "weather": null,
+          "terrain": null,
+          "tailwind": 0,
+          "theirTailwind": 0,
+          "trickRoom": 0,
+          "boosts": {},
+          "mega": [],
+          "abilities": {}
+        }
+      ],
+      "note": "lead talonflame gardevoir\n\ni went tailwind and switched chomp for gyar\n\nflare blitz and hyper voice knocked out whim but gyar survived\n\nnext move i sent out ghold. thought they would protect and was scared of flare blitz so i protected. I was right we both protected. killed talon with waterfall\n\nthen came out primarina - knocked out gardevoir with make it rain and they forfeited"
     }
   ]
 }

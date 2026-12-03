@@ -8,7 +8,7 @@ import {
   fitTone, metaThreatNames, buildMatrix, matrixEqual,
 } from './matrix.js';
 import { matchCores } from './cores.js';
-import { typeMatchups, typeNote, speedError, scoreSpeedRound } from './learn.js';
+import { typeGrid, typeWhy, speedError, scoreSpeedRound } from './learn.js';
 import { parseClause } from './quicklog.js';
 import { nickLike } from './ocrlog.js';
 import { nickOdds, pickNick } from './nicknames.js';
@@ -77,6 +77,7 @@ const state = {
   btMoveInfo: null, // { tag, move }: the move whose damage panel is open on the Battle page
   btAbility: null, // { tag, kind: ability | item, name }: the ability or item whose description is open on a field card
   movePop: null, // { name, x, y }: floating move description (Learn, team sheet, opp cards, …)
+  typePop: null, // { type, x, y }: why that type sits where it does in the Learn → Types grid
   btReplay: null, // { from: index into battles, turn }: a saved battle shown on the Battle page as it was at that turn
   // unsaved: camera notes logged here since the last save (re-applied if the save is refused, since they're claimed).
   camera: { live: false, notes: [], ask: null, failed: [], busy: false, unsaved: [] },
@@ -97,14 +98,9 @@ const state = {
     megaAbChoices: null, megaAbGuess: null, megaAbAnswer: null,
     finished: false,
   },
-  typeLookup: 'Fire', // type shown in Learn → Types → Look up
-  typeView: 'lookup', // lookup | quiz
-  typeQuiz: {
-    current: null, marks: {}, // type → '' | 'se' | 'nve'
-    answer: null, recent: [], right: 0, total: 0, streak: 0,
-  },
+  typeLookup: ['Fire'], // types picked in Learn → Types → Look up (1–3)
   moveQuiz: {
-    fields: { type: true, cat: true, power: true, accuracy: false, effect: false },
+    fields: { type: true, cat: true, power: true, accuracy: false, priority: false, effect: false },
     current: null, // { name, info, choices }
     guess: {},
     answer: null,
@@ -121,6 +117,8 @@ const state = {
     answer: null,
     recent: [],
     right: 0, total: 0, streak: 0,
+    sel: null, // the Pokémon picked up by tapping (placed on the next tapped slot)
+    orderRight: 0, // rounds whose order came out fully right
     errSum: 0, best: null, // total absolute error across rounds (Speed points) and the lowest one this session
   },
 };
@@ -1830,9 +1828,9 @@ const MOVE_TARGET = {
   'specific-move': 'Varies',
 };
 
-function toggleMovePop(name, el) {
+function toggleMovePop(name, el, kind = 'move') {
   if (!name) return;
-  if (state.movePop?.name === name) {
+  if (state.movePop?.name === name && (state.movePop.kind ?? 'move') === kind) {
     state.movePop = null;
     return;
   }
@@ -1840,18 +1838,61 @@ function toggleMovePop(name, el) {
   const w = Math.min(320, window.innerWidth - 16);
   state.movePop = {
     name,
+    kind,
     x: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)),
     y: Math.min(r.bottom + 8, window.innerHeight - 12),
   };
 }
 
+function toggleTypePop(type, el) {
+  if (!type) return;
+  if (state.typePop?.type === type) {
+    state.typePop = null;
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const w = Math.min(320, window.innerWidth - 16);
+  state.typePop = {
+    type,
+    x: Math.max(8, Math.min(r.left - 8, window.innerWidth - w - 8)),
+    y: Math.min(r.bottom + 8, window.innerHeight - 12),
+  };
+}
+
+// One explanation per icon, even though it has an offense and a defense side: the most striking relation that agrees
+// with the cell it sits in (see typeWhy in learn.js).
+function typePopHtml() {
+  const pop = state.typePop;
+  if (!pop || state.page !== 'learn' || state.learnTab !== 'types') return '';
+  const picked = state.typeLookup;
+  const name = picked.join(' / ');
+  const why = typeWhy(picked, pop.type);
+  const sentence = (x) => `${x.charAt(0).toUpperCase()}${x.slice(1)}.`;
+  const body = why.pick ? `
+      <p class="tl-pop-pair">${typeChip(why.pick.atk)}<i>hits</i>${typeChip(why.pick.def)}<b>${why.pick.mult}</b></p>
+      <p class="move-pop-effect">${esc(sentence(why.pick.note))}</p>
+      ${why.pick.also.length ? `<p class="muted tl-pop-also">Same against ${why.pick.also.map((t) => esc(t)).join(' and ')}.</p>` : ''}`
+    : '<p class="move-pop-effect muted">Neutral both ways, nothing special to remember.</p>';
+  return `
+    <div class="move-pop type-pop" style="left:${pop.x}px;top:${pop.y}px;--c:${TYPE_COLORS[pop.type]}" role="dialog" aria-label="${esc(pop.type)}">
+      <div class="move-pop-head">
+        ${typeIcon(pop.type, 'ticon-lg')}
+        <b>${esc(pop.type)}</b>
+        <button type="button" class="x" data-type-pop-close title="Close">×</button>
+      </div>
+      <div class="move-pop-facts"><span>Hits ${esc(name)}: <b>${why.into}</b></span><i>·</i><span>${esc(name)} hits it: <b>${why.out}</b></span></div>
+      ${body}
+    </div>`;
+}
+
 function movePopHtml() {
   const pop = state.movePop;
   if (!pop) return '';
-  const raw = lookup('move', pop.name);
+  const kind = pop.kind ?? 'move';
+  const raw = lookup(kind, pop.name);
   const info = ready(raw);
-  const type = info?.type;
-  const facts = info ? [
+  const type = kind === 'move' ? info?.type : null;
+  const facts = info && kind === 'move' ? [
     type ? typeChip(type) : '',
     `<span class="mv-cat">${categoryIcon(info.cls)}${cap(info.cls)}</span>`,
     info.power != null ? `${info.power} power` : '— power',
@@ -1862,7 +1903,7 @@ function movePopHtml() {
   ].filter(Boolean) : [];
   const body = raw === 'pending' ? '<p class="muted">Loading…</p>'
     : info ? `<p class="move-pop-effect">${esc(info.effect || 'No description.')}</p>`
-      : '<p class="muted">No data for this move.</p>';
+      : `<p class="muted">No data for this ${kind}.</p>`;
   return `
     <div class="move-pop" style="left:${pop.x}px;top:${pop.y}px;--c:${type ? TYPE_COLORS[type] : 'var(--border)'}" role="dialog" aria-label="${esc(pop.name)}">
       <div class="move-pop-head">
@@ -4988,17 +5029,12 @@ function answerMoves() {
   continueMetaQuiz();
 }
 
-// ---------- Type chart quiz ----------
+// ---------- Learn quiz storage ----------
 
-const TYPE_QUIZ_KEY = 'learn:types';
 const MOVE_QUIZ_KEY = 'learn:moves';
 const SPEED_QUIZ_KEY = 'learn:speeds';
 const MOVE_FIELDS_KEY = 'learn:moveFields';
 
-const typeQuizStats = () => {
-  try { return JSON.parse(localStorage.getItem(TYPE_QUIZ_KEY)) ?? {}; }
-  catch { return {}; }
-};
 const moveQuizStats = () => {
   try { return JSON.parse(localStorage.getItem(MOVE_QUIZ_KEY)) ?? {}; }
   catch { return {}; }
@@ -5010,58 +5046,6 @@ const loadMoveFields = () => {
   } catch { /* ignore */ }
 };
 loadMoveFields();
-
-const chartOffense = (atk) => ({
-  se: [...(CHART[atk]?.se ?? [])],
-  nve: [...(CHART[atk]?.nve ?? []), ...(CHART[atk]?.immune ?? [])],
-});
-
-function typeQuizWeight(t, stats) {
-  const st = stats[t];
-  if (!st) return 4;
-  if (st.streak >= 3) return 0.3;
-  const miss = (st.seen - st.right) / Math.max(1, st.seen);
-  return 1 + 3 * miss + (st.streak ? 0 : 1.2);
-}
-
-function nextTypeQuestion() {
-  const q = state.typeQuiz;
-  const stats = typeQuizStats();
-  const candidates = TYPES.filter((t) => !q.recent.includes(t));
-  const weights = candidates.map((t) => typeQuizWeight(t, stats));
-  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
-  const pick = candidates.find((_, i) => (r -= weights[i]) <= 0) ?? candidates[0];
-  q.current = pick;
-  q.marks = Object.fromEntries(TYPES.map((t) => [t, '']));
-  q.answer = null;
-  q.recent = [...q.recent, pick].slice(-6);
-}
-
-function cycleTypeMark(t) {
-  const q = state.typeQuiz;
-  if (!q.current || q.answer || t === q.current) return;
-  const order = ['', 'se', 'nve'];
-  const i = order.indexOf(q.marks[t] || '');
-  q.marks[t] = order[(i + 1) % order.length];
-}
-
-function checkTypeQuiz() {
-  const q = state.typeQuiz;
-  if (!q.current || q.answer) return;
-  const truth = chartOffense(q.current);
-  const seGot = TYPES.filter((t) => q.marks[t] === 'se');
-  const nveGot = TYPES.filter((t) => q.marks[t] === 'nve');
-  const same = (a, b) => a.length === b.length && a.every((t) => b.includes(t));
-  const correct = same(seGot, truth.se) && same(nveGot, truth.nve);
-  q.answer = { correct, se: truth.se, nve: truth.nve, seGot, nveGot };
-  q.total++;
-  if (correct) { q.right++; q.streak++; } else q.streak = 0;
-  const stats = typeQuizStats();
-  const st = (stats[q.current] ??= { seen: 0, right: 0, streak: 0 });
-  st.seen++;
-  if (correct) { st.right++; st.streak++; } else st.streak = 0;
-  localStorage.setItem(TYPE_QUIZ_KEY, JSON.stringify(stats));
-}
 
 // ---------- Move trivia quiz ----------
 
@@ -5117,6 +5101,10 @@ function buildMoveChoices(meta, info, pool) {
   const accTrue = info.accuracy;
   const accPool = [null, 70, 80, 85, 90, 95, 100];
   const accOpts = shuffle([accTrue, ...shuffle(accPool.filter((a) => a !== accTrue)).slice(0, 3)]);
+  // Real priorities run -7 (Trick Room) to +5 (Helping Hand); wrong answers are the nearest ones.
+  const prioTrue = info.priority ?? 0;
+  const prioPool = [-7, -6, -5, -4, -3, -1, 0, 1, 2, 3, 4, 5].filter((p) => p !== prioTrue);
+  const prioOpts = [prioTrue, ...shuffle(prioPool).sort((a, b) => Math.abs(a - prioTrue) - Math.abs(b - prioTrue)).slice(0, 3)].sort((a, b) => b - a);
   const effects = [];
   for (const m of pool) {
     const i = ready(lookup('move', m.name));
@@ -5124,7 +5112,7 @@ function buildMoveChoices(meta, info, pool) {
     if (effects.length >= 12) break;
   }
   const effectOpts = shuffle([info.effect, ...shuffle(effects).slice(0, 3)].filter(Boolean));
-  return { typeOpts, catOpts, powerOpts, accOpts, effectOpts };
+  return { typeOpts, catOpts, powerOpts, accOpts, prioOpts, effectOpts };
 }
 
 function checkMoveQuiz() {
@@ -5138,6 +5126,7 @@ function checkMoveQuiz() {
   if (f.cat) parts.push(g.cat === info.cls);
   if (f.power) parts.push((g.power ?? null) === (info.power ?? null));
   if (f.accuracy) parts.push((g.accuracy ?? null) === (info.accuracy ?? null));
+  if (f.priority) parts.push((g.priority ?? 0) === (info.priority ?? 0));
   if (f.effect) parts.push(g.effect === info.effect);
   if (!parts.length) return;
   const correct = parts.every(Boolean);
@@ -5246,30 +5235,66 @@ function nextSpeedQuestion() {
   q.mons = round.mons;
   q.speeds = round.speeds;
   q.guess = {};
+  q.sel = null;
   q.answer = null;
   q.recent = [...q.recent, ...round.mons.map((m) => m.name)].slice(-18);
 }
 
-function setSpeedGuess(name, spe) {
+// Put a Pokémon on a slot of the ladder; whoever was there swaps into its old slot (or back to the tray).
+function placeSpeed(name, spe) {
   const q = state.speedQuiz;
   if (!q.mons || q.answer) return;
-  // Clear whoever already held this Spe.
-  for (const [n, v] of Object.entries(q.guess)) {
-    if (v === spe) delete q.guess[n];
+  const prev = q.guess[name];
+  const occupant = Object.keys(q.guess).find((n) => q.guess[n] === spe && n !== name);
+  if (occupant) {
+    if (prev != null) q.guess[occupant] = prev;
+    else delete q.guess[occupant];
   }
-  if (q.guess[name] === spe) delete q.guess[name];
-  else q.guess[name] = spe;
+  q.guess[name] = spe;
 }
 
-const speedAcceptable = (mon, spe) => spe != null && speedError(mon, spe, state.speedQuiz.mode) === 0;
+function unplaceSpeed(name) {
+  const q = state.speedQuiz;
+  if (!q.mons || q.answer) return;
+  delete q.guess[name];
+}
 
-// Scored by total absolute error in Speed points (0 = perfect); right/streak still mean "error 0".
+// Tap fallback for drag and drop: tap a Pokémon, then the slot (or the tray to take it back).
+function tapSpeedCard(name) {
+  const q = state.speedQuiz;
+  if (q.answer) return;
+  q.sel = q.sel === name ? null : name;
+}
+
+function tapSpeedSlot(spe) {
+  const q = state.speedQuiz;
+  if (q.answer) return;
+  if (q.sel) {
+    placeSpeed(q.sel, spe);
+    q.sel = null;
+    return;
+  }
+  const holder = Object.keys(q.guess).find((n) => q.guess[n] === spe);
+  if (holder) q.sel = holder;
+}
+
+function tapSpeedTray() {
+  const q = state.speedQuiz;
+  if (q.answer || !q.sel) return;
+  unplaceSpeed(q.sel);
+  q.sel = null;
+}
+
+
+// Scored on the order of the ladder and on total absolute error in Speed points (0 = perfect); right/streak still mean "error 0".
 function checkSpeedQuiz() {
   const q = state.speedQuiz;
   if (!q.mons || q.answer) return;
   if (q.mons.some((m) => q.guess[m.name] == null)) return;
-  const { rows, total, hit, perfect: correct } = scoreSpeedRound(q.mons, q.guess, q.mode);
-  q.answer = { correct, hit, rows, total };
+  const { rows, total, hit, perfect: correct, order } = scoreSpeedRound(q.mons, q.guess, q.mode);
+  q.answer = { correct, hit, rows, total, order };
+  q.sel = null;
+  if (order.ordered) q.orderRight = (q.orderRight ?? 0) + 1;
   q.total++;
   q.errSum = (q.errSum ?? 0) + total;
   q.best = q.best == null ? total : Math.min(q.best, total);
@@ -5303,7 +5328,8 @@ function learnMetaPage() {
   const pickingMegaAb = a && q.megaTypeAnswer && q.megaAbChoices && !q.megaAbAnswer;
   const done = !!q.finished;
   const seg = (key, val, label) => `<button class="${q[key] === val ? 'on' : ''}" data-quiz-${key}="${val}">${label}</button>`;
-  const choiceOpt = (list, picked, truth, dataAttr, encode = (x) => x) => `
+  // infoKind: 'ability' adds an (i) after each choice that opens what the ability does, so you can guess better.
+  const choiceOpt = (list, picked, truth, dataAttr, encode = (x) => x, infoKind = '') => `
     <div class="quiz-options">${list.map((o, i) => {
       let state_ = '';
       if (picked != null) {
@@ -5311,7 +5337,7 @@ function learnMetaPage() {
         const sel = encode(o) === encode(picked);
         state_ = ok ? 'right' : sel ? 'wrong' : 'dim';
       }
-      return `<button class="quiz-opt ${state_}" data-${dataAttr}="${esc(encode(o))}" ${picked != null ? 'disabled' : ''}><kbd>${i + 1}</kbd> ${esc(typeof o === 'string' ? o : encode(o))}</button>`;
+      return `<button class="quiz-opt ${state_}" data-${dataAttr}="${esc(encode(o))}" ${picked != null ? 'disabled' : ''}><kbd>${i + 1}</kbd> <span>${esc(typeof o === 'string' ? o : encode(o))}</span>${infoKind ? `<i class="move-i" data-${infoKind}-info="${esc(encode(o))}" title="What it does">i</i>` : ''}</button>`;
     }).join('')}</div>`;
   const nameAsk = q.mode === 'choice'
     ? `<div class="quiz-options">${q.options.map((o, i) => {
@@ -5356,12 +5382,12 @@ function learnMetaPage() {
   const abilityAsk = pickingAbility ? `
     <div class="quiz-moves-ask">
       <div class="quiz-moves-prompt">Usual ability? <span class="muted">${Math.round(s.abilities[0]?.pct ?? 0)}%+ on ladder</span></div>
-      ${choiceOpt(q.abilityChoices, null, null, 'quiz-ability')}
+      ${choiceOpt(q.abilityChoices, null, null, 'quiz-ability', (x) => x, 'ability')}
     </div>` : '';
   const abilityReveal = q.abilityAnswer ? `
     <div class="quiz-result ${q.abilityAnswer.correct ? 'ok' : 'bad'}">
       <div class="quiz-verdict">${q.abilityAnswer.correct ? 'Ability right' : `Ability: <b>${esc(q.abilityAnswer.truth)}</b>`}</div>
-      ${choiceOpt(q.abilityChoices, q.abilityGuess, q.abilityAnswer.truth, 'quiz-ability')}
+      ${choiceOpt(q.abilityChoices, q.abilityGuess, q.abilityAnswer.truth, 'quiz-ability', (x) => x, 'ability')}
     </div>` : '';
   const megaLabel = q.mega ? (q.mega.name?.replace(/^.*?-/, 'Mega ') || 'Mega') : '';
   const megaTypeAsk = pickingMegaType ? `
@@ -5377,12 +5403,12 @@ function learnMetaPage() {
   const megaAbAsk = pickingMegaAb ? `
     <div class="quiz-moves-ask">
       <div class="quiz-moves-prompt">${esc(megaLabel)} ability?</div>
-      ${choiceOpt(q.megaAbChoices, null, null, 'quiz-mega-ab')}
+      ${choiceOpt(q.megaAbChoices, null, null, 'quiz-mega-ab', (x) => x, 'ability')}
     </div>` : '';
   const megaAbReveal = q.megaAbAnswer ? `
     <div class="quiz-result ${q.megaAbAnswer.correct ? 'ok' : 'bad'}">
       <div class="quiz-verdict">${q.megaAbAnswer.correct ? 'Mega ability right' : `Mega ability: <b>${esc(q.megaAbAnswer.truth)}</b>`}</div>
-      ${choiceOpt(q.megaAbChoices, q.megaAbGuess, q.megaAbAnswer.truth, 'quiz-mega-ab')}
+      ${choiceOpt(q.megaAbChoices, q.megaAbGuess, q.megaAbAnswer.truth, 'quiz-mega-ab', (x) => x, 'ability')}
     </div>` : '';
   const facts = done ? `
     <div class="quiz-facts">
@@ -5431,122 +5457,31 @@ function learnMetaPage() {
       </section>` : ''}`;
 }
 
-// Learn → Types: look one up (default) or quiz yourself.
+// Learn → Types: pick up to three types and see the whole chart for them in one grid.
 function learnTypesPage() {
-  const seg = (val, label) => `<button class="${state.typeView === val ? 'on' : ''}" data-tl-view="${val}">${label}</button>`;
-  return `
-    <div class="quiz-bar tl-views"><div class="seg">${seg('lookup', 'Look up')}${seg('quiz', 'Quiz')}</div></div>
-    ${state.typeView === 'quiz' ? learnTypeQuizPage() : learnTypeLookupPage()}`;
-}
-
-function learnTypeLookupPage() {
-  const t = TYPES.includes(state.typeLookup) ? state.typeLookup : TYPES[0];
-  const { offense, defense } = typeMatchups(t);
+  const picked = (state.typeLookup ?? []).filter((t) => TYPES.includes(t)).slice(0, 3);
+  if (!picked.length) picked.push('Fire');
+  const grid = typeGrid(picked);
+  const name = picked.join(' / ');
   const picker = TYPES.map((x) => `
-    <button type="button" class="tq-chip tl-pick ${x === t ? 'on' : ''}" data-tl-type="${x}" style="--c:${TYPE_COLORS[x]}">${typeIcon(x)}<span>${x}</span></button>`).join('');
-  const chips = (list) => list.length ? list.map((x) => typeChip(x)).join('') : '<span class="muted">none</span>';
-  const group = (cls, mult, label, list) => `
-    <div class="tl-group ${cls}"><div class="tl-mult"><b>${mult}</b><span>${label}</span></div><div class="tl-chips">${chips(list)}</div></div>`;
-  // Collapsible "why": one hook per pair, offense and defense share the same notes.
-  const noteRows = (pairs) => pairs.map(([atk, def, tone]) => `
-    <li class="tl-note ${tone}"><span class="tl-pair">${typeChip(atk)}<i>→</i>${typeChip(def)}</span><span>${esc(typeNote(atk, def))}</span></li>`).join('');
-  const open = (key) => (state.detailsOpen[key] ? ' open' : '');
-  const offPairs = [
-    ...offense.se.map((d) => [t, d, 'se']),
-    ...offense.nve.map((d) => [t, d, 'nve']),
-    ...offense.immune.map((d) => [t, d, 'zero']),
-  ];
-  const defPairs = [
-    ...defense.weak.map((a) => [a, t, 'se']),
-    ...defense.resist.map((a) => [a, t, 'nve']),
-    ...defense.immune.map((a) => [a, t, 'zero']),
-  ];
-  return `
-    <p class="muted learn-blurb">Pick a type to see what it hits and what hits it. Neutral matchups aren't listed. (Dual types multiply the two: 2× and 2× is 4×, 2× and ½× cancels out.)</p>
-    <section class="card">
-      <div class="tl-picker">${picker}</div>
-    </section>
-    <div class="tl-cols">
-      <section class="card tl-card">
-        <h3>${typeIcon(t)} ${t} <span class="muted">attacking</span></h3>
-        ${group('se', '2×', 'super effective into', offense.se)}
-        ${group('nve', '½×', 'not very effective into', offense.nve)}
-        ${group('zero', '0×', 'no effect on', offense.immune)}
-        <details class="tl-why" data-details-key="tl-off-${t}"${open(`tl-off-${t}`)}>
-          <summary>How to remember it</summary>
-          <ul>${noteRows(offPairs)}</ul>
-        </details>
-      </section>
-      <section class="card tl-card">
-        <h3>${typeIcon(t)} ${t} <span class="muted">defending</span></h3>
-        ${group('se', '2×', 'takes super effective from', defense.weak)}
-        ${group('nve', '½×', 'resists', defense.resist)}
-        ${group('zero', '0×', 'immune to', defense.immune)}
-        <details class="tl-why" data-details-key="tl-def-${t}"${open(`tl-def-${t}`)}>
-          <summary>How to remember it</summary>
-          <ul>${noteRows(defPairs)}</ul>
-        </details>
-      </section>
-    </div>`;
-}
-
-function learnTypeQuizPage() {
-  const q = state.typeQuiz;
-  if (!q.current) nextTypeQuestion();
-  const atk = q.current;
-  const stats = typeQuizStats();
-  const learned = TYPES.filter((t) => stats[t]?.streak >= 3).length;
-  const board = TYPES.map((t) => {
-    const st = stats[t];
-    const pct = st?.seen ? Math.round(100 * st.right / st.seen) : null;
-    return `<div class="tq-board-cell" style="--c:${TYPE_COLORS[t]}" title="${st ? `${st.right}/${st.seen}` : 'unseen'}">
-      ${typeIcon(t)}<span>${t}</span><small>${pct == null ? '—' : `${pct}%`}${st?.streak >= 3 ? ' ✓' : ''}</small>
-    </div>`;
-  }).join('');
-  const markCls = (t) => {
-    if (q.answer) {
-      const truth = chartOffense(atk);
-      const want = truth.se.includes(t) ? 'se' : truth.nve.includes(t) ? 'nve' : '';
-      const got = q.marks[t] || '';
-      if (want && got === want) return `mark-${want} right`;
-      if (got && got !== want) return `mark-${got} wrong`;
-      if (want && !got) return `mark-${want} missed`;
-      return 'dim';
-    }
-    return q.marks[t] ? `mark-${q.marks[t]}` : '';
+    <button type="button" class="tq-chip tl-pick ${picked.includes(x) ? 'on' : ''}" data-tl-type="${x}" style="--c:${TYPE_COLORS[x]}">${typeIcon(x)}<span>${x}</span></button>`).join('');
+  const ti = ({ type, badge, offBadge }) => {
+    const tip = [badge ? `they hit ${name} ${badge}` : '', offBadge ? `${name} can't hit it (${offBadge})` : ''].filter(Boolean).join(', ');
+    return `<button type="button" class="ti ${state.typePop?.type === type ? 'sel' : ''}" data-tl-why="${type}" style="--c:${TYPE_COLORS[type]}" title="${esc(type)}${tip ? `: ${esc(tip)}` : ''}"><img src="/icons/types/${type.toLowerCase()}.svg" alt="${esc(type)}">${badge ? `<b class="bd">${badge}</b>` : ''}${offBadge ? `<b class="bd off">${offBadge}</b>` : ''}</button>`;
   };
-  const grid = TYPES.filter((t) => t !== atk).map((t) => `
-    <button type="button" class="tq-chip ${markCls(t)}" data-tq-mark="${t}" ${q.answer ? 'disabled' : ''} style="--c:${TYPE_COLORS[t]}">
-      ${typeIcon(t)}<span>${t}</span>
-    </button>`).join('');
-  const result = q.answer ? `
-    <div class="quiz-result ${q.answer.correct ? 'ok' : 'bad'}">
-      <div class="quiz-verdict">${q.answer.correct ? 'Perfect chart!' : 'Not quite — green = right, red = wrong, outline = missed'}</div>
-      <p class="hint"><b>SE:</b> ${q.answer.se.map((t) => esc(t)).join(', ') || 'none'} · <b>Resist / immune:</b> ${q.answer.nve.map((t) => esc(t)).join(', ') || 'none'}</p>
-      <button class="primary" data-tq-next>Next <kbd>Enter</kbd></button>
-    </div>` : `<button class="primary" data-tq-check>Check</button>`;
+  const ROW = { weak: 'They hit<br>me hard', even: 'They hit<br>me normal', resist: 'They hit<br>me weak' };
+  const COL = { resist: 'I hit<br>weak', even: 'I hit<br>normal', strong: 'I hit<br>hard' };
+  const body = grid.rows.map((r) => `
+    <div class="tg-lab">${ROW[r]}</div>
+    ${grid.cols.map((c) => `<div class="tg-cell ${grid.tone(r, c)}">${grid.cells[r][c].map(ti).join('')}</div>`).join('')}`).join('');
+  const foot = `<div></div>${grid.cols.map((c) => `<div class="tg-lab col">${COL[c]}</div>`).join('')}`;
   return `
-    <p class="muted learn-blurb">Tap a type to cycle: blank → super-effective → resists / immune. Unseen and low-scoring types come up first.</p>
-    <div class="quiz-bar">
-      <div class="quiz-score">
-        <span><b>${q.right}</b>/${q.total} this session</span>
-        <span>Streak <b>${q.streak}</b></span>
-        <span>Solid <b>${learned}</b>/18 <small class="muted">(3 right in a row)</small></span>
-      </div>
-      <button class="small" data-action="reset-type-quiz">Reset types</button>
-    </div>
-    <section class="card">
-      <div class="tq-prompt">
-        <span class="tq-atk" style="--c:${TYPE_COLORS[atk]}">${typeIcon(atk, 'ticon-lg')}<b>${atk}</b></span>
-        <span>attacks — mark what it hits hard, and what shrugs it off</span>
-      </div>
-      <div class="tq-legend"><span class="tq-leg se">SE</span><span class="tq-leg nve">Resist / immune</span></div>
-      <div class="tq-grid">${grid}</div>
-      ${result}
-    </section>
-    <section class="card">
-      <h3>Scoreboard</h3>
-      <div class="tq-board">${board}</div>
+    <p class="muted learn-blurb">Tap up to 3 types (a dual type, or a move or ability that adds one). Each type below sits where it lands for ${esc(name)}${picked.length > 1 ? ': “I hit” is the best of its types' : ''}. Tap an icon for why.</p>
+    <section class="card"><div class="tl-picker">${picker}</div></section>
+    <section class="card tg-card">
+      <h3 class="tg-title">${picked.map((t) => typeIcon(t)).join('')} ${esc(name)}</h3>
+      <div class="tg" style="--n:${grid.cols.length}">${body}${foot}</div>
+      <p class="tg-legend"><b class="bd">4×</b> their hit on ${esc(name)} when it's 4×, ¼× or 0× · <b class="bd off">0×</b> ${picked.length > 1 ? 'none of your types can hit it' : 'you can’t hit it'}</p>
     </section>`;
 }
 
@@ -5567,7 +5502,7 @@ function learnMovesPage() {
   if (!q.current.info || !q.choices) {
     return `
       <p class="muted learn-blurb">Guess facts about a move. Toggle what to test below.</p>
-      <div class="mq-fields">${toggle('type', 'Type')}${toggle('cat', 'Physical / Special / Status')}${toggle('power', 'Power')}${toggle('accuracy', 'Accuracy')}${toggle('effect', 'Effect')}</div>
+      <div class="mq-fields">${toggle('type', 'Type')}${toggle('cat', 'Physical / Special / Status')}${toggle('power', 'Power')}${toggle('accuracy', 'Accuracy')}${toggle('priority', 'Priority')}${toggle('effect', 'Effect')}</div>
       <section class="card"><p class="muted">Loading <b>${esc(q.current.name)}</b>…</p></section>`;
   }
   const info = q.current.info;
@@ -5581,6 +5516,7 @@ function learnMovesPage() {
       const truth = field === 'cat' ? info.cls
         : field === 'power' ? (info.power ?? null)
           : field === 'accuracy' ? (info.accuracy ?? null)
+            : field === 'priority' ? (info.priority ?? 0)
             : field === 'type' ? info.type
               : info.effect;
       const ok = (val ?? null) === (truth ?? null);
@@ -5596,21 +5532,22 @@ function learnMovesPage() {
   if (f.cat) sections.push(`<div class="mq-block"><h4>Category</h4><div class="mq-opts">${c.catOpts.map((cat) => optBtn('cat', cat, `${categoryIcon(cat)} ${cap(cat)}`)).join('')}</div></div>`);
   if (f.power) sections.push(`<div class="mq-block"><h4>Power</h4><div class="mq-opts">${c.powerOpts.map((p) => optBtn('power', p, p == null ? '—' : String(p))).join('')}</div></div>`);
   if (f.accuracy) sections.push(`<div class="mq-block"><h4>Accuracy</h4><div class="mq-opts">${c.accOpts.map((a) => optBtn('accuracy', a, a == null ? '—' : `${a}%`)).join('')}</div></div>`);
+  if (f.priority) sections.push(`<div class="mq-block"><h4>Priority</h4><div class="mq-opts">${c.prioOpts.map((p) => optBtn('priority', p, p > 0 ? `+${p}` : p < 0 ? `−${-p}` : '0')).join('')}</div></div>`);
   if (f.effect) sections.push(`<div class="mq-block"><h4>Effect</h4><div class="mq-opts mq-effects">${c.effectOpts.map((ef) => optBtn('effect', ef, esc(ef))).join('')}</div></div>`);
-  const needed = ['type', 'cat', 'power', 'accuracy', 'effect'].filter((k) => f[k]);
+  const needed = ['type', 'cat', 'power', 'accuracy', 'priority', 'effect'].filter((k) => f[k]);
   const readyGuess = needed.every((k) => Object.prototype.hasOwnProperty.call(g, k));
   const stats = moveQuizStats();
   const learned = Object.values(stats).filter((st) => st.streak >= 3).length;
   const result = q.answer ? `
     <div class="quiz-result ${q.answer.correct ? 'ok' : 'bad'}">
       <div class="quiz-verdict">${q.answer.correct ? 'Nailed it!' : 'Miss — correct answers highlighted'}</div>
-      <p class="hint">${typeChip(info.type)} ${categoryIcon(info.cls)}${cap(info.cls)} · ${info.power ?? '—'} power · ${info.accuracy != null ? `${info.accuracy}%` : '—'} acc</p>
+      <p class="hint">${typeChip(info.type)} ${categoryIcon(info.cls)}${cap(info.cls)} · ${info.power ?? '—'} power · ${info.accuracy != null ? `${info.accuracy}%` : '—'} acc${info.priority ? ` · ${info.priority > 0 ? '+' : '−'}${Math.abs(info.priority)} priority` : ''}</p>
       <p class="move-pop-effect">${esc(info.effect || '')}</p>
       <button class="primary" data-mq-next>Next <kbd>Enter</kbd></button>
     </div>` : `<button class="primary" data-mq-check ${readyGuess && needed.length ? '' : 'disabled'}>Check</button>`;
   return `
     <p class="muted learn-blurb">Guess the facts you care about. Low scores and new moves show up more.</p>
-    <div class="mq-fields">${toggle('type', 'Type')}${toggle('cat', 'Phys / Spec / Status')}${toggle('power', 'Power')}${toggle('accuracy', 'Accuracy')}${toggle('effect', 'Effect')}</div>
+    <div class="mq-fields">${toggle('type', 'Type')}${toggle('cat', 'Phys / Spec / Status')}${toggle('power', 'Power')}${toggle('accuracy', 'Accuracy')}${toggle('priority', 'Priority')}${toggle('effect', 'Effect')}</div>
     <div class="quiz-bar">
       <div class="quiz-score">
         <span><b>${q.right}</b>/${q.total}</span>
@@ -5633,54 +5570,38 @@ function learnSpeedsPage() {
   const stats = speedQuizStats();
   const pool = speedPool();
   const learned = pool.filter((s) => stats[toId(s.name)]?.streak >= 3).length;
-  const taken = new Set(Object.values(q.guess));
   const seg = (key, val, label) => `<button class="${q[key] === val ? 'on' : ''}" data-sq-${key}="${val}">${label}</button>`;
   const allGuessed = q.mons.every((m) => q.guess[m.name] != null);
-  const rows = q.mons.map((m) => {
-    const got = q.guess[m.name];
-    let rowCls = '';
-    if (q.answer) {
-      const r = q.answer.rows.find((x) => x.name === m.name);
-      rowCls = r?.ok ? 'ok' : 'bad';
-    }
-    const chips = q.speeds.map((spe) => {
-      const selected = got === spe;
-      let cls = selected ? 'on' : '';
-      if (q.answer) {
-        const okHere = speedAcceptable(m, spe);
-        if (okHere && selected) cls = 'right';
-        else if (selected) cls = 'wrong';
-        else if (okHere) cls = 'missed';
-        else cls = 'dim';
-      } else if (!selected && taken.has(spe)) {
-        cls = 'taken';
-      }
-      const band = spe === m.bands.typical ? 'typical'
-        : spe === m.bands.fast ? 'fast'
-          : spe === m.bands.slow ? 'slow' : '';
-      const tip = q.answer
-        ? `${m.name}: slow ${m.bands.slow} · typical ${m.bands.typical} · fast ${m.bands.fast}`
-        : `Spe ${spe}`;
-      return `<button type="button" class="sq-spe ${cls}" data-sq-mon="${esc(m.name)}" data-sq-spe="${spe}" ${q.answer ? 'disabled' : ''} title="${esc(tip)}">${spe}${q.answer && band && (selected || speedAcceptable(m, spe)) ? `<small>${band}</small>` : ''}</button>`;
-    }).join('');
-    const ans = q.answer?.rows.find((x) => x.name === m.name);
-    const errLabel = !ans ? ''
-      : ans.err === 0 ? '<b class="sq-err ok">exact</b>'
-        : `<b class="sq-err">off by ${ans.err}</b>${ans.diff == null ? '' : ` <span class="muted">(guessed ${ans.diff > 0 ? 'too fast' : 'too slow'}${q.mode === 'any' ? ' for every common Spe' : ''})</span>`}`;
-    const reveal = q.answer
-      ? `<span class="sq-range muted">${errLabel} · slow ${m.bands.slow} · <b>typical ${m.bands.typical}</b> · fast ${m.bands.fast}</span>`
-      : '';
+  // Pokémon cards are dragged (pointer events, see the sqDrag block below) or tapped; once checked they're plain.
+  const card = (m, extra = '') => `
+    <div class="sq-mon-card ${q.sel === m.name ? 'sel' : ''} ${extra}" title="${esc(`${m.name}: slow ${m.bands.slow} · typical ${m.bands.typical} · fast ${m.bands.fast}`)}" ${q.answer ? '' : `data-sq-card="${esc(m.name)}"`}>
+      ${monImg(m)}<div><b>${esc(m.name)}</b><span class="opp-types">${m.types.map((t) => typeChip(t)).join('')}</span></div>
+    </div>`;
+  const tray = q.mons.filter((m) => q.guess[m.name] == null);
+  const ladder = [...q.speeds].sort((a, b) => b - a).map((spe, i) => {
+    const holder = q.mons.find((m) => q.guess[m.name] === spe);
+    const r = holder && q.answer?.rows.find((x) => x.name === holder.name);
+    const cls = !r ? '' : r.ok ? 'ok' : 'bad';
+    // Right: just the Pokémon and "exact". Wrong: what I put, an arrow, and who it should have been.
+    const should = r && !r.ok ? q.mons.find((m) => m.target === spe) : null;
+    const body = !holder ? '<span class="sq-empty">drop here</span>'
+      : should ? `<div class="sq-swap">${card(holder)}<span class="sq-arrow">→</span>${card(should, 'want')}<b class="sq-err" title="Speed points off for ${esc(holder.name)}">off ${r.err}</b></div>`
+        : `${card(holder)}${r ? '<b class="sq-err ok">exact</b>' : ''}`;
     return `
-      <div class="sq-row ${rowCls}">
-        <div class="sq-mon">${monImg(m)}<div><b>${esc(m.name)}</b><span class="opp-types">${m.types.map((t) => typeChip(t)).join('')}</span></div></div>
-        <div class="sq-speeds">${chips}</div>
-        ${reveal}
+      <div class="sq-slot ${holder ? 'filled' : ''} ${cls}" data-sq-slot="${spe}">
+        <span class="sq-rank">${i + 1}</span><b class="sq-spe-val">${spe}</b>
+        <div class="sq-slot-body">${body}</div>
       </div>`;
   }).join('');
+  const rows = `
+    ${q.answer ? '' : `<div class="sq-tray ${q.sel && q.guess[q.sel] != null ? 'take' : ''}" data-sq-tray>
+      ${tray.length ? tray.map(card).join('') : '<span class="sq-empty">All placed. Drag to swap, then Check.</span>'}
+    </div>`}
+    <div class="sq-ladder"><span class="sq-end">Fastest</span>${ladder}<span class="sq-end">Slowest</span></div>`;
   const result = q.answer ? `
     <div class="quiz-result ${q.answer.correct ? 'ok' : 'bad'}">
-      <div class="quiz-verdict">${q.answer.correct ? 'Speed ladder nailed! Total error 0' : `Total error ${q.answer.total} Spe`}</div>
-      ${q.answer.correct ? '' : `<p class="hint">${q.answer.hit}/6 exact · average ${(q.answer.total / q.mons.length).toFixed(1)} Spe off per Pokémon. Green = right, outline = the Spe it should have had.${q.best === q.answer.total && q.total > 1 ? ' Best round this session.' : ''}</p>`}
+      <div class="quiz-verdict">${q.answer.correct ? 'Speed ladder nailed! Order right, total error 0' : `Order ${q.answer.order.ordered ? 'right' : `${q.answer.order.pairsRight}/${q.answer.order.pairsTotal} pairs`} · total error ${q.answer.total} Spe`}</div>
+      ${q.answer.correct ? '' : `<p class="hint">${q.answer.hit}/6 exact · average ${(q.answer.total / q.mons.length).toFixed(1)} Spe off per Pokémon.${q.best === q.answer.total && q.total > 1 ? ' Best round this session.' : ''}</p>`}
       <button class="primary" data-sq-next>Next <kbd>Enter</kbd></button>
     </div>` : `<button class="primary" data-sq-check ${allGuessed ? '' : 'disabled'}>Check</button>`;
   const trouble = pool
@@ -5689,13 +5610,14 @@ function learnSpeedsPage() {
     .sort((a, b) => (b.st.seen - b.st.right) / b.st.seen - (a.st.seen - a.st.right) / a.st.seen || b.st.seen - a.st.seen)
     .slice(0, 12);
   return `
-    <p class="muted learn-blurb">Match each Pokémon to a level-50 Spe from usage (slow / typical / fast builds). Each Spe is used once. Scored by total error: every Spe point you're off adds up, so swapping neighbours costs little and a fast one at the bottom costs a lot. Misses come back more often.</p>
+    <p class="muted learn-blurb">Drag each Pokémon onto the level-50 Spe it has from usage (slow / typical / fast builds), or tap it and then a slot. Scored on the order of the ladder (pairs the right way round) and on total error: every Spe point you're off adds up, so swapping neighbours costs little and a fast one at the bottom costs a lot. Misses come back more often.</p>
     <div class="quiz-bar">
       <div class="seg">${seg('pool', 30, 'Top 30')}${seg('pool', 60, 'Top 60')}${seg('pool', 120, 'Top 120')}${seg('pool', 0, `All ${state.meta.species.length}`)}</div>
       <div class="seg">${seg('mode', 'typical', 'Shown Spe')}${seg('mode', 'any', 'Any common Spe')}</div>
       <div class="quiz-score">
         <span>Avg error <b>${q.total ? Math.round(q.errSum / q.total) : '—'}</b> <small class="muted">Spe / round</small></span>
         <span>Best <b>${q.best ?? '—'}</b></span>
+        <span>Order right <b>${q.orderRight ?? 0}</b>/${q.total}</span>
         <span>Perfect <b>${q.right}</b>/${q.total}</span>
         <span>Streak <b>${q.streak}</b></span>
         <span>Solid <b>${learned}</b>/${pool.length} <small class="muted">(3 exact in a row)</small></span>
@@ -6385,6 +6307,7 @@ function render() {
       <main class="page-${state.page}">${state.page === 'team' ? teamPage() : state.page === 'battle' ? battlePage() : state.page === 'learn' ? learnPage() : detail()}</main>
     </div>
     ${movePopHtml()}
+    ${typePopHtml()}
     ${pickPopHtml()}
     <datalist id="items">${[...new Set([...state.data.inventory.items, ...state.data.inventory.megaStones, ...ITEMS])].map((i) => `<option value="${esc(i)}">`).join('')}</datalist>`;
 
@@ -6565,16 +6488,69 @@ function pruneMatrix() {
   }
 }
 
+// ---- Speeds ladder: drag a Pokémon onto a slot (or back to the tray). A tap without moving falls through to click. ----
+let sqDrag = null;
+let sqJustDragged = false;
+const sqTarget = (x, y) => document.elementFromPoint(x, y)?.closest('[data-sq-slot], [data-sq-tray]');
+const sqClearOver = (keep) => document.querySelectorAll('.sq-over').forEach((el) => { if (el !== keep) el.classList.remove('sq-over'); });
+document.addEventListener('pointerdown', (e) => {
+  const card = e.target.closest?.('[data-sq-card]');
+  if (!card || e.button > 0 || state.page !== 'learn' || state.learnTab !== 'speeds' || state.speedQuiz.answer) return;
+  sqDrag = { name: card.dataset.sqCard, el: card, x: e.clientX, y: e.clientY, ghost: null, dx: 0, dy: 0 };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!sqDrag) return;
+  if (!sqDrag.ghost) {
+    if (Math.hypot(e.clientX - sqDrag.x, e.clientY - sqDrag.y) < 6) return;
+    const r = sqDrag.el.getBoundingClientRect();
+    const g = sqDrag.el.cloneNode(true);
+    g.classList.add('sq-ghost');
+    g.removeAttribute('data-sq-card');
+    g.style.width = `${r.width}px`;
+    document.body.appendChild(g);
+    sqDrag.ghost = g;
+    sqDrag.dx = sqDrag.x - r.left;
+    sqDrag.dy = sqDrag.y - r.top;
+    sqDrag.el.classList.add('dragging');
+  }
+  sqDrag.ghost.style.left = `${e.clientX - sqDrag.dx}px`;
+  sqDrag.ghost.style.top = `${e.clientY - sqDrag.dy}px`;
+  const over = sqTarget(e.clientX, e.clientY);
+  sqClearOver(over);
+  over?.classList.add('sq-over');
+  e.preventDefault();
+}, { passive: false });
+const endSqDrag = (e, cancelled) => {
+  const d = sqDrag;
+  sqDrag = null;
+  if (!d?.ghost) return;
+  d.ghost.remove();
+  sqClearOver(null);
+  sqJustDragged = true;
+  setTimeout(() => { sqJustDragged = false; }, 60);
+  const target = cancelled ? null : sqTarget(e.clientX, e.clientY);
+  if (target?.dataset.sqSlot !== undefined) placeSpeed(d.name, Number(target.dataset.sqSlot));
+  else if (target?.dataset.sqTray !== undefined) unplaceSpeed(d.name);
+  state.speedQuiz.sel = null;
+  render();
+};
+document.addEventListener('pointerup', (e) => endSqDrag(e, false));
+document.addEventListener('pointercancel', (e) => endSqDrag(e, true));
+// The click that follows a drag must not also select/place.
+document.addEventListener('click', (e) => { if (sqJustDragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-lineup], [data-del-strat], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-quiz-move], [data-quiz-moves-check], [data-quiz-ability], [data-quiz-mega-type], [data-quiz-mega-ab], [data-move-info], [data-move-pop-close], [data-pick-pop], [data-pick-pop-close], [data-pick-select], [data-pick-go], [data-mx-add-col], [data-mx-rm-col], [data-battle-step], [data-bt-info], [data-bt-ab], [data-bt-replay], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other], [data-spe-fc], [data-learn-tab], [data-tq-mark], [data-tq-check], [data-tq-next], [data-mq-guess], [data-mq-check], [data-mq-next], [data-mq-field], [data-tl-view], [data-tl-type], [data-sq-mon], [data-sq-check], [data-sq-next], [data-sq-pool], [data-sq-mode]');
+  const t = e.target.closest('[data-confirm], [data-team-toggle], [data-select], [data-page], [data-mode], [data-scope], [data-action], [data-pick-move], [data-choose-move], [data-picker-sort], [data-del-lineup], [data-del-strat], [data-opp-add], [data-opp-remove], [data-opp-replace], [data-opp-type], [data-quiz-pool], [data-quiz-mode], [data-quiz-answer], [data-quiz-next], [data-quiz-move], [data-quiz-moves-check], [data-quiz-ability], [data-quiz-mega-type], [data-quiz-mega-ab], [data-move-info], [data-ability-info], [data-move-pop-close], [data-pick-pop], [data-pick-pop-close], [data-pick-select], [data-pick-go], [data-mx-add-col], [data-mx-rm-col], [data-battle-step], [data-bt-info], [data-bt-ab], [data-bt-replay], [data-bt-view], [data-battle-result], [data-cam-nick], [data-nick-fix], [data-cam-doubt], [data-cam-other], [data-spe-fc], [data-learn-tab], [data-mq-guess], [data-mq-check], [data-mq-next], [data-mq-field], [data-tl-type], [data-tl-why], [data-type-pop-close], [data-sq-card], [data-sq-slot], [data-sq-tray], [data-sq-check], [data-sq-next], [data-sq-pool], [data-sq-mode]');
   if (!t) {
     let closed = false;
     if (state.movePop && !e.target.closest('.move-pop')) { state.movePop = null; closed = true; }
+    if (state.typePop && !e.target.closest('.type-pop')) { state.typePop = null; closed = true; }
     if (state.pickPop && !e.target.closest('.pick-pop')) { state.pickPop = null; closed = true; }
     if (closed) requestRender();
     return;
   }
-  if (!t.dataset.moveInfo && !('movePopClose' in t.dataset) && state.movePop && !t.closest('.move-pop')) state.movePop = null;
+  if (!t.dataset.moveInfo && t.dataset.abilityInfo === undefined && !('movePopClose' in t.dataset) && state.movePop && !t.closest('.move-pop')) state.movePop = null;
+  if (t.dataset.tlWhy === undefined && !('typePopClose' in t.dataset) && state.typePop && !t.closest('.type-pop')) state.typePop = null;
   if (!('pickPop' in t.dataset) && !('pickPopClose' in t.dataset) && state.pickPop && !t.closest('.pick-pop')) state.pickPop = null;
   // A replayed turn is read-only: only looking around and moving between turns.
   if (t.closest('.replay-view') && !['btInfo', 'btAb', 'btReplay', 'btView', 'battleStep', 'speFc'].some((k) => k in t.dataset)) return;
@@ -6680,8 +6656,15 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.moveInfo !== undefined) {
     e.preventDefault();
     toggleMovePop(t.dataset.moveInfo, t);
+  } else if (t.dataset.abilityInfo !== undefined) {
+    e.preventDefault();
+    toggleMovePop(t.dataset.abilityInfo, t, 'ability');
   } else if ('movePopClose' in t.dataset) {
     state.movePop = null;
+  } else if (t.dataset.tlWhy !== undefined) {
+    toggleTypePop(t.dataset.tlWhy, t);
+  } else if ('typePopClose' in t.dataset) {
+    state.typePop = null;
   } else if (t.dataset.quizMove !== undefined) {
     toggleQuizMove(t.dataset.quizMove);
   } else if (t.dataset.quizMovesCheck !== undefined) {
@@ -6697,10 +6680,6 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.action === 'reset-quiz') {
     if (!confirm('Reset your Learn meta progress?')) return;
     localStorage.removeItem(QUIZ_KEY);
-  } else if (t.dataset.action === 'reset-type-quiz') {
-    if (!confirm('Reset type-chart progress?')) return;
-    localStorage.removeItem(TYPE_QUIZ_KEY);
-    Object.assign(state.typeQuiz, { current: null, marks: {}, answer: null, recent: [], right: 0, total: 0, streak: 0 });
   } else if (t.dataset.action === 'reset-move-quiz') {
     if (!confirm('Reset move-trivia progress?')) return;
     localStorage.removeItem(MOVE_QUIZ_KEY);
@@ -6709,7 +6688,7 @@ document.addEventListener('click', (e) => {
     if (!confirm('Reset Speeds progress?')) return;
     localStorage.removeItem(SPEED_QUIZ_KEY);
     Object.assign(state.speedQuiz, {
-      mons: null, speeds: [], guess: {}, answer: null, recent: [], right: 0, total: 0, streak: 0, errSum: 0, best: null,
+      mons: null, speeds: [], guess: {}, sel: null, answer: null, recent: [], right: 0, total: 0, streak: 0, errSum: 0, best: null, orderRight: 0,
     });
   } else if (t.dataset.learnTab) {
     state.learnTab = t.dataset.learnTab;
@@ -6720,22 +6699,21 @@ document.addEventListener('click', (e) => {
   } else if (t.dataset.sqMode) {
     state.speedQuiz.mode = t.dataset.sqMode;
     state.speedQuiz.mons = null;
-  } else if (t.dataset.sqMon != null && t.dataset.sqSpe != null) {
-    setSpeedGuess(t.dataset.sqMon, Number(t.dataset.sqSpe));
+  } else if (t.dataset.sqCard !== undefined) {
+    tapSpeedCard(t.dataset.sqCard);
+  } else if (t.dataset.sqSlot !== undefined) {
+    tapSpeedSlot(Number(t.dataset.sqSlot));
+  } else if (t.dataset.sqTray !== undefined) {
+    tapSpeedTray();
   } else if (t.dataset.sqCheck !== undefined) {
     checkSpeedQuiz();
   } else if (t.dataset.sqNext !== undefined) {
     nextSpeedQuestion();
-  } else if (t.dataset.tlView) {
-    state.typeView = t.dataset.tlView;
   } else if (t.dataset.tlType) {
-    state.typeLookup = t.dataset.tlType;
-  } else if (t.dataset.tqMark) {
-    cycleTypeMark(t.dataset.tqMark);
-  } else if (t.dataset.tqCheck !== undefined) {
-    checkTypeQuiz();
-  } else if (t.dataset.tqNext !== undefined) {
-    nextTypeQuestion();
+    // Toggle: up to 3, at least 1; a fourth tap drops the oldest.
+    const cur = state.typeLookup.filter((x) => x !== t.dataset.tlType);
+    if (cur.length === state.typeLookup.length) state.typeLookup = [...state.typeLookup, t.dataset.tlType].slice(-3);
+    else if (cur.length) state.typeLookup = cur;
   } else if (t.dataset.mqField) {
     const key = t.dataset.mqField;
     const box = t.matches('input[type="checkbox"]') ? t : t.querySelector('input[type="checkbox"]');
@@ -6749,7 +6727,7 @@ document.addEventListener('click', (e) => {
     const field = t.dataset.mqGuess;
     const isNull = t.dataset.mqNull === '1';
     let val = isNull ? null : t.dataset.mqVal;
-    if (!isNull && (field === 'power' || field === 'accuracy')) val = Number(val);
+    if (!isNull && (field === 'power' || field === 'accuracy' || field === 'priority')) val = Number(val);
     state.moveQuiz.guess[field] = val;
   } else if (t.dataset.mqCheck !== undefined) {
     checkMoveQuiz();
@@ -6879,15 +6857,6 @@ function oppKey(e) {
 
 function quizKey(e) {
   const typing = e.target.matches?.('input, textarea, select');
-  if (state.learnTab === 'types') {
-    if (typing || state.typeView !== 'quiz') return;
-    const tq = state.typeQuiz;
-    if (e.key === 'Enter' && tq.answer) { e.preventDefault(); nextTypeQuestion(); }
-    else if (e.key === 'Enter' && tq.current && !tq.answer) { e.preventDefault(); checkTypeQuiz(); }
-    else return;
-    requestRender();
-    return;
-  }
   if (state.learnTab === 'moves') {
     if (typing) return;
     const mq = state.moveQuiz;
@@ -6946,9 +6915,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return undoBattle();
   }
-  if (e.key === 'Escape' && state.movePop) {
+  if (e.key === 'Escape' && (state.movePop || state.typePop)) {
     e.preventDefault();
     state.movePop = null;
+    state.typePop = null;
     requestRender();
     return;
   }

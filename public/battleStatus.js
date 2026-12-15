@@ -17,3 +17,17 @@ export function capturePause(camera, battle) {
   if (camera.interrupted) return 'Waiting for a fresh field reading';
   return '';
 }
+
+// Process successful notes in order, including a backlog delivered after the view cleared.
+export function noteInterrupted(camera, battle, note) {
+  if (battle.step !== 'play') return false;
+  if (note.blocked) return true;
+  if (camera.live && !camera.blocked && (note.refs?.length || note.text === 'next')) return false;
+  return !!camera.interrupted;
+}
+
+export function startMatch(data, battle) {
+  data.battle = battle;
+  data.opponent = [];
+  data.team.activePick = null;
+}

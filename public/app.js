@@ -5,9 +5,9 @@ import {
 } from './battle.js';
 import {
   MATRIX_PACE_ORDER, MATRIX_VS_ORDER, MATRIX_VS, MATRIX_MAX_PICKS, MATRIX_POOL,
-  fitTone, metaThreatNames, buildMatrix, matrixEqual,
+  fitTone, metaThreatNames, buildMatrix, matrixEqual, prunedMatrix,
 } from './matrix.js';
-import { capturePause, winScore } from './battleStatus.js';
+import { capturePause, winScore, noteInterrupted, startMatch } from './battleStatus.js';
 import { moveFacts } from './movefacts.js';
 import { matchCores } from './cores.js';
 import { typeGrid, typeWhy, speedError, scoreSpeedRound } from './learn.js';
@@ -3394,6 +3394,10 @@ function movePanel(ctx, sel) {
     </div>`;
 }
 
+function adviceMoveWait(ctx) {
+  return moveWait([{ slots: ctx.mine.map((m) => m.p.id) }]);
+}
+
 // replay: { from, src, turn, rebuilt, entries } when showing a past turn (see replayView), read-only.
 function stepPlay(ctx, replay = null) {
   const b = ctx.b;
@@ -3411,7 +3415,7 @@ function stepPlay(ctx, replay = null) {
   const { oursOn, theirsOn } = onField(ctx);
   const field = { oursOn, theirsOn };
   const interrupted = !replay && capturePause(state.camera, b);
-  const pause = interrupted || moveWait([{ slots: ctx.mine.map((m) => m.p.id) }]);
+  const pause = interrupted || adviceMoveWait(ctx);
   const megaNow = pause ? [] : megaReady(ctx, oursOn);
   const picks = [];
   const { actions, notes } = !pause && oursOn.length && theirsOn.length
@@ -3722,8 +3726,8 @@ function saveBattle(forfeit = false) {
     ...(b.blocked?.length ? { blocked: [...b.blocked] } : {}),
     note: b.note.trim(),
   });
-  state.data.battle = newBattle();
-  state.data.opponent = [];
+  startMatch(state.data, newBattle());
+  state.camera.interrupted = false;
   state.weather = 'auto';
   state.btView = null;
   markEdited();
@@ -3823,7 +3827,7 @@ function takeSnapshot(b) {
     const ctx = battleCtx();
     const { oursOn, theirsOn } = onField(ctx);
     const picks = [];
-    if (oursOn.length && theirsOn.length) turnOneAdvice(ctx, oursOn, theirsOn, picks);
+    if (oursOn.length && theirsOn.length && !adviceMoveWait(ctx)) turnOneAdvice(ctx, oursOn, theirsOn, picks);
     if (picks.length) snap.advice = picks;
   }
   b.snapshots = [...b.snapshots.filter((s) => s.turn !== b.turn), snap].sort((x, y) => x.turn - y.turn);
@@ -3918,7 +3922,7 @@ function planSuggested(b) {
   const ctx = battleCtx();
   const { oursOn, theirsOn } = onField(ctx);
   const picks = [];
-  if (oursOn.length && theirsOn.length) turnOneAdvice(ctx, oursOn, theirsOn, picks);
+  if (oursOn.length && theirsOn.length && !adviceMoveWait(ctx)) turnOneAdvice(ctx, oursOn, theirsOn, picks);
   let n = 0;
   for (const p of picks) {
     if (turnLog(b).some((e) => e.by === p.by)) continue;
@@ -4337,10 +4341,7 @@ async function autoLog(notes) {
   for (const n of take.filter((x) => mine.has(x.id))) {
     const err = applyNote(n);
     if (err) state.camera.failed = [...state.camera.failed, { text: n.text, err }].slice(-6);
-    else {
-      state.camera.unsaved.push(n);
-      if (state.camera.live && !state.camera.blocked && (n.refs?.length || n.text === 'next')) state.camera.interrupted = false;
-    }
+    else state.camera.unsaved.push(n);
     changed = true;
   }
   state.camera.notes = state.camera.notes.filter((n) => !mine.has(n.id));
@@ -4396,8 +4397,8 @@ function cameraNewBattle() {
     if (!b.result) b.note = [b.note, 'The camera missed the result.'].filter(Boolean).join(' ');
     saveBattle();
   }
-  state.data.battle = newBattle();
-  state.data.opponent = [];
+  startMatch(state.data, newBattle());
+  state.camera.interrupted = false;
   state.weather = 'auto';
   state.btView = null;
   state.camera.failed = [];
@@ -4489,6 +4490,12 @@ function doubtBox() {
 
 // Apply one camera note. Returns an error (the note is dropped) or null.
 function applyNote(n) {
+  const err = applyBattleNote(n);
+  if (!err) state.camera.interrupted = noteInterrupted(state.camera, state.data.battle, n);
+  return err;
+}
+
+function applyBattleNote(n) {
   let b = state.data.battle;
   if (n.newBattle) {
     cameraNewBattle();
@@ -4745,8 +4752,8 @@ function battleClick(t) {
   } else if (d.action === 'save-battle') return saveBattle();
   else if (d.action === 'reset-battle') {
     if (!confirm('Start a new battle? This clears their team and this battle’s progress (finished battles stay in the log).')) return;
-    state.data.battle = newBattle();
-    state.data.opponent = [];
+    startMatch(state.data, newBattle());
+    state.camera.interrupted = false;
     state.weather = 'auto';
     state.speFc = null;
     fetch('/api/capture/reset', { method: 'POST' }).then(pollCamera).catch(() => {});
@@ -6524,15 +6531,7 @@ document.addEventListener('submit', (e) => {
 });
 
 function pruneMatrix() {
-  for (const cell of state.data.team.matrix) {
-    cell.picks = (cell.picks || []).filter((p) => p.lineupId && p.stratId).slice(0, MATRIX_MAX_PICKS);
-  }
-  state.data.team.matrix = state.data.team.matrix.filter((c) => c.picks.length);
-  const ap = state.data.team.activePick;
-  if (ap) {
-    const c = matrixCell(ap.pace, ap.vs);
-    if (!c || ap.i < 0 || ap.i >= c.picks.length) state.data.team.activePick = null;
-  }
+  Object.assign(state.data.team, prunedMatrix(state.data.team));
 }
 
 // ---- Speeds ladder: drag a Pokémon onto a slot (or back to the tray). A tap without moving falls through to click. ----
@@ -6673,17 +6672,14 @@ document.addEventListener('click', (e) => {
     const lu = state.data.team.lineups[i];
     if (!confirm(`Delete lineup "${lu.name || lu.id}"? Matrix picks that used it are removed.`)) return;
     state.data.team.lineups.splice(i, 1);
-    refreshMatrixBest() || pruneMatrix();
+    pruneMatrix();
+    refreshMatrixBest();
     markEdited();
   } else if (t.dataset.delStrat !== undefined) {
     const i = Number(t.dataset.delStrat);
     const st = state.data.team.strats[i];
     if (!confirm(`Delete strat "${st.name || st.id}"? Matrix picks that used it are removed.`)) return;
-    const id = st.id;
     state.data.team.strats.splice(i, 1);
-    for (const cell of state.data.team.matrix) {
-      cell.picks = cell.picks.filter((p) => p.stratId !== id);
-    }
     pruneMatrix();
     markEdited();
   } else if (t.dataset.action === 'clear-opponent') {

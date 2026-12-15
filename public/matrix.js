@@ -147,3 +147,19 @@ export function matrixEqual(a, b) {
   }
   return true;
 }
+
+// Keep an active pick by identity when pruning shifts it to an earlier slot.
+export function prunedMatrix({ matrix, activePick, lineups, strats }) {
+  const validLineups = new Set(lineups.map((l) => l.id));
+  const validStrats = new Set(strats.map((s) => s.id));
+  let selection = null;
+  const cells = matrix.map((cell) => {
+    const picks = (cell.picks ?? []).filter((p) => validLineups.has(p.lineupId) && validStrats.has(p.stratId)).slice(0, MATRIX_MAX_PICKS);
+    if (activePick && cell.pace === activePick.pace && cell.vs === activePick.vs) {
+      const i = picks.indexOf(cell.picks?.[activePick.i]);
+      if (i >= 0) selection = { ...activePick, i };
+    }
+    return { ...cell, picks };
+  });
+  return { matrix: cells.filter((cell) => cell.picks.length), activePick: selection };
+}

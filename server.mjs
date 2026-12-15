@@ -58,9 +58,14 @@ function readRaw(req) {
 
 const readBody = async (req) => (await readRaw(req)).toString('utf8');
 
+const demo = dataFile === path.join(root, 'data', 'demo', 'roster.json');
 const capture = createCapture({ root, dataFile });
 
 async function handleCapture(req, res, pathname) {
+  if (pathname === '/api/capture/demo-frame' && req.method === 'POST') {
+    if (!demo) return sendJson(res, 403, { error: 'Recording playback requires the demo server.' });
+    return sendJson(res, 200, await capture.frame(await readRaw(req)));
+  }
   if (pathname === '/api/capture/frame' && req.method === 'POST') return sendJson(res, 200, await capture.frame(await readRaw(req)));
   if (pathname === '/api/capture/handled' && req.method === 'POST') {
     capture.handle(JSON.parse(await readBody(req)).ids ?? []);
@@ -85,7 +90,7 @@ async function handleCapture(req, res, pathname) {
     await capture.reset();
     return sendJson(res, 200, capture.state());
   }
-  if (pathname === '/api/capture' && req.method === 'GET') return sendJson(res, 200, capture.state());
+  if (pathname === '/api/capture' && req.method === 'GET') return sendJson(res, 200, { ...capture.state(), demo });
   return sendJson(res, 405, { error: 'method not allowed' });
 }
 

@@ -1,4 +1,4 @@
-// Sends camera frames of the TV to the server (about 3 a second, skipping ones that barely changed).
+// Sends selected video frames to the server (about 3 a second, skipping ones that barely changed).
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const MAX_WIDTH = 1600;
@@ -10,7 +10,11 @@ let grabber = null;
 let running = false;
 let miniVideo = null;
 let miniStatus = null;
-let crop = JSON.parse(localStorage.getItem('capture-crop') ?? 'null');
+const source = $('source');
+const cropKey = () => source.value === 'camera' ? 'capture-crop' : 'capture-crop-' + source.value;
+let crop = null;
+let session = null;
+let recording = null;
 let lastSent = null;
 let lastSentAt = 0;
 let sent = 0;
@@ -24,8 +28,12 @@ const status = (text) => {
 // Timers in a background tab slow to one a second or less; a worker's don't, so frames keep going while you're in
 // another tab.
 const ticker = new Worker(URL.createObjectURL(new Blob(['let t; onmessage = (e) => { clearTimeout(t); t = setTimeout(() => postMessage(0), e.data); };'])));
-const sleep = (ms) => new Promise((resolve) => {
-  ticker.onmessage = resolve;
+const sleep = (ms, signal) => new Promise((resolve) => {
+  signal.addEventListener('abort', resolve, { once: true });
+  ticker.onmessage = () => {
+    signal.removeEventListener('abort', resolve);
+    resolve();
+  };
   ticker.postMessage(ms);
 });
 
@@ -38,7 +46,7 @@ if (!window.isSecureContext) {
 
 async function listCameras() {
   const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
-  const live = stream?.getVideoTracks()[0];
+  const live = source.value === 'camera' && stream?.getVideoTracks()[0];
   const saved = (live?.readyState === 'live' && live.getSettings().deviceId) || localStorage.getItem('capture-camera');
   $('camera').innerHTML = devices.map((d, i) => `<option value="${esc(d.deviceId)}" ${d.deviceId === saved ? 'selected' : ''}>${esc(d.label || `Camera ${i + 1}`)}</option>`).join('');
 }
@@ -67,19 +75,18 @@ function startHum() {
 }
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { if (running && !hum) startHum(); });
 
-async function openCamera() {
-  stream?.getTracks().forEach((t) => t.stop());
+async function getSource(kind) {
+  if (kind === 'window') {
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Window sharing needs a supported browser on localhost or HTTPS.');
+    return navigator.mediaDevices.getDisplayMedia({
+      video: { displaySurface: 'window' }, audio: false, monitorTypeSurfaces: 'exclude', surfaceSwitching: 'exclude',
+    });
+  }
   const deviceId = $('camera').value || localStorage.getItem('capture-camera');
-  stream = await navigator.mediaDevices.getUserMedia({
+  return navigator.mediaDevices.getUserMedia({
     video: { ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }), width: { ideal: 1920 }, height: { ideal: 1080 } },
     audio: false,
   });
-  video.srcObject = feed();
-  if (miniVideo) miniVideo.srcObject = stream;
-  grabber = window.ImageCapture ? new ImageCapture(stream.getVideoTracks()[0]) : null;
-  const id = stream.getVideoTracks()[0].getSettings().deviceId;
-  if (id) localStorage.setItem('capture-camera', id);
-  await listCameras();
 }
 
 // The cropped frame, at most MAX_WIDTH wide. Taken from the camera track itself when the browser can (a hidden tab's
@@ -127,16 +134,23 @@ function show(res) {
   if (res.notes) $('notes').innerHTML = res.notes.map((n) => `<li>${esc(n.text)}${n.final ? '' : ' <span class="muted">…</span>'}</li>`).join('') || '<li class="muted">None yet</li>';
 }
 
-async function loop() {
-  while (running) {
+async function loop(signal) {
+  const endpoint = recording ? '/api/capture/demo-frame' : '/api/capture/frame';
+  while (!signal.aborted) {
     const started = performance.now();
     const canvas = await grab();
+    if (signal.aborted) return;
     if (canvas) {
       const small = thumb(canvas);
       if (changed(small, lastSent) || Date.now() - lastSentAt > IDLE_RESEND_MS) {
         const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
         try {
-          const res = await (await fetch('/api/capture/frame', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob })).json();
+          if (signal.aborted) return;
+          const response = await fetch(endpoint, { method: 'POST', signal, headers: { 'content-type': 'image/jpeg' }, body: blob });
+          if (response.status === 403) return stop('Recording playback requires the demo server.');
+          if (!response.ok) throw new Error('Frame rejected');
+          const res = await response.json();
+          if (signal.aborted) return;
           if (!res.skipped) {
             lastSent = small;
             lastSentAt = Date.now();
@@ -145,37 +159,124 @@ async function loop() {
           }
           status(`Sending · ${sent} frames read · ${Math.round(performance.now() - started)} ms`);
         } catch {
+          if (signal.aborted) return;
           status('Can’t reach the team builder, retrying…');
         }
       }
     }
-    await sleep(Math.max(0, INTERVAL_MS - (performance.now() - started)));
+    if (!signal.aborted) await sleep(Math.max(0, INTERVAL_MS - (performance.now() - started)), signal);
   }
 }
 
 let wakeLock = null;
-async function start() {
-  try {
-    if (!stream) await openCamera();
-  } catch (err) {
-    return status(`Camera error: ${err.message}`);
-  }
-  running = true;
-  $('toggle').textContent = 'Stop';
-  $('mini').hidden = !(window.documentPictureInPicture || document.pictureInPictureEnabled);
-  if (navigator.userActivation?.isActive) startHum();
-  else $('hum').hidden = !!hum;
-  wakeLock = await navigator.wakeLock?.request('screen').catch(() => null);
-  loop();
-}
-$('toggle').addEventListener('click', () => {
-  if (!running) return start();
+function stop(message = 'Stopped') {
+  session?.abort();
+  session = null;
   running = false;
-  hum?.ctx.suspend();
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = grabber = null;
+  video.pause();
+  video.srcObject = null;
+  video.removeAttribute('src');
+  video.load();
+  if (recording) URL.revokeObjectURL(recording);
+  recording = null;
+  window.documentPictureInPicture?.window?.close();
+  hum?.track.stop();
+  hum?.ctx.close();
+  hum = null;
+  video.muted = true;
   wakeLock?.release();
-  $('toggle').textContent = 'Start';
-  status('Stopped');
-});
+  wakeLock = null;
+  $('send').hidden = $('mini').hidden = $('hum').hidden = true;
+  $('toggle').textContent = source.value === 'camera' ? 'Start' : 'Preview';
+  status(message);
+}
+
+function sendFrames() {
+  if (!session || running) return;
+  const { signal } = session;
+  running = true;
+  sent = lastSentAt = 0;
+  lastSent = null;
+  $('send').hidden = true;
+  status('Sending frames…');
+  if (stream) {
+    $('mini').hidden = !(window.documentPictureInPicture || document.pictureInPictureEnabled);
+    if (navigator.userActivation?.isActive) startHum();
+    else $('hum').hidden = false;
+  } else {
+    video.play().catch(() => { if (!signal.aborted) stop('Unable to play recording.'); });
+  }
+  navigator.wakeLock?.request('screen').then((lock) => {
+    if (signal.aborted) lock.release();
+    else wakeLock = lock;
+  }).catch(() => {});
+  loop(signal).catch((err) => { if (!signal.aborted) stop(err.message); });
+}
+
+async function start() {
+  const kind = source.value;
+  session = new AbortController();
+  const { signal } = session;
+  $('toggle').textContent = 'Stop';
+  status('Opening source…');
+  try {
+    if (kind === 'file') {
+      const file = $('file').files[0];
+      if (!file) return stop('Choose a video file first.');
+      recording = URL.createObjectURL(file);
+      video.autoplay = false;
+      video.src = recording;
+      video.addEventListener('ended', () => stop('Recording finished'), { signal });
+      video.addEventListener('error', () => stop('This recording could not be played.'), { signal });
+    } else {
+      const input = await getSource(kind);
+      if (signal.aborted) return input.getTracks().forEach((t) => t.stop());
+      stream = input;
+      const [track] = stream.getVideoTracks();
+      if (kind === 'window' && track.getSettings().displaySurface !== 'window') {
+        return stop('Choose a single window. Screens, tabs and unidentified sources are not accepted.');
+      }
+      track.addEventListener('ended', () => stop('Sharing ended'), { signal });
+      video.autoplay = true;
+      video.srcObject = stream;
+      if (window.ImageCapture) {
+        try { grabber = new ImageCapture(track); } catch { /* fall back to the preview */ }
+      }
+      if (kind === 'camera') {
+        const id = track.getSettings().deviceId;
+        if (id) localStorage.setItem('capture-camera', id);
+        listCameras().catch(() => {});
+        return sendFrames();
+      }
+    }
+    status('Preview only · No frames sent');
+    $('send').hidden = false;
+  } catch (err) {
+    if (!signal.aborted) stop(err.message);
+  }
+}
+
+function selectSource() {
+  stop();
+  const kind = source.value;
+  $('camera').hidden = kind !== 'camera';
+  $('file').hidden = kind !== 'file';
+  $('hint').textContent = {
+    camera: 'Point the camera at your TV or select a USB capture device.',
+    window: 'Select only the game window. Check the preview before sending. Stop sharing before leaving the game.',
+    file: 'Demo only. Choose a local video to play once through the reader using the throwaway roster.',
+  }[kind];
+  crop = JSON.parse(localStorage.getItem(cropKey()) ?? 'null');
+  drawCrop();
+}
+
+source.addEventListener('change', selectSource);
+$('file').addEventListener('change', () => stop());
+$('send').addEventListener('click', sendFrames);
+$('toggle').addEventListener('click', () => session ? stop() : start());
+window.addEventListener('pagehide', () => stop());
 
 // Mini preview: the camera in a small window that stays on top while you're in other tabs, opened with the button.
 // Chrome may also ask for it when you leave this tab, if its "Automatic picture-in-picture" site setting allows it; the
@@ -213,14 +314,19 @@ const miniError = (err) => {
 $('mini').addEventListener('click', () => openMini().then(() => miniError(null), miniError));
 try {
   navigator.mediaSession.setActionHandler('enterpictureinpicture', () => {
-    if (running) openMini({ fresh: false }).then(() => miniError(null), miniError);
+    if (running && stream) openMini({ fresh: false }).then(() => miniError(null), miniError);
   });
 } catch {}
 
-$('camera').addEventListener('change', () => openCamera().catch((err) => status(`Camera error: ${err.message}`)));
+$('camera').addEventListener('change', () => {
+  if (session) {
+    stop();
+    start();
+  }
+});
 $('clear-crop').addEventListener('click', () => {
   crop = null;
-  localStorage.removeItem('capture-crop');
+  localStorage.removeItem(cropKey());
   drawCrop();
 });
 
@@ -249,12 +355,15 @@ $('stage').addEventListener('pointerup', (ev) => {
   dragFrom = null;
   if (c.w > 0.05 && c.h > 0.05) {
     crop = c;
-    localStorage.setItem('capture-crop', JSON.stringify(c));
+    localStorage.setItem(cropKey(), JSON.stringify(c));
   }
   drawCrop();
 });
 
-drawCrop();
+selectSource();
+fetch('/api/capture').then((r) => r.json()).then(({ demo }) => {
+  if (demo) source.add(new Option('Recording · demo', 'file'));
+}).catch(() => {});
 if (navigator.mediaDevices) {
   listCameras().catch(() => {});
   // An iPhone (Continuity Camera) comes and goes as it's picked up and set down.

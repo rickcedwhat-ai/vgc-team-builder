@@ -98,13 +98,17 @@ final class PadApp: NSObject, NSApplicationDelegate {
 
     func cancelPending() {
         guard let worker else { return }
-        queue.clear()
+        queue.cancel()
         worker.cancel()
         status.stringValue = "Stopped. Pending keys cleared."
     }
 
     func test(_ key: Int?) {
         guard window.isKeyWindow, NSApp.isActive else { return }
+        guard !queue.cancelling else {
+            status.stringValue = "Still stopping. Input ignored. Try again in a moment."
+            return
+        }
         guard CGPreflightScreenCaptureAccess() else {
             status.stringValue = "Allow Mirror Pad in Screen & System Audio Recording, then reopen it if macOS asks. Only the mirror window is read."
             CGRequestScreenCaptureAccess()
@@ -121,7 +125,7 @@ final class PadApp: NSObject, NSApplicationDelegate {
         guard worker == nil else { return }
         status.stringValue = "Looking for all 12 targets…"
         worker = Task {
-            defer { queue.clear(); worker = nil }
+            defer { queue.finish(); worker = nil }
             do {
                 if key == nil { _ = try await inspect(nil) }
                 while let press = queue.next() {

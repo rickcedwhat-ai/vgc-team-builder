@@ -10,11 +10,21 @@ struct InputQueue {
     }
     private var pending: [Press] = []
 
+    private(set) var cancelling = false
+
     mutating func append(_ key: Int, at time: TimeInterval) -> Bool {
-        guard pending.count < 3 else { return false }
+        guard !cancelling, pending.count < 3 else { return false }
         pending.append(Press(key: key, timestamp: time))
         return true
     }
     mutating func next() -> Press? { pending.isEmpty ? nil : pending.removeFirst() }
-    mutating func clear() { pending.removeAll() }
+    // The worker owns this queue until its deferred cleanup runs.
+    mutating func cancel() {
+        pending.removeAll()
+        cancelling = true
+    }
+    mutating func finish() {
+        pending.removeAll()
+        cancelling = false
+    }
 }

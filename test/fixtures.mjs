@@ -33,7 +33,11 @@ const MOVES = {
 // Builds the tests were written against, so retraining in the game doesn't break them (Garchomp: the physical
 // Mega Garchomp set it had until Nov 12; Tyranitar: Dragon Dance and 2 Speed points, also until Nov 12;
 // Gliscor: High Horsepower and Tailwind, until Nov 12).
+// Whimsicott, Arcanine and Sylveon use their sets from 7bc4775.
 const PINNED = {
+  whimsicott: { ability: 'Prankster', item: 'Focus Sash', nature: 'Timid', moves: ['Moonblast', 'Tailwind', 'Protect', 'Encore'], statPoints: { hp: 2, atk: 0, def: 0, spa: 32, spd: 0, spe: 32 } },
+  arcanine: { ability: 'Intimidate', item: 'Sitrus Berry', nature: 'Adamant', moves: ['Flare Blitz', 'Play Rough', 'Extreme Speed', 'Protect'], statPoints: { hp: 32, atk: 32, def: 0, spa: 0, spd: 0, spe: 2 } },
+  sylveon: { ability: 'Pixilate', item: 'Fairy Feather', nature: 'Modest', moves: ['Hyper Voice', 'Moonblast', 'Yawn', 'Protect'], statPoints: { hp: 32, atk: 0, def: 0, spa: 32, spd: 0, spe: 2 } },
   gliscor: { ability: 'Hyper Cutter', item: 'Leftovers', nature: 'Adamant', moves: ['High Horsepower', 'Protect', 'Knock Off', 'Tailwind'], statPoints: { hp: 0, atk: 32, def: 2, spa: 0, spd: 0, spe: 32 } },
   garchomp: { ability: 'Rough Skin', item: 'Garchompite', nature: 'Adamant', moves: ['Earthquake', 'Rock Slide', 'Dragon Claw', 'Protect'], statPoints: { hp: 2, atk: 32, def: 0, spa: 0, spd: 0, spe: 32 } },
   tyranitar: { ability: 'Sand Stream', item: 'Life Orb', nature: 'Adamant', moves: ['Rock Slide', 'Knock Off', 'Protect', 'Dragon Dance'], statPoints: { hp: 32, atk: 32, def: 0, spa: 0, spd: 0, spe: 2 } },

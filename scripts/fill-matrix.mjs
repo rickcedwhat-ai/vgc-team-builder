@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Rebuild team.matrix from plan scores (same logic as Team overview Score-fill / Done).
+import { moveFacts } from '../public/movefacts.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -13,36 +14,11 @@ const roster = JSON.parse(readFileSync(rosterPath, 'utf8'));
 const { calcStats, WEATHER_ABILITIES } = await import(pathToFileURL(join(root, 'public/battle.js')).href);
 const { buildMatrix, metaThreatNames, matrixEqual, MATRIX_MAX_PICKS } = await import(pathToFileURL(join(root, 'public/matrix.js')).href);
 
-const moveMap = new Map();
-for (const s of meta.species) {
-  for (const mv of s.moves || []) {
-    if (!moveMap.has(mv.name)) moveMap.set(mv.name, mv);
-  }
-}
-for (const [name, extra] of Object.entries({
-  Tailwind: { type: 'Flying', cat: 'Status', power: null, priority: 0 },
-  Protect: { type: 'Normal', cat: 'Status', power: null, priority: 4 },
-  'Helping Hand': { type: 'Normal', cat: 'Status', power: null, priority: 5 },
-  Yawn: { type: 'Normal', cat: 'Status', power: null },
-  Roar: { type: 'Normal', cat: 'Status', power: null, priority: -6 },
-  Endeavor: { type: 'Normal', cat: 'Physical', power: null },
-  Reflect: { type: 'Psychic', cat: 'Status', power: null },
-})) {
-  if (!moveMap.has(name)) moveMap.set(name, { name, ...extra });
-}
-
+const moveMap = moveFacts(meta.species);
 const moveOf = (name) => {
-  const mv = moveMap.get(name);
-  if (!mv) return { name, type: 'Normal', cls: 'status', power: null, priority: 0 };
-  return {
-    name,
-    type: mv.type,
-    cls: (mv.cat || 'Status').toLowerCase(),
-    power: mv.power ?? null,
-    priority: mv.priority ?? 0,
-    spread: !!mv.spread,
-    hits: mv.hits,
-  };
+  const fact = moveMap.get(name);
+  if (!fact) throw new Error(`Missing move data for ${name}. Update the local move facts before filling the matrix.`);
+  return fact;
 };
 
 function formsOf(lu) {

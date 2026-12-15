@@ -7,6 +7,8 @@ import {
   MATRIX_PACE_ORDER, MATRIX_VS_ORDER, MATRIX_VS, MATRIX_MAX_PICKS, MATRIX_POOL,
   fitTone, metaThreatNames, buildMatrix, matrixEqual,
 } from './matrix.js';
+import { capturePause, winScore } from './battleStatus.js';
+import { moveFacts } from './movefacts.js';
 import { matchCores } from './cores.js';
 import { typeGrid, typeWhy, speedError, scoreSpeedRound } from './learn.js';
 import { parseClause } from './quicklog.js';
@@ -70,6 +72,7 @@ const state = {
   detailsOpen: {}, // data-details-key → open (survives poll re-renders)
   pickerSort: 'name',
   meta: null,
+  metaFailed: false,
   oppQuery: '',
   oppIndex: 0,
   oppReplace: null, // index in opponent being swapped for the next one picked
@@ -482,13 +485,15 @@ function lookupMon(name) {
 
 const toId = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 let metaById = new Map();
+let localMoves = new Map();
 
 function loadMeta() {
   fetch('/meta.json')
     .then((r) => (r.ok ? r.json() : null))
     .then((m) => {
-      if (!m) return;
+      if (!m) throw new Error('Missing matchup data');
       state.meta = m;
+      localMoves = moveFacts(m.species);
       metaById = new Map(m.species.map((s) => [toId(s.name), s]));
       requestRender();
       // After tones can be scored: put greener picks above amber/red in each cell.
@@ -496,7 +501,10 @@ function loadMeta() {
         if (state.data && reorderMatrixByTone()) markEdited();
       });
     })
-    .catch(() => {});
+    .catch(() => {
+      state.metaFailed = true;
+      requestRender();
+    });
 }
 
 const metaFor = (name) => metaById.get(toId(name)) ?? metaById.get(toId(name.replace(/^mega\s+/i, ''))) ?? null;
@@ -634,7 +642,7 @@ function bestThreat(o, p, kind) {
 function attackMoves(p) {
   return buildFor(p).moves
     .map((name) => {
-      const i = name ? ready(lookup('move', name)) : null;
+      const i = name ? localMoves.get(name) ?? ready(lookup('move', name)) : null;
       return i && i.cls !== 'status' ? { name, cls: i.cls, type: effectiveMoveType(p, i, name) } : null;
     })
     .filter(Boolean);
@@ -672,10 +680,7 @@ function ourFighter(p, form = null) {
   const b = buildFor(p);
   const mega = ourMega(p, form);
   const ability = mega?.ability ?? activeAbility(p);
-  const moves = b.moves.map((name) => {
-    const i = name ? ready(lookup('move', name)) : null;
-    return i && { name, type: i.type, cls: i.cls, power: i.power, priority: i.priority ?? 0, spread: SPREAD_TARGETS.includes(i.target), ally: i.target === 'all-other-pokemon' };
-  }).filter(Boolean);
+  const moves = b.moves.filter(Boolean).map((name) => localMoves.get(name) ?? apiMove(name)).filter(Boolean);
   return {
     id: p.id, name: p.nickname || p.species, types: mega ? mega.types.filter(Boolean) : defTypesOf(p), ability, item: b.item, habits: habitsOf(p.id),
     stats: mega ? calcStats(mega.baseStats, b.statPoints, b.nature) : statsFor(p), moves,
@@ -2417,7 +2422,8 @@ function apiMove(name) {
 
 const needsTarget = (ctx, e) => {
   const mv = moveOf(ctx, e.by, e.move);
-  return !NO_TARGET.has(e.move) && !mv?.spread && !UNTARGETED.has(mv?.target);
+  const target = mv?.target ?? (mv?.cls === 'status' ? ready(lookup('move', e.move))?.target : null);
+  return !NO_TARGET.has(e.move) && !mv?.spread && !UNTARGETED.has(target);
 };
 
 function battlePage() {
@@ -2523,10 +2529,24 @@ function trickRoomBanner(infos) {
 }
 
 // Battle pick: recommend the best-scoring chip up front; matrix rows stay as alternates.
+// A missing attack can flip the winner. Resolve every candidate before ranking any of them.
+function moveWait(plans) {
+  if (!state.meta) return state.metaFailed ? 'Matchup data unavailable. Reload to try again.' : 'Loading matchup data…';
+  const ids = new Set(plans.flatMap((p) => p.slots));
+  const names = new Set([...ids].map(byId).filter(Boolean).flatMap((p) => buildFor(p).moves));
+  const missing = [...names].filter((n) => n && !localMoves.has(n) && !apiMove(n));
+  if (!missing.length) return '';
+  const failed = missing.filter((n) => lookup('move', n) === null);
+  return failed.length ? `Move data unavailable for ${nameList(failed)}. Check the move names or reconnect and reload.`
+    : `Loading moves for all lineups… ${nameList(missing)}`;
+}
+
 function stepPick(ctx) {
   const infos = ctx.opps.map((o) => o.info).filter((o) => o.attacks);
   const cols = matchupTagsFor(infos);
   const plans = allPlans();
+  const wait = moveWait(plans);
+  if (wait && ctx.opps.length) return `<section class="card" role="status">${esc(wait)}</section>${stepNav('preview', 'play', 'Start with selected four', !activePlan())}`;
   const fits = plans.map((p) => (infos.length ? planFit(p, infos) : null));
   const ranked = rankPlans(fits);
   const best = ranked[0] != null ? plans[ranked[0]] : null;
@@ -2946,9 +2966,9 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
         if (!h.pct) return `${foe}: no effect`;
         const left = hpOf(h.foe);
         const other = partner?.hits.find((x) => x.foe === h.foe && x.pct > 0);
-        let text = `${foe} ${roughPct(h.pct)}${left < 100 ? ` of its ~${Math.round(left)}%` : ''}`;
-        if (other && other.step < h.step) text += `, after ${partnerName}'s ${esc(partner.opt.move)}: ${koWord(h.chance)}`;
-        else if (h.chance >= 0.1) text += `: ${koWord(h.chance)}`;
+        let text = `${foe} · ${roughPct(h.pct)} damage${left < 100 ? ` · ${Math.round(left)}% HP now` : ''}`;
+        if (other && other.step < h.step) text += ` · ${koWord(h.chance)} after ${partnerName}'s ${esc(partner.opt.move)}`;
+        else if (h.chance >= 0.1) text += ` · ${koWord(h.chance)}`;
         if (other && other.step > h.step && other.chance > h.chance + 0.05) text += `; ${partnerName}'s ${esc(partner.opt.move)} follows up (${koWord(other.chance)})`;
         if (h.chance >= 0.5 && opt.pri > 0 && h.first) text += ', and priority goes first';
         return text;
@@ -2956,9 +2976,8 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
       picks.push({ by: m.tag, move: opt.move, ...(opt.target ? { target: opt.target } : {}) });
       const ally = opt.ally?.pct > 0 ? `; also hits your ${esc(opt.ally.p.f.name)} for ${roughPct(opt.ally.pct)}` : '';
       const redirectNote = opt.target && hits[0] && hits[0].foe !== opt.target ? ` (if ${esc(tagName(ctx, opt.target))} is already down, it hits ${esc(tagName(ctx, hits[0].foe))})` : '';
-      main.push(opt.target
-        ? `${head(`${esc(opt.move)} on ${esc(tagName(ctx, opt.target))}`)} (${hits.map(hitText).join('; ')}${ally})${redirectNote}.`
-        : `${head(esc(opt.move))}, hitting both (${hits.map(hitText).join('; ')}${ally}).`);
+      const target = opt.target ? esc(tagName(ctx, opt.target)) : 'both foes';
+      main.push(`${head(`${esc(opt.move)} on ${target}`)}${hits.map(hitText).join('<br>')}${ally}${redirectNote}`);
       if (!opt.target) spread.push(opt.move);
     }
     const kosFoe = (o) => pick?.hits.some((h) => h.foe === o.tag && h.chance >= 0.5);
@@ -3013,7 +3032,7 @@ function turnOneAdvice(ctx, ours, theirs, picks = []) {
   }
   const redirect = theirs.filter((o) => runs(o, 'Rage Powder') || runs(o, 'Follow Me'));
   if (redirect.length) out.push(`${nameList(redirect.map((o) => esc(o.f.name)))} may pull single-target attacks onto itself (Rage Powder / Follow Me). Moves that hit both still work.`);
-  return [...main, ...out];
+  return { actions: main, notes: out };
 }
 
 // Ours on the field that hold their Mega Stone, can move this turn, while nobody on our side has Mega Evolved yet.
@@ -3391,9 +3410,14 @@ function stepPlay(ctx, replay = null) {
   const thisTurn = turnLog(b);
   const { oursOn, theirsOn } = onField(ctx);
   const field = { oursOn, theirsOn };
-  const megaNow = megaReady(ctx, oursOn);
+  const interrupted = !replay && capturePause(state.camera, b);
+  const pause = interrupted || moveWait([{ slots: ctx.mine.map((m) => m.p.id) }]);
+  const megaNow = pause ? [] : megaReady(ctx, oursOn);
   const picks = [];
-  const advice = oursOn.length && theirsOn.length ? turnOneAdvice(ctx, oursOn, theirsOn, picks) : [];
+  const { actions, notes } = !pause && oursOn.length && theirsOn.length
+    ? turnOneAdvice(ctx, oursOn, theirsOn, picks) : { actions: [], notes: [] };
+  const warning = notes.find((s) => s.includes('⚠') || s.includes('knocked out before it moves'));
+  const details = notes.filter((s) => s !== warning);
   const sel = state.btMoveInfo && [...oursOn, ...theirsOn].some((x) => x.tag === state.btMoveInfo.tag) ? state.btMoveInfo : null;
 
   const theirMoves = (o) => {
@@ -3553,7 +3577,11 @@ function stepPlay(ctx, replay = null) {
       </div>
       ${replay ? replayTabs(replay) : turnTabs(b, b.turn)}
       ${replay?.rebuilt ? '<p class="hint">This battle was saved before turn states were kept, so who was out, HP and field effects are rebuilt from its log (status and stat changes are missing).</p>' : ''}
-      ${sendInAdvice(ctx, oursOn, theirsOn)}
+      ${pause ? `<p class="cam-blocked" role="status"><b>Advice paused</b> · ${esc(pause)}${interrupted ? ' · Last field read shown below.' : ''}</p>` : sendInAdvice(ctx, oursOn, theirsOn)}
+      ${actions.length ? `<div class="turn-heading">${replay ? 'Replay · Current suggestions for this turn' : 'Suggested actions'}</div>
+        <div class="turn-actions">${actions.map((s) => `<div>${s}</div>`).join('')}</div>`
+        : pause ? '' : '<p class="hint">Waiting for both sides to be on the field.</p>'}
+      ${warning ? `<p class="turn-warning">${warning}</p>` : ''}
       <div class="fd-sides">
         ${sideBox('You', 'you', ourSlots, ourBack, ourOut)}
         ${sideBox('Them', 'them', theirSlots, theirBack, theirOut, notBrought.length ? `<div class="fd-row muted">Not brought: ${nameList(notBrought)}</div>` : '')}
@@ -3564,10 +3592,9 @@ function stepPlay(ctx, replay = null) {
       ${replay ? '' : cameraBox()}
       <div class="turn-grid">
         <div>
-          <h4>Suggested${replay ? ' <span class="muted">(today\'s advice)</span>' : ''}</h4>
-          <ul class="t1-advice">${advice.map((s) => `<li>${s}</li>`).join('') || '<li class="muted">Waiting for both sides to be on the field.</li>'}</ul>
+          ${details.length ? `<h4>Turn notes</h4><ul class="t1-advice">${details.map((s) => `<li>${s}</li>`).join('')}</ul>` : ''}
           ${thenText}
-          ${b.turn === 1 && ctx.plan?.turn1 ? `<p class="plan-turn1"><b>Plan</b>${esc(ctx.plan.turn1)}</p>` : ''}
+          ${!pause && b.turn === 1 && ctx.plan?.turn1 ? `<p class="plan-turn1"><b>Plan</b>${esc(ctx.plan.turn1)}</p>` : ''}
           ${support ? `<h4>Their support moves</h4><ul class="t1-support">${support}</ul>` : ''}
         </div>
         <div>
@@ -3594,14 +3621,14 @@ function stepPlay(ctx, replay = null) {
     </div>`}`;
 }
 
-function battleSummary(ctx) {
+function battleSummary(ctx, forfeit = false) {
   const b = ctx.b;
   const fainted = new Set(b.fainted);
   const lost = ctx.mine.filter((m) => fainted.has(m.tag)).map((m) => m.f.name);
   const left = ctx.mine.length - lost.length;
   const backs = [...new Set(b.seen)].filter((k) => state.data.opponent.includes(k) && !b.leads.includes(k));
   const turns = b.log.length ? Math.max(...b.log.map((e) => e.turn)) : 0;
-  return { lost, left, backs, turns, score: b.result === 'win' && ctx.mine.length ? `${left}-0` : null };
+  return { lost, left, backs, turns, score: winScore(b, ctx.mine.map((m) => m.tag), forfeit) };
 }
 
 function stepDone(ctx) {
@@ -3611,7 +3638,7 @@ function stepDone(ctx) {
     <section class="card result-card ${b.result ?? ''}">
       <h3>${b.result === 'win' ? `Win${s.score ? ` ${s.score}` : ''}` : b.result === 'loss' ? 'Loss' : 'Result'}</h3>
       <p>${ctx.plan ? `${esc(ctx.plan.title)}: ` : ''}${ctx.mine.map((m) => esc(m.f.name)).join(', ')} vs ${state.data.opponent.map(esc).join(', ')}.</p>
-      <p class="muted">They led ${nameList(b.leads.map(esc)) || 'with ?'}${s.backs.length ? ` and brought ${nameList(s.backs.map(esc))}` : ''}. ${s.lost.length ? `You lost ${nameList(s.lost.map(esc))}.` : 'Nothing of yours fainted.'}${s.turns ? ` ${b.log.length} moves logged over ${s.turns} turn${s.turns === 1 ? '' : 's'}.` : ''}</p>
+      <p class="muted">They led ${nameList(b.leads.map(esc)) || 'with ?'}${s.backs.length ? ` and brought ${nameList(s.backs.map(esc))}` : ''}. ${s.lost.length ? `You lost ${nameList(s.lost.map(esc))}.` : 'No allied KOs recorded.'}${s.turns ? ` ${b.log.length} moves logged over ${s.turns} turn${s.turns === 1 ? '' : 's'}.` : ''}</p>
       <textarea rows="3" data-root-path="battle.note" placeholder="What happened? What would you do differently? (optional)">${esc(b.note)}</textarea>
       <div class="step-nav">
         <button data-battle-step="play">← Back</button>
@@ -3670,10 +3697,10 @@ function pastTurns(turns, advice = {}, blocked = []) {
     </details>`;
 }
 
-function saveBattle() {
+function saveBattle(forfeit = false) {
   const ctx = battleCtx();
   const b = ctx.b;
-  const s = battleSummary(ctx);
+  const s = battleSummary(ctx, forfeit);
   const advice = Object.fromEntries((b.snapshots ?? []).filter((x) => x.advice?.length).map((x) => [x.turn, x.advice]));
   state.data.battles.push({
     date: new Date().toISOString().slice(0, 10),
@@ -3792,7 +3819,7 @@ function takeSnapshot(b) {
   if (b.editing) return;
   const snap = JSON.parse(JSON.stringify(Object.fromEntries(TURN_STATE.map((k) => [k, b[k]]))));
   // What the page suggested for ours as the turn started, to check later against what was picked.
-  if (b === state.data.battle && state.meta) {
+  if (b === state.data.battle && state.meta && !capturePause(state.camera, b)) {
     const ctx = battleCtx();
     const { oursOn, theirsOn } = onField(ctx);
     const picks = [];
@@ -3887,6 +3914,7 @@ function planMove(b, by, move) {
 
 // Plan the suggested move for each of ours that has nothing planned or logged yet. Returns how many it planned.
 function planSuggested(b) {
+  if (capturePause(state.camera, b)) return 0;
   const ctx = battleCtx();
   const { oursOn, theirsOn } = onField(ctx);
   const picks = [];
@@ -4144,8 +4172,12 @@ async function pollCamera() {
   if (!state.data || state.camera.busy) return;
   state.camera.busy = true;
   try {
-    const { live, blocked, notes } = await (await fetch('/api/capture')).json();
+    const response = await fetch('/api/capture', { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('Capture unavailable');
+    const { live, blocked, notes } = await response.json();
     const before = JSON.stringify([state.camera.live, state.camera.blocked, state.camera.notes, state.camera.ask, state.camera.failed]);
+    if (state.data.battle.step !== 'play') state.camera.interrupted = false;
+    else if (blocked || (!live && (state.camera.live || state.data.battle.cameraTeam))) state.camera.interrupted = true;
     state.camera.live = live;
     state.camera.blocked = live && blocked;
     state.camera.notes = notes;
@@ -4157,7 +4189,13 @@ async function pollCamera() {
       state.camera.stale = false;
       requestRender();
     }
-  } catch {} finally {
+  } catch {
+    if (state.camera.live) {
+      state.camera.live = state.camera.blocked = false;
+      state.camera.interrupted = state.data.battle.step === 'play';
+      if (state.page === 'battle') requestRender();
+    }
+  } finally {
     state.camera.busy = false;
   }
 }
@@ -4299,7 +4337,10 @@ async function autoLog(notes) {
   for (const n of take.filter((x) => mine.has(x.id))) {
     const err = applyNote(n);
     if (err) state.camera.failed = [...state.camera.failed, { text: n.text, err }].slice(-6);
-    else state.camera.unsaved.push(n);
+    else {
+      state.camera.unsaved.push(n);
+      if (state.camera.live && !state.camera.blocked && (n.refs?.length || n.text === 'next')) state.camera.interrupted = false;
+    }
     changed = true;
   }
   state.camera.notes = state.camera.notes.filter((n) => !mine.has(n.id));
@@ -4380,9 +4421,10 @@ function applyPreview(n) {
     state.data.opponent = n.preview.map((s, i) => (i in settled ? settled[i] : s)).filter(Boolean);
     b.doubts = Object.fromEntries(Object.entries(n.doubts ?? {}).filter(([i]) => !(i in settled)));
     b.cameraTeam = true;
-    if (first && !b.picks?.length) {
+    if (first && !b.picks?.length && !activePlan()) {
       const infos = battleCtx().opps.map((o) => o.info).filter((o) => o.attacks);
-      const best = infos.length ? rankPlans(allPlans().map((p) => planFit(p, infos)))[0] : null;
+      const plans = allPlans();
+      const best = infos.length && !moveWait(plans) ? rankPlans(plans.map((p) => planFit(p, infos)))[0] : null;
       if (best != null) setActiveFromFlatIndex(best);
     }
     return null;
@@ -4539,7 +4581,7 @@ function endBattle(result, forfeit = false) {
   b.result = result;
   b.step = 'done';
   if (forfeit) b.note = [b.note, result === 'win' ? 'They forfeited.' : 'We forfeited.'].filter(Boolean).join(' ');
-  saveBattle();
+  saveBattle(forfeit);
   state.data.battle.camWait = true;
 }
 
@@ -4661,9 +4703,11 @@ function battleClick(t) {
     // Start with no chip locked: take the current best-scoring matrix pick.
     if (d.battleStep === 'play' && !activePlan()) {
       const infos = (state.data.opponent || []).map((n) => oppInfo(n)).filter((o) => o?.attacks);
-      if (infos.length) {
+      if (state.data.opponent.length) {
         const plans = allPlans();
-        const i = rankPlans(plans.map((p) => planFit(p, infos)))[0];
+        const wait = moveWait(plans);
+        if (wait) { toast(wait); return true; }
+        const i = infos.length ? rankPlans(plans.map((p) => planFit(p, infos)))[0] : null;
         if (i != null) setActivePick(plans[i].pace, plans[i].vs, plans[i].pickIndex);
       }
     }
@@ -5864,6 +5908,7 @@ function orderCellPicks(pace, vs, { fitOf = null } = {}) {
 
 // Persist pick order so 1st in the file matches best tone (fixes amber-above-green).
 function reorderMatrixByTone() {
+  if (moveWait(allPlans())) return false;
   let changed = false;
   for (const cell of state.data.team.matrix) {
     if ((cell.picks?.length ?? 0) < 2) continue;
@@ -5900,6 +5945,8 @@ function refreshMatrixBest() {
   const lineups = state.data.team.lineups || [];
   const strats = state.data.team.strats || [];
   if (!lineups.length || !strats.length) return false;
+  const wait = moveWait(lineups);
+  if (wait) { toast(wait); return false; }
   const next = buildMatrix({
     lineups,
     strats,

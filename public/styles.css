@@ -1530,3 +1530,27 @@ details summary { cursor: pointer; }
 
 .quiz-opt .move-i { margin-left: auto; }
 @media (max-width: 760px) { .quiz-opt .move-i { width: 26px; height: 26px; font-size: 13px; } }
+
+body[data-page="battle"] .vp { display: none; }
+.turn-heading { margin: 12px 0 5px; font-weight: 700; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.turn-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.turn-actions > div { padding: 10px 12px; border-radius: 9px; background: rgba(59,206,151,.09); border: 1px solid rgba(59,206,151,.35); font-size: 13px; line-height: 1.5; }
+.turn-actions > div:only-child { grid-column: 1 / -1; }
+.turn-actions b { display: block; font-size: 16px; }
+.turn-actions .adv-side { color: #8ddfc1; }
+.replay-view .turn-actions > div { background: var(--panel-2); border-color: var(--border); }
+.turn-warning { margin: 8px 0; color: #ffd392; font-size: 13px; }
+.fd-side { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.fd-top, .mvl-head, .fd-types { flex-wrap: wrap; }
+.fd-name { min-width: 105px; }
+.fd-name b { white-space: normal; flex-wrap: wrap; }
+@media (max-width: 610px) {
+  .turn-actions, .fd-slots { grid-template-columns: minmax(0, 1fr); }
+  .turn-actions > div { padding: 7px 10px; }
+  .turn-actions b { font-size: 14px; }
+}
+body[data-page="battle"] .step-end { flex-wrap: wrap; }
+@media (max-width: 540px) {
+  .steps { display: grid; grid-template-columns: 1fr 1fr; }
+  .steps button { width: 100%; padding-block: 3px; }
+}

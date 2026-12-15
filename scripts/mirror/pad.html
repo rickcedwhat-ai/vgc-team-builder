@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mirror Pad</title>
+<style>
+  * { box-sizing:border-box }
+  body { margin:0; background:#101319; color:#f2f5fb; font:16px system-ui; display:flex;
+    flex-direction:column; height:100dvh; padding:3vmin; gap:2vmin; user-select:none; -webkit-user-select:none }
+  header,footer { display:flex; align-items:center; justify-content:space-between; gap:8px }
+  header { font-weight:700; letter-spacing:-.03em }
+  output { color:#ffcc57; font-variant-numeric:tabular-nums }
+  main { flex:1; display:grid; grid-template:repeat(3,1fr)/repeat(4,1fr); gap:2vmin }
+  button { position:relative; padding:0; border:0; background:#202733; color:inherit; font:650 6vmin system-ui;
+    border-radius:3vmin; touch-action:manipulation; -webkit-tap-highlight-color:transparent }
+  button.seen { color:#83dfbc }
+  button.last { background:#ffcc57; color:#181b23 }
+  /* Paired rails let the helper find every button independently of Safari's toolbar and zoom. */
+  button::before,button::after { content:""; position:absolute; top:24%; bottom:24%; width:6px }
+  button::before { left:4px; background:#ff00ad }
+  button::after { right:4px; background:#00eaff }
+  footer { font-size:13px; color:#bac6d8 }
+</style>
+<header>Mirror Pad <output aria-live="polite">Ready</output></header>
+<main></main>
+<footer><span>Waiting for a tap</span><b>0 / 12</b></footer>
+<script>
+  let taps = 0;
+  const recent = [];
+  const seen = new Set();
+  for (const name of ['←','↑','↓','→','1','2','3','4','⇧1','⇧2','⇧3','⇧4']) {
+    const button = document.createElement('button');
+    button.textContent = name;
+    // Only pointer input counts. Typing into Safari cannot pass this test.
+    button.onpointerup = event => {
+      if (!event.isTrusted || event.button !== 0) return;
+      seen.add(name);
+      document.querySelector('.last')?.classList.remove('last');
+      button.classList.add('seen', 'last');
+      document.querySelector('output').textContent = name + '  ·  tap ' + ++taps;
+      recent.push(name);
+      if (recent.length > 12) recent.shift();
+      document.querySelector('footer span').textContent = recent.join(' ');
+      document.querySelector('footer b').textContent = seen.size + ' / 12';
+    };
+    document.querySelector('main').append(button);
+  }
+</script>
+</html>

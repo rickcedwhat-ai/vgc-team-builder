@@ -2429,11 +2429,11 @@ function battlePage() {
   const body = { preview: stepPreview, pick: stepPick, play: stepPlay, done: stepDone }[step];
   return `
     <div class="page-head">
-      <div><h2>Battle</h2><p class="muted">Their team, your four, then the battle turn by turn as the camera reads it.</p></div>
+      <h2>Battle</h2>
       <span class="step-end">
         ${state.camera.live
-          ? '<button class="small cam-live" data-action="cam-open" title="The camera is reading the TV (its tab shows a mini preview while you\'re elsewhere). Click to go to it.">● Camera live</button>'
-          : '<button class="small" data-action="cam-open" title="Open the camera page and start the camera">Camera off · start it</button>'}
+          ? '<button class="small cam-live" data-action="cam-open">● Capture live</button>'
+          : '<button class="small" data-action="cam-open">Set up capture</button><button class="small" data-action="cam-open" data-camera="start">Start camera</button>'}
         ${state.btHistory?.length ? `<button class="small" data-action="undo-battle" title="Undo the last change (Ctrl/⌘+Z)">↶ Undo</button>` : ''}
         ${step !== 'preview' || state.data.opponent.length ? '<button class="small" data-action="reset-battle">New battle</button>' : ''}
       </span>
@@ -2452,7 +2452,7 @@ function replayPage({ from, turn }) {
     <div class="page-head">
       <div><h2>Battle replay</h2><p class="muted">${head}</p></div>
       <span class="step-end">
-        ${state.camera.live ? '<small class="cam-live">● Camera live: still logging the battle going on</small>' : ''}
+        ${state.camera.live ? '<small class="cam-live">● Capture live · Still logging the current battle</small>' : ''}
         <button class="small" data-bt-replay="">Close the replay</button>
       </span>
     </div>
@@ -4615,8 +4615,8 @@ function cameraBox() {
   if (!live && !failed.length && !state.camera.ask && !Object.keys(state.data.battle.nickGuess ?? {}).length) return '';
   return `
     <div class="cam">
-      <div class="cam-head"><b>From the camera</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'camera off'}</small></div>
-      ${blocked ? '<p class="cam-blocked">Someone is in front of the TV: the camera can\'t read the battle.</p>' : ''}
+      <div class="cam-head"><b>Capture</b> <small class="${live ? 'cam-live' : 'muted'}">${live ? '● live' : 'off'}</small></div>
+      ${blocked ? '<p class="cam-blocked">View blocked. Waiting for a clear image.</p>' : ''}
       ${nickAsk()}
       ${failed.length ? `<ul class="quick-preview cam-notes">${failed.map((f) => `<li class="err"><span>Couldn't log “${esc(f.text)}”: ${esc(f.err)}</span></li>`).join('')}</ul><button class="link" data-action="cam-dismiss">Dismiss</button>` : ''}
       ${reading.length ? `<p class="hint">Reading: ${reading.map((n) => esc(n.text)).join(', ')}…</p>` : ''}
@@ -4716,9 +4716,9 @@ function battleClick(t) {
     return true;
   } else if (d.action === 'cam-open') {
     // The camera page opened from here can be found again; one opened by hand can't (browsers keep tabs apart).
-    if (!state.camera.live) cameraTab = window.open('/capture.html?start', 'vgc-camera');
+    if (!state.camera.live) cameraTab = window.open(d.camera ? '/capture.html?start' : '/capture.html', 'vgc-camera');
     else if (cameraTab && !cameraTab.closed) cameraTab.focus();
-    else toast('The camera is running in another tab or device');
+    else toast('Capture is running in another tab or device');
     return true;
   } else if (d.action === 'history-all') {
     state.btHistoryAll = !state.btHistoryAll;
